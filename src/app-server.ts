@@ -23,6 +23,7 @@ import { clarificationPrompt } from "./clarification.js";
 import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
 import { loadNativeModels, saveNativeModels } from "./native-models.js";
 import { NativeSessionProjection, saveNativeSessionInfo } from "./native-session-info.js";
+import { redactNativeValue } from "./native-events.js";
 
 export { summarizeAppServerNotification } from "./app-server-events.js";
 
@@ -243,7 +244,6 @@ export class AppServerClient {
 
   private async handleLine(line: string): Promise<void> {
     this.recordActivity("stdout");
-    await appendLog(this.eventLogPath, `${line}\n`);
     let message: JsonObject;
     try {
       message = JSON.parse(line) as JsonObject;
@@ -253,6 +253,7 @@ export class AppServerClient {
       }
       return;
     }
+    await appendLog(this.eventLogPath, JSON.stringify(redactNativeValue(message))+"\n");
     this.recordActivity(typeof message.method === "string" ? message.method : typeof message.id === "number" ? "response" : "stdout-json");
     if (typeof message.id === "number" || typeof message.id === "string") {
       // Server-initiated requests have an independent ID space.
@@ -439,6 +440,7 @@ export class AppServerRunner {
         throw new Error("app-server did not return a thread id");
       }
       nativeInfo.setRoot(activeThreadId);
+      await infoWrite;
       await saveNativeSessionInfo(project,input.runId,nativeInfo.snapshot());
       await saveSupervisorRuntime(
         project,

@@ -93,6 +93,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   {name:"usage",usage:"/usage [thread]",description:"Read native usage."},
   {name:"limits",usage:"/limits",description:"Read native rate limits."},
   {name:"config",usage:"/config",description:"Read effective native config."},
+  {name:"events",usage:"/events [method-prefix]",description:"Inspect recent structured native protocol events."},
   {name:"agents",usage:"/agents",aliases:["subagents"],description:"Inspect this native agent team."},
   {name:"agent",usage:"/agent <thread-id>",description:"Read a native agent thread.",requiresArgument:true,insertText:"/agent "},
   {

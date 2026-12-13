@@ -7,7 +7,7 @@ export function interactionPickerRecord(interaction: InteractionRecord): AgentPi
     id: `interaction:${interaction.id}`,
     title: interaction.title,
     subtitle: interaction.summary || interactionContextLabel(interaction),
-    options: interaction.choices.slice(0, 9).map(choiceToOption),
+    options: interaction.choices.map(choiceToOption),
     emptyMessage: "No choices are available for this Codex interaction.",
     footerText: `${interactionContextLabel(interaction)} | Up/Down select | Enter choose | Esc cancel`,
     placement: "bottom",

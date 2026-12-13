@@ -11,6 +11,8 @@ import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModels, type NativeModel } from "./native-models.js";
 import { nativeSlashCall } from "./native-commands.js";
 import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
+import { questionView, questionStep, advanceQuestion, nativeQuestions, type QuestionDraft } from "./native-question-flow.js";
+import { recentNativeEvents } from "./native-events.js";
 import {
   answerInteraction,
   chooseInteraction,
@@ -105,13 +107,14 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   const dialogs = createMemo(() => props.dialogs ?? []);
   const interactionPicker = createMemo(() => {
     const interaction = currentInteraction();
-    return interaction && interaction.method !== "item/tool/requestUserInput" ? interactionPickerRecord(interaction) : null;
+    return interaction && (interaction.method !== "item/tool/requestUserInput" || interaction.choices.length > 0) ? interactionPickerRecord(interaction) : null;
   });
   const activePicker = createMemo(() => props.picker ?? null);
   const promptPicker = createMemo(() => activePicker()?.placement === "anchor" ? activePicker() : null);
   const globalPicker = createMemo(() => activePicker()?.placement === "anchor" ? null : activePicker());
   const floatingPicker = createMemo(() => globalPicker() ?? (!activePicker() ? interactionPicker() : null));
   const keyboardPicker = createMemo(() => activePicker() ?? interactionPicker());
+  createEffect(()=>{currentInteraction()?.id;setInteractionSelection(0);});
   const sidebarWidth = createMemo(() => stableSidebarWidth(dimensions().width));
   const transcriptWidth = createMemo(() => Math.max(12, dimensions().width - sidebarWidth() - 7));
 
@@ -311,7 +314,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   }
 
   function selectInteractionChoice(next: number) {
-    const count = currentInteraction()?.choices.slice(0, 9).length ?? 0;
+    const count = currentInteraction()?.choices.length ?? 0;
     const bounded = clampSelection(next, count);
     setInteractionSelection(bounded);
     props.onInteractionSelection?.(bounded);
@@ -1300,6 +1303,9 @@ function OpenTuiRuntime(props: {
   const [interactions, setInteractions] = createSignal<InteractionRecord[]>([]);
   const [nativeModels,setNativeModels]=createSignal<NativeModel[]>([]);
   const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
+  const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
+  const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}}):record));
+  let answeringQuestion=false;
   const [supervisorTask, setSupervisorTask] = createSignal<Promise<number> | null>(null);
   const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
@@ -1437,15 +1443,38 @@ function OpenTuiRuntime(props: {
     void win32FlushInputBuffer();
   });
 
+  const submitQuestion = async (record:InteractionRecord,value:string,selected=false) => {
+    if(answeringQuestion)return;
+    answeringQuestion=true;
+    try{
+      const draft=questionDrafts()[record.id]??{answers:{}};
+      if(!selected&&value.trim().startsWith("{")){
+        if(nativeQuestions(record).some(q=>q.secret))throw Error("Secret-input requests require the official client.");
+        await answerInteraction(props.project,value,record.id,runId());
+      }else{
+        const next=advanceQuestion(record,draft,value,selected);
+        const step=questionStep(record,next);
+        if(step.question){
+          setQuestionDrafts(current=>({...current,[record.id]:next}));
+          const view=questionView(record,next);
+          if(!view.choices.length)appendLocal(transcript,publishTranscript,view.title+": "+view.summary);
+          return;
+        }
+        await answerInteraction(props.project,JSON.stringify(next.answers),record.id,runId());
+      }
+      setQuestionDrafts(current=>Object.fromEntries(Object.entries(current).filter(([id])=>id!==record.id)));
+      appendLocal(transcript,publishTranscript,"[Codex] All native question answers submitted.");
+      await refresh();
+    }finally{answeringQuestion=false;}
+  };
+
   const submit = async (rawValue: string) => {
     const value = rawValue.trim();
     if (!value) return;
     const pending = interactions()[0];
     try {
       if (pending?.method === "item/tool/requestUserInput" && (!value.startsWith("/") || value.startsWith("/answer "))) {
-        await answerInteraction(props.project, value.startsWith("/answer ") ? value.slice(8) : value, pending.id, runId());
-        appendLocal(transcript, publishTranscript, "[Codex] Answer submitted.");
-        await refresh();
+        await submitQuestion(pending,value.startsWith("/answer ")?value.slice(8):value);
         return;
       }
       if (value.startsWith("/")) {
@@ -1512,6 +1541,7 @@ function OpenTuiRuntime(props: {
     const interaction = interactions()[0];
     if (!interaction) return;
     try {
+      if(interaction.method==="item/tool/requestUserInput"){await submitQuestion(interaction,choiceId,true);return;}
       const response = await chooseInteraction(props.project, interaction.id, choiceId, runId());
       appendLocal(transcript, publishTranscript, "[supercodex] answered interaction " + response.id + " with " + (response.choiceId ?? choiceId));
       await refresh();
@@ -1794,7 +1824,7 @@ function OpenTuiRuntime(props: {
       messages={transcriptMessages()}
       tuiConfig={tuiConfig()}
       status={status()}
-      interactions={interactions()}
+      interactions={presentedInteractions()}
       dialogs={dialogs()}
       picker={picker()}
       pickerSelection={pickerSelection()}
@@ -1865,6 +1895,12 @@ async function handleOpenTuiCommand(input: {
     case "interactions":
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.interactions.map(summarizeOpenTuiInteraction), null, 2));
       return;
+    case "events": {
+      const runtime=await loadSupervisorRuntime(input.project,input.runId);
+      if(typeof runtime.eventLogPath!=="string")throw Error("No native event log in this session.");
+      appendLocal(input.transcript,input.publishTranscript,JSON.stringify(await recentNativeEvents(runtime.eventLogPath,parsed.arg),null,2));
+      return;
+    }
     case "exit":
     case "quit":
       if (input.exitSession) await input.exitSession();

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supervisorDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
+import { redactNativeValue } from "./native-events.js";
 
 export function parseNativeRpc(input: string): { method: string; params?: JsonObject } {
   const match = input.trim().match(/^([A-Za-z][A-Za-z0-9_./-]*)(?:\s+([\s\S]+))?$/);
@@ -28,7 +29,7 @@ function resultsDir(project: string, runId?: string | null): string {
   return join(supervisorDataRoot(project, runId), "rpc-results");
 }
 export async function saveNativeRpcResult(project: string, runId: string | null | undefined, result: NativeRpcResult): Promise<void> {
-  await writeJsonAtomic(join(resultsDir(project, runId), result.id + ".json"), result);
+  await writeJsonAtomic(join(resultsDir(project, runId), result.id + ".json"), redactNativeValue(result));
 }
 export async function readNativeRpcResults(project: string, runId?: string | null): Promise<NativeRpcResult[]> {
   const dir = resultsDir(project, runId);
