@@ -455,7 +455,7 @@ Common:
   --supercodex-home <path>     Saved auth/config root; defaults to ~/.supercodex
   --run-id <id>               Isolate SuperCodex controls/session for parallel worktrees
   --model <name>
-  --reasoning <minimal|low|medium|high|xhigh>
+  --reasoning <effort>        Native model reasoning effort (including persistent where supported)
   --quiet-supercodex          Hide SuperCodex lifecycle lines; used by TUI
 `);
 }

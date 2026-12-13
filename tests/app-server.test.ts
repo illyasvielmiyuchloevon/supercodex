@@ -386,7 +386,7 @@ test("thread/resume params reopen the saved Codex app-server thread", () => {
   const runner = new AppServerRunner();
   const params = (runner as unknown as { threadResumeParams(threadId: string, project: string): Record<string, unknown> }).threadResumeParams("thr_saved", ".");
   assert.equal(params.threadId, "thr_saved");
-  assert.equal(params.persistExtendedHistory, true);
+  assert.equal(params.persistExtendedHistory, undefined); // not in native 0.177.4 schema
   assert.equal(params.sandbox, "danger-full-access");
   assert.equal(params.approvalPolicy, "never");
 });

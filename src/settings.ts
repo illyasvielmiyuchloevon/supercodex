@@ -7,6 +7,8 @@ export const defaultRunId = "default";
 export interface SupervisorRuntimeSettings extends JsonObject {
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
+  nonPersistentEffort?: ReasoningEffort | null;
+  autoRoute?: boolean;
   sandbox?: CodexSandboxMode | null;
   approvalPolicy?: CodexApprovalPolicy | null;
   pendingAuthName?: string | null;
@@ -18,6 +20,8 @@ export interface SupervisorRuntimeSettings extends JsonObject {
 export interface SupervisorSettingsPatch {
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
+  nonPersistentEffort?: ReasoningEffort | null;
+  autoRoute?: boolean;
   sandbox?: CodexSandboxMode | null;
   approvalPolicy?: CodexApprovalPolicy | null;
   pendingAuthName?: string | null;
@@ -85,6 +89,8 @@ export async function copySupervisorSessionPreferences(
   return await patchSupervisorSettings(project, {
     model: current.model ?? null,
     reasoningEffort: current.reasoningEffort ?? null,
+    nonPersistentEffort: current.nonPersistentEffort ?? null,
+    autoRoute: current.autoRoute,
     sandbox: current.sandbox ?? null,
     approvalPolicy: current.approvalPolicy ?? null,
   }, toRunId);
@@ -110,10 +116,17 @@ export async function consumePendingAuthName(project: string, runId?: string | n
 
 export function parseReasoningEffort(value: string): ReasoningEffort {
   const normalized = value.trim().toLowerCase();
-  if (normalized === "minimal" || normalized === "low" || normalized === "medium" || normalized === "high" || normalized === "xhigh") {
-    return normalized;
-  }
-  throw new Error("reasoning must be one of: minimal, low, medium, high, xhigh");
+  if (/^[a-z][a-z0-9_-]{0,63}$/.test(normalized)) return normalized;
+  throw new Error("Invalid native reasoning effort.");
+}
+
+export function persistentEffortPatch(current: SupervisorRuntimeSettings, enabled: boolean, inherited?: string | null): SupervisorSettingsPatch {
+  const effort = current.reasoningEffort ?? inherited ?? null;
+  if (enabled) return {
+    reasoningEffort: "persistent",
+    nonPersistentEffort: effort === "persistent" ? current.nonPersistentEffort ?? null : effort,
+  };
+  return { reasoningEffort: effort === "persistent" ? current.nonPersistentEffort ?? "medium" : effort, nonPersistentEffort: null };
 }
 
 export function parseSandboxMode(value: string): CodexSandboxMode {

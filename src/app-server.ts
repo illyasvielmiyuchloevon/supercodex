@@ -451,6 +451,8 @@ export class AppServerRunner {
           const text = input.clarify ? clarificationPrompt(input.prompt.replace(/^\/clarify\s+/, "")) : input.prompt;
           const turnResponse = await client.request("turn/start", {
             threadId: activeThreadId, input: textTurnInput(text),
+            ...(this.options.reasoningEffort ? { effort: this.options.reasoningEffort } : {}),
+            ...(this.options.model ? { model: this.options.model } : {}),
           });
           const turn = isPlainObject(turnResponse.turn) ? turnResponse.turn : {};
           turnId = typeof turn.id === "string" ? turn.id : null;

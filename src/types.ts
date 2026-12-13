@@ -2,7 +2,8 @@ import type { PathLike } from "node:fs";
 
 export type JsonObject = Record<string, unknown>;
 
-export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
+// Model-dependent native protocol identifier.
+export type ReasoningEffort = string;
 
 export type CodexSandboxMode = "danger-full-access" | "read-only" | "workspace-write";
 

@@ -19,6 +19,7 @@ import {
   parseApprovalPolicy,
   parsePermissionSetting,
   parseReasoningEffort,
+  persistentEffortPatch,
   parseSandboxMode,
   patchSupervisorSettings,
   readSupervisorSettings,
@@ -1874,9 +1875,36 @@ async function handleOpenTuiCommand(input: {
         input.showReasoningPicker();
         return;
       }
-      await patchSupervisorSettings(input.project, { reasoningEffort: parseReasoningEffort(parsed.arg) }, input.runId);
+      {
+        const effort = parseReasoningEffort(parsed.arg);
+        const settings = await readSupervisorSettings(input.project, input.runId);
+        await patchSupervisorSettings(input.project, effort === "persistent" ? persistentEffortPatch(settings, true, readReasoningFromStatus(input.status)) : { reasoningEffort: effort, nonPersistentEffort: null }, input.runId);
+      }
       appendLocal(input.transcript, input.publishTranscript, `[supercodex] reasoning set for next turn: ${parsed.arg}`);
       return;
+    case "persistent": {
+      const settings = await readSupervisorSettings(input.project, input.runId);
+      const current = settings.reasoningEffort ?? readReasoningFromStatus(input.status);
+      if (!parsed.arg || parsed.arg === "status") {
+        appendLocal(input.transcript, input.publishTranscript, "Native persistent mode for next turn: " + (current === "persistent" ? "on" : "off"));
+        return;
+      }
+      if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /persistent on|off|status");
+      const next = await patchSupervisorSettings(input.project, persistentEffortPatch(settings, parsed.arg === "on", current), input.runId);
+      appendLocal(input.transcript, input.publishTranscript, "Next native turn effort: " + (next.reasoningEffort ?? "model default") + "; active turns are not interrupted.");
+      return;
+    }
+    case "route": {
+      const settings = await readSupervisorSettings(input.project, input.runId);
+      if (!parsed.arg || parsed.arg === "status") {
+        appendLocal(input.transcript, input.publishTranscript, "Automatic account routing: " + (settings.autoRoute === false ? "off" : "on"));
+        return;
+      }
+      if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /route on|off|status");
+      await patchSupervisorSettings(input.project, { autoRoute: parsed.arg === "on" }, input.runId);
+      appendLocal(input.transcript, input.publishTranscript, "Automatic account routing " + parsed.arg);
+      return;
+    }
     case "auth": {
       if (!parsed.arg) {
         const [accounts, active] = await Promise.all([input.authManager.listAccounts(), input.authManager.activeAccount()]);
@@ -2057,7 +2085,7 @@ function modelPicker(current: string | null): AgentPickerRecord {
 }
 
 function reasoningEffortPicker(current: string | null): AgentPickerRecord {
-  const efforts = ["minimal", "low", "medium", "high", "xhigh"];
+  const efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"];
   return {
     id: "reasoning-effort",
     title: "Slash commands > /reasoning",
@@ -2066,7 +2094,7 @@ function reasoningEffortPicker(current: string | null): AgentPickerRecord {
     options: efforts.map((effort) => ({
       id: effort,
       label: effort,
-      description: effort === "xhigh" ? "extra high reasoning" : effort === "high" ? "deeper reasoning" : effort === "medium" ? "balanced default" : "faster response",
+      description: effort === "persistent" ? "native persistent execution (model-dependent)" : effort === "max" ? "maximum reasoning (model-dependent)" : effort === "xhigh" ? "extra high reasoning" : effort === "high" ? "deeper reasoning" : effort === "medium" ? "balanced default" : "faster response",
     })),
     footerText: "Up/Down select | Enter apply | Esc close",
     placement: "anchor",

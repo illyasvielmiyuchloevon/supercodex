@@ -66,9 +66,22 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   },
   {
     name: "reasoning",
-    usage: "/reasoning <minimal|low|medium|high|xhigh>",
+    usage: "/reasoning [effort]",
     description: "Queue reasoning effort for the next turn.",
-    aliases: ["think"],
+    aliases: ["think", "effort", "thinking"],
+  },
+  {
+    name: "persistent",
+    usage: "/persistent [on|off|status]",
+    aliases: ["continuous"],
+    description: "Enable or disable native persistent reasoning for subsequent turns.",
+    insertText: "/persistent ",
+  },
+  {
+    name: "route",
+    usage: "/route [on|off|status]",
+    description: "Configure automatic routing among authorized saved accounts.",
+    insertText: "/route ",
   },
   {
     name: "auth",

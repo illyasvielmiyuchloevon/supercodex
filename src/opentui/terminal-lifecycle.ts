@@ -29,7 +29,8 @@ export interface CopyOnlyKeyEvent {
 export type CopyText = (text: string) => Promise<void> | void;
 
 export function terminalTitleForRun(input: TerminalTitleInput): string {
-  const project = basename(resolve(input.project)) || "project";
+  const normalized = input.project.replaceAll("\\", "/").replace(/\/+$/, "");
+  const project = basename(resolve(normalized)) || "project";
   const work = input.task || input.stage || "idle";
   return `SuperCodex - ${input.mode} - ${project} - ${input.runId} - ${work}`;
 }
