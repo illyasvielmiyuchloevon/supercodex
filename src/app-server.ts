@@ -21,6 +21,8 @@ import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject,
 import { saveSupervisorRuntime } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
 import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
+import { loadNativeModels, saveNativeModels } from "./native-models.js";
+import { NativeSessionProjection, saveNativeSessionInfo } from "./native-session-info.js";
 
 export { summarizeAppServerNotification } from "./app-server-events.js";
 
@@ -336,6 +338,9 @@ export class AppServerRunner {
     let rateLimitResetAt: number | null = null;
     let requestedAuthName: string | undefined;
     const goalTurns = new GoalTurnJournal();
+    const nativeInfo = new NativeSessionProjection();
+    let infoWrite = Promise.resolve();
+    let modelLoad: Promise<void> | undefined;
     const liveRequests = new Set<string>();
     const rpcTasks = new Set<Promise<void>>();
     let clarificationQuestions = 0;
@@ -396,6 +401,10 @@ export class AppServerRunner {
       });
       client.onNotification((message) => {
         goalTurns.observe(message);
+        if (nativeInfo.consume(message)) {
+          const snapshot = nativeInfo.snapshot();
+          infoWrite = infoWrite.then(()=>saveNativeSessionInfo(project,input.runId,snapshot)).catch(()=>undefined);
+        }
         if (message.method === "account/rateLimits/updated" && isPlainObject(message.params)) {
           const limits = message.params.rateLimits;
           if (isPlainObject(limits)) {
@@ -418,6 +427,8 @@ export class AppServerRunner {
       });
 
       await client.start();
+      await saveNativeModels(project,input.runId,[]);
+      modelLoad = loadNativeModels(client).then(models=>saveNativeModels(project,input.runId,models)).catch(()=>undefined);
       const restrictions = input.clarify ? { sandbox: "read-only", approvalPolicy: "never" } : {};
       const threadResponse = input.resume && input.threadId
         ? await client.request("thread/resume", { ...this.threadResumeParams(input.threadId, project), ...restrictions })
@@ -427,6 +438,8 @@ export class AppServerRunner {
       if (!activeThreadId) {
         throw new Error("app-server did not return a thread id");
       }
+      nativeInfo.setRoot(activeThreadId);
+      await saveNativeSessionInfo(project,input.runId,nativeInfo.snapshot());
       await saveSupervisorRuntime(
         project,
         {
@@ -599,6 +612,8 @@ export class AppServerRunner {
         input.runId,
       ).catch(() => undefined);
       await client.stop();
+      await modelLoad;
+      await infoWrite;
       await Promise.allSettled([...rpcTasks]);
       await expireInteractionRequests(project, input.runId).catch(() => undefined);
     }

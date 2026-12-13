@@ -8,6 +8,9 @@ import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
+import { findNativeModel, readNativeModels, type NativeModel } from "./native-models.js";
+import { nativeSlashCall } from "./native-commands.js";
+import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
 import {
   answerInteraction,
   chooseInteraction,
@@ -1295,6 +1298,8 @@ function OpenTuiRuntime(props: {
   const [status, setStatus] = createSignal<JsonObject>({});
   const [tuiConfig, setTuiConfig] = createSignal<AgentTuiConfig>();
   const [interactions, setInteractions] = createSignal<InteractionRecord[]>([]);
+  const [nativeModels,setNativeModels]=createSignal<NativeModel[]>([]);
+  const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
   const [supervisorTask, setSupervisorTask] = createSignal<Promise<number> | null>(null);
   const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
@@ -1354,6 +1359,9 @@ function OpenTuiRuntime(props: {
     const work = chooseNextWork(snapshot);
     const pending = await readPendingInteractions(props.project, runId());
     const currentTuiConfig = await readAgentTuiConfig(props.project, runId());
+    const info = await readNativeSessionInfo(props.project,runId());
+    setNativeModels(await readNativeModels(props.project,runId()));
+    setNativeAgents(info.agents ?? []);
     setInteractions(pending);
     for (const question of pending) {
       if (question.method === "item/tool/requestUserInput" && !shownQuestions.has(question.id)) {
@@ -1384,6 +1392,10 @@ function OpenTuiRuntime(props: {
       tuiConfig: currentTuiConfig,
       effectiveCodexConfig: await readEffectiveCodexConfig(props.authManager),
       activeAuth: await props.authManager.activeAccount(),
+      nativeAgentCount: info.agents?.length ?? 0,
+      nativeGoal: info.goal ?? null,
+      nativeSettings: info.settings ?? null,
+      nativeTokenUsage: info.tokenUsage ?? null,
     });
     renderer.requestRender();
   };
@@ -1645,11 +1657,11 @@ function OpenTuiRuntime(props: {
   };
 
   const showModelPicker = () => {
-    openPicker(modelPicker(readModelFromStatus(status())));
+    openPicker(modelPicker(readModelFromStatus(status()),nativeModels()));
   };
 
   const showReasoningPicker = () => {
-    openPicker(reasoningEffortPicker(readReasoningFromStatus(status())));
+    openPicker(reasoningEffortPicker(readReasoningFromStatus(status()),findNativeModel(nativeModels(),readModelFromStatus(status()))));
   };
 
   const showAuthPicker = (accounts: string[], active: string | null) => {
@@ -1695,6 +1707,10 @@ function OpenTuiRuntime(props: {
     }
     if (current.id === "resume-sessions") {
       await resumeSavedRun(optionId);
+      return;
+    }
+    if (current.id === "native-agents") {
+      await submitCommand("/agent "+optionId);
       return;
     }
     if (current.id === "codex-model") {
@@ -1745,6 +1761,8 @@ function OpenTuiRuntime(props: {
       showPermissionsPicker,
       showSandboxPicker,
       showApprovalPicker,
+      showAgentPicker:()=>openPicker(agentTeamPicker(nativeAgents())),
+      nativeModels:nativeModels(),
       exitSession,
     });
     await refresh();
@@ -1822,8 +1840,17 @@ async function handleOpenTuiCommand(input: {
   showSandboxPicker?: () => void;
   showApprovalPicker?: () => void;
   exitSession?: () => Promise<void>;
+  showAgentPicker?: () => void;
+  nativeModels?: NativeModel[];
 }): Promise<void> {
   const parsed = parseSlashCommand(input.commandLine);
+  const native = nativeSlashCall(parsed.command,parsed.arg,input.project);
+  if(native){
+    if (!input.supervisorTask && !isRuntimeActive(input.status) && input.status.runtimeStatus !== "connected") throw Error("No live native connection. Use /start to reconnect.");
+    const queued=await requestNativeRpc(input.project,native.method,native.params,input.runId);
+    appendLocal(input.transcript,input.publishTranscript,"[RPC queued] "+queued.id+" "+native.method);
+    return;
+  }
   switch (parsed.command) {
     case "":
     case "help":
@@ -1854,7 +1881,13 @@ async function handleOpenTuiCommand(input: {
     case "new":
       await input.startFreshSession(parsed.arg);
       return;
+    case "agents":
+      if (input.showAgentPicker) input.showAgentPicker();
+      else appendLocal(input.transcript,input.publishTranscript,"Use /agents in the managed TUI to inspect the live team.");
+      return;
     case "goal":
+      if (parsed.arg === "pause") { await requestPause(input.project,input.runId); return; }
+      if (parsed.arg === "resume") { await requestResume(input.project,input.runId); return; }
       await input.startGoalSession(parsed.arg);
       return;
     case "clarify":
@@ -1877,7 +1910,10 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "Use /model <name> or select a model from the OpenTUI picker.");
         return;
       }
-      await patchSupervisorSettings(input.project, { model: parsed.arg }, input.runId);
+      const model=findNativeModel(input.nativeModels??[],parsed.arg);
+      const saved=await readSupervisorSettings(input.project,input.runId);
+      const effort=saved.reasoningEffort;
+      await patchSupervisorSettings(input.project,{model:parsed.arg,...(model && effort && !model.efforts.some(e=>e.id===effort)?{reasoningEffort:model.defaultReasoningEffort,nonPersistentEffort:null}:{})},input.runId);
       appendLocal(input.transcript, input.publishTranscript, `[supercodex] model set for next turn: ${parsed.arg}`);
       return;
     case "reasoning":
@@ -1887,6 +1923,8 @@ async function handleOpenTuiCommand(input: {
       }
       {
         const effort = parseReasoningEffort(parsed.arg);
+        const model=findNativeModel(input.nativeModels??[],readModelFromStatus(input.status));
+        if(model?.efforts.length && !model.efforts.some(e=>e.id===effort)) throw Error("The selected Codex model does not advertise effort "+effort);
         const settings = await readSupervisorSettings(input.project, input.runId);
         await patchSupervisorSettings(input.project, effort === "persistent" ? persistentEffortPatch(settings, true, readReasoningFromStatus(input.status)) : { reasoningEffort: effort, nonPersistentEffort: null }, input.runId);
       }
@@ -1900,6 +1938,8 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /persistent on|off|status");
+      const model=findNativeModel(input.nativeModels??[],readModelFromStatus(input.status));
+      if(parsed.arg==="on" && model?.efforts.length && !model.efforts.some(e=>e.id==="persistent")) throw Error("The selected model does not advertise persistent execution.");
       const next = await patchSupervisorSettings(input.project, persistentEffortPatch(settings, parsed.arg === "on", current), input.runId);
       appendLocal(input.transcript, input.publishTranscript, "Next native turn effort: " + (next.reasoningEffort ?? "model default") + "; active turns are not interrupted.");
       return;
@@ -2071,7 +2111,7 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
   };
 }
 
-function modelPicker(current: string | null): AgentPickerRecord {
+function modelPicker(current: string | null, catalog?:NativeModel[]): AgentPickerRecord {
   const models = withCurrentOption([
     "gpt-5.5",
     "gpt-5.4",
@@ -2080,24 +2120,22 @@ function modelPicker(current: string | null): AgentPickerRecord {
     "gpt-5.3-codex-spark",
     "gpt-5.2",
   ], current);
+  const options = catalog === undefined ? models.map(model=>({id:model,label:model,description:model===current?"current":"fixture model"})) : catalog.map(model=>({id:model.model,label:model.displayName,description:model.description||model.model}));
   return {
     id: "codex-model",
     title: "Slash commands > /model",
     subtitle: "Codex Model - select the model for the next Codex turn.",
     currentId: current,
-    options: models.map((model) => ({
-      id: model,
-      label: model,
-      description: model === current ? "current" : model.includes("mini") || model.includes("spark") ? "fast option" : "available option",
-    })),
+    options,
+    emptyMessage:"Native model catalog is not available yet. Try /model <id>.",
     footerText: "Up/Down select | Enter apply | Esc close",
     placement: "anchor",
     minWidth: 56,
   };
 }
 
-function reasoningEffortPicker(current: string | null): AgentPickerRecord {
-  const efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"];
+function reasoningEffortPicker(current: string | null, model?:NativeModel): AgentPickerRecord {
+  const efforts = model?.efforts.length ? model.efforts.map(e=>e.id) : ["none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"];
   return {
     id: "reasoning-effort",
     title: "Slash commands > /reasoning",
@@ -2112,6 +2150,12 @@ function reasoningEffortPicker(current: string | null): AgentPickerRecord {
     placement: "anchor",
     minWidth: 56,
   };
+}
+
+function agentTeamPicker(agents:NativeAgentInfo[]):AgentPickerRecord {
+  return {id:"native-agents",title:"Codex Agents",subtitle:"Live native child threads · select to inspect",
+    options:agents.map(a=>({id:a.id,label:a.name+" · "+a.status,description:[a.role,a.model,a.effort,a.id].filter(Boolean).join(" · ")})),
+    emptyMessage:"No native subagent events have been observed for this thread.",footerText:"Up/Down · Enter inspect · Esc close",placement:"anchor",minWidth:60};
 }
 
 function authAccountPicker(accounts: string[], active: string | null): AgentPickerRecord {

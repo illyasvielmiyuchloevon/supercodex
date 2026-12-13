@@ -134,6 +134,10 @@ export class TuiMessageProjection {
       this.appendPart(item, "error", compactJson(params), { status: method, metadata: params });
       return;
     }
+    if(method==="thread/goal/updated" || method==="thread/goal/cleared" || method==="turn/plan/updated") {
+      this.appendSystem("codex "+method,compactJson(params),params);
+      return;
+    }
     if (method === "thread/compacted") {
       this.appendSystem("codex thread", "compacted", params);
       return;
@@ -229,7 +233,7 @@ export class TuiMessageProjection {
     }
     const message = this.ensureItemMessage(item, "tool", type);
     message.status = phase;
-    this.appendStatus(message, `${phase} type=${type}`);
+    this.appendStatus(message, type==="collabAgentToolCall" || type==="subAgentActivity" ? compactJson(item) : `${phase} type=${type}`);
   }
 
   private appendAssistantDelta(params: JsonObject): void {

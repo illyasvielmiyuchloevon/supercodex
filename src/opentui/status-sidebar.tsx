@@ -30,6 +30,7 @@ export function StatusSidebar(props: {
       ["reasoning", String(settings.reasoningEffort ?? effectiveConfig.reasoningEffort ?? "unset")],
       ["auth", String(props.status.activeAuth ?? "none")],
       ["routing", settings.autoRoute === false ? "off" : "on"],
+      ["agents", String(props.status.nativeAgentCount ?? 0)],
       ["persistent", (settings.reasoningEffort ?? effectiveConfig.reasoningEffort) === "persistent" ? "on" : "off"],
       ["theme", shorten(themeLabel(props.tuiConfig), valueWidth)],
       ["mouse", props.tuiConfig?.mouse === false ? "off" : "on"],

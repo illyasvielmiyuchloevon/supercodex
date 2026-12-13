@@ -21,6 +21,12 @@ export function summarizeAppServerNotification(message: JsonObject): AppServerNo
   if (method === "warning" || method === "error" || method === "configWarning" || method === "guardianWarning") {
     return { text: `[codex ${method}] ${compactJson(params)}\n`, stream: "stderr" };
   }
+  if (method === "thread/goal/updated") {
+    const goal=isPlainObject(params.goal)?params.goal:{};
+    return {text:"[codex goal] "+String(goal.status??"unknown")+" · "+String(goal.tokensUsed??"")+"/"+String(goal.tokenBudget??"unlimited")+" tokens\n"};
+  }
+  if(method==="thread/goal/cleared")return {text:"[codex goal] cleared\n"};
+  if(method==="turn/plan/updated")return {text:"[codex plan] "+compactJson({plan:params.plan})+"\n"};
   if (method === "thread/compacted") {
     return { text: "[codex thread] compacted\n" };
   }
@@ -81,6 +87,9 @@ function summarizeThreadItem(item: JsonObject, phase: "completed" | "started"): 
     const tool = typeof item.tool === "string" ? item.tool : "unknown";
     const status = typeof item.status === "string" ? item.status : "unknown";
     return { text: `[codex tool] ${phase} ${namespace}${tool} status=${status}\n` };
+  }
+  if(type==="collabAgentToolCall" || type==="subAgentActivity"){
+    return {text:"[codex agents] "+String(item.tool??item.kind??phase)+" "+compactJson({receiverThreadIds:item.receiverThreadIds,agentThreadId:item.agentThreadId,agentsStates:item.agentsStates})+"\n"};
   }
   if (type === "webSearch") {
     const query = typeof item.query === "string" ? item.query : "";
