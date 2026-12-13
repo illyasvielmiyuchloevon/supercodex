@@ -43,6 +43,7 @@ export type NativeGoalStatus = "active" | "paused" | "blocked" | "usageLimited" 
 export interface CodexRunResult {
   goalStatus?: NativeGoalStatus;
   rateLimitResetAt?: number | null;
+  requestedAuthName?: string;
   returnCode: number;
   classification: string;
   promptPath: string;

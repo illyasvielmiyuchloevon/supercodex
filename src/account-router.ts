@@ -48,6 +48,13 @@ export async function runWithAccountRouting(
     const active = backend ? await backend.activeAccount() : null;
     if (active) visited.add(active);
     const result = await run(current);
+    if (backend && result.classification === "auth_switch" && result.requestedAuthName && result.threadId) {
+      await backend.activateRoutedAccount(result.requestedAuthName);
+      if (active) await onRoute(active, result.requestedAuthName);
+      visited.clear();
+      current = {...current,prompt:"",threadId:result.threadId,resume:true,resumeOnly:true,reactivateGoal:undefined,recoveryAfterLimit:false};
+      continue;
+    }
     if (!backend || !active || result.classification !== "usage_limit" || !await enabled()) return result;
     if (await backend.activeAccount() !== active) return result;
     await backend.markUsageLimited(active, result.rateLimitResetAt);

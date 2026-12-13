@@ -6,7 +6,7 @@ import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } f
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
-import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume } from "./control.js";
+import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import {
   answerInteraction,
@@ -1324,6 +1324,23 @@ function OpenTuiRuntime(props: {
     renderer.requestRender();
   };
 
+  const closeCurrentSession = async (allowActive = false): Promise<boolean> => {
+    const task = supervisorTask();
+    if (!task) return true;
+    const runtime = await loadSupervisorRuntime(props.project,runId());
+    if (!allowActive && runtime.status !== "connected") {
+      appendLocal(transcript,publishTranscript,"A Codex turn is active; interrupt it before switching sessions.");
+      return false;
+    }
+    await requestCloseSession(props.project,runId());
+    await task;
+    return true;
+  };
+  const exitSession = async () => {
+    if (props.mode === "managed") await closeCurrentSession(true);
+    await props.onExit();
+  };
+
   const shownQuestions = new Set<string>();
   const shownRpcResults = new Set<string>();
   const refresh = async () => {
@@ -1388,6 +1405,10 @@ function OpenTuiRuntime(props: {
         : "OpenTUI attach frontend ready. Type an intervention or / command.",
     );
     publishTranscript();
+    if (props.mode === "managed" && !supervisorTask()) {
+      setActiveRunStarted(true);
+      setSupervisorTask(startSupervisor({project:props.project,runId:runId(),goalOrInstruction:"",operatorIntervention:false,authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript,clearTask:()=>setSupervisorTask(null)}));
+    }
     void refresh();
     const timer = setInterval(() => void refresh().catch((error) => appendLocal(transcript, publishTranscript, `[ui error] ${formatError(error)}`)), Math.max(200, pollMs));
     setPollTimer(timer);
@@ -1510,10 +1531,7 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode can inspect sessions, but only managed TUI can resume one.");
       return;
     }
-    if (supervisorTask()) {
-      appendLocal(transcript, publishTranscript, "Supervisor is already running; wait for it to stop or interrupt it before switching sessions.");
-      return;
-    }
+    if (!await closeCurrentSession()) return;
     const selected = resolveRunSessionSelector(await listRunSessions(props.project), selectedRunId);
     const prepared = selected ? await prepareRunSessionForResume(props.project, selected) : null;
     const nextRunId = sanitizeRunId(prepared?.runId ?? selectedRunId);
@@ -1533,10 +1551,7 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode cannot start a SuperCodex run. Use managed TUI for /start.");
       return;
     }
-    if (supervisorTask()) {
-      appendLocal(transcript, publishTranscript, "Supervisor is already running; wait for it to stop or interrupt it before switching sessions.");
-      return;
-    }
+    if (!await closeCurrentSession()) return;
     const selected = resolveRunSessionSelector(await listRunSessions(props.project), selectedRunId);
     const prepared = selected ? await prepareRunSessionForResume(props.project, selected) : null;
     const nextRunId = sanitizeRunId(prepared?.runId ?? selectedRunId);
@@ -1566,10 +1581,7 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode cannot create a new session. Use managed TUI for /new.");
       return;
     }
-    if (supervisorTask()) {
-      appendLocal(transcript, publishTranscript, "Supervisor is already running; interrupt or wait before starting a new session.");
-      return;
-    }
+    if (!await closeCurrentSession()) return;
     const previousRunId = runId();
     const nextRunId = createFreshRunId();
     setRunId(nextRunId);
@@ -1579,11 +1591,7 @@ function OpenTuiRuntime(props: {
     transcript.reset();
     appendLocal(transcript, publishTranscript, `[supercodex] new session ${nextRunId}.`);
     const value = prompt.trim();
-    if (!value) {
-      await refresh();
-      return;
-    }
-    appendUser(transcript, publishTranscript, value);
+    if (value) appendUser(transcript, publishTranscript, value);
     setActiveRunStarted(true);
     setSupervisorTask(startSupervisor({
       project: props.project,
@@ -1604,16 +1612,15 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode cannot start goal mode. Use managed TUI for /goal.");
       return;
     }
-    if (supervisorTask()) {
-      appendLocal(transcript, publishTranscript, "Supervisor is already running; interrupt or wait before starting a new goal.");
-      return;
-    }
+    if (!await closeCurrentSession()) return;
     const value = prompt.trim();
     if (!value) {
       appendLocal(transcript, publishTranscript, "Usage: /goal <objective>");
       return;
     }
+    const previousRunId = runId();
     const nextRunId = createFreshRunId();
+    await copySupervisorSessionPreferences(props.project,previousRunId,nextRunId);
     setRunId(nextRunId);
     setActiveRunStarted(true);
     setActiveRunIsResume(false);
@@ -1738,12 +1745,13 @@ function OpenTuiRuntime(props: {
       showPermissionsPicker,
       showSandboxPicker,
       showApprovalPicker,
+      exitSession,
     });
     await refresh();
   };
 
   const requestStop = () => {
-    if (!isRuntimeActive(status()) && !supervisorTask()) {
+    if (status().runtimeStatus === "connected" || (!isRuntimeActive(status()) && !supervisorTask())) {
       showToast("No active Codex turn is running.", "info");
       return;
     }
@@ -1786,7 +1794,7 @@ function OpenTuiRuntime(props: {
         appendLocal(transcript, publishTranscript, copied ? "[supercodex] copied selection to clipboard" : "[supercodex] no selection to copy")
       }
       onStopRequest={requestStop}
-      onExit={props.onExit}
+      onExit={exitSession}
     />
   );
 }
@@ -1813,6 +1821,7 @@ async function handleOpenTuiCommand(input: {
   showPermissionsPicker?: () => void;
   showSandboxPicker?: () => void;
   showApprovalPicker?: () => void;
+  exitSession?: () => Promise<void>;
 }): Promise<void> {
   const parsed = parseSlashCommand(input.commandLine);
   switch (parsed.command) {
@@ -1831,8 +1840,8 @@ async function handleOpenTuiCommand(input: {
       return;
     case "exit":
     case "quit":
-      process.exitCode = 0;
-      process.kill(process.pid, "SIGINT");
+      if (input.exitSession) await input.exitSession();
+      else process.exitCode = 0;
       return;
     case "start": {
       if (input.mode !== "managed") {
@@ -1987,7 +1996,7 @@ async function handleOpenTuiCommand(input: {
       return;
     case "resume": {
       if (parsed.arg === "current" || parsed.arg === "--current") {
-        if (input.supervisorTask || isRuntimeActive(input.status)) await requestResume(input.project, input.runId);
+        if (input.supervisorTask || isRuntimeActive(input.status) || input.status.runtimeStatus === "connected") await requestResume(input.project, input.runId);
         else await input.startSavedRun(input.runId);
         appendLocal(input.transcript, input.publishTranscript, "[supercodex] native resume requested.");
         return;
@@ -2304,6 +2313,7 @@ function startSupervisor(input: {
     operatorIntervention: input.operatorIntervention,
     appServerOptions: { ...input.appServerOptions, streamConsole: false },
     supervisorConsole: false,
+    keepAlive: true,
   };
   const task = (async () => {
     const instruction = input.goalOrInstruction.trim();
@@ -2365,6 +2375,7 @@ function isRuntimeActive(status: JsonObject): boolean {
 
 function activityStatus(status: JsonObject, supervisorActive: boolean): { label: string; kind: "running" | "starting" | "idle" | "error"; running: boolean } {
   const runtime = String(status.runtimeStatus ?? "idle");
+  if (runtime === "connected") return { label: "CODEX CONNECTED | IDLE", kind: "idle", running: false };
   const running = supervisorActive || isActiveRuntimeStatus(runtime);
   if (running) {
     const codex = isActiveRuntimeStatus(runtime) ? `CODEX ${runtime.toUpperCase()}` : "CODEX WAITING";

@@ -39,6 +39,7 @@ export interface SupervisorConfig {
   resetSupercodexState?: boolean;
   runId?: string | null;
   supervisorConsole: boolean;
+  keepAlive?: boolean;
 }
 
 export interface Runner {
@@ -151,7 +152,7 @@ export class Supervisor {
     const storedThreadId = fresh ? null : resumableThreadId(saved);
     const prompt = pending?.trim() || (this.config.goalMode && goal ? "/goal " + goal : goal);
     const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && goal && saved.goal_objective !== goal) ? null : storedThreadId;
-    const resumeOnly = !prompt && Boolean(threadId);
+    const resumeOnly = !prompt && (Boolean(threadId) || Boolean(this.config.keepAlive));
     if (!prompt && !resumeOnly) {
       await recordProgress(project, "idle", "No saved Codex thread or pending input.");
       return 0;
@@ -168,6 +169,7 @@ export class Supervisor {
         prompt, threadId, resume: Boolean(threadId), resumeOnly,
         reactivateGoal: resumeOnly ? "user" : undefined,
         clarify: prompt.startsWith("/clarify "),
+        keepAlive: Boolean(this.config.keepAlive) && !prompt.startsWith("/clarify "),
       }, async attempt => this.createRunner(options).run({
         ...attempt, project, runId, workKind: this.config.goalMode ? "native-goal" : "native-session",
       }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,

@@ -80,7 +80,7 @@ export async function loadRecoverableSupervisorSession(project: string, runId?: 
   }
   const runtimeThread = firstRuntimeString(runtime.thread_id, runtime.session_id);
   const runtimeStatus = firstRuntimeString(runtime.status);
-  const activeRuntime = Boolean(runtimeThread && runtimeStatus && new Set(["starting", "thread-started", "running"]).has(runtimeStatus));
+  const activeRuntime = Boolean(runtimeThread && runtimeStatus && new Set(["starting", "thread-started", "running", "connected"]).has(runtimeStatus));
   if (!activeRuntime) {
     return session;
   }
