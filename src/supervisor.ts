@@ -16,7 +16,7 @@ import {
   sanitizeRunId,
   type SupervisorRuntimeSettings,
 } from "./settings.js";
-import type { CodexRunResult, WorkItem } from "./types.js";
+import type { CodexRunResult } from "./types.js";
 
 
 export interface SupervisorConfig {
@@ -192,6 +192,7 @@ export class Supervisor {
       ...options,
       model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
       reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
+      inheritNativePermissions: settings.sandbox || settings.approvalPolicy ? false : options.inheritNativePermissions,
       sandbox: settings.sandbox ?? options.sandbox,
       approvalPolicy: settings.approvalPolicy ?? options.approvalPolicy,
     };
@@ -258,11 +259,6 @@ export function shouldResumeStoredThread(sessionState: Record<string, unknown>, 
     return false;
   }
   return true;
-}
-
-/** @deprecated Native Codex owns thread boundaries. */
-export function shouldStartFreshPlanReviewThread(_sessionState: Record<string, unknown>, _work: WorkItem): boolean {
-  return false;
 }
 
 function sleep(seconds: number): Promise<void> {

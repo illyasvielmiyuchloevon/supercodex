@@ -8,6 +8,7 @@ import { markControlHandled, markControlObserved, readPendingControls } from "./
 import { appendLog, nowIso, writeTextAtomic } from "./fs-utils.js";
 import {
   captureInteractionRequest,
+  expireInteractionRequests,
   isInteractionRequest,
   markInteractionHandled,
   readInteractionResponses,
@@ -28,6 +29,7 @@ export interface AppServerOptions {
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
   sandbox: CodexSandboxMode;
+  inheritNativePermissions?: boolean;
   approvalPolicy: CodexApprovalPolicy;
   timeoutSeconds?: number | null;
   idleTimeoutSeconds?: number | null;
@@ -40,6 +42,7 @@ export const defaultAppServerOptions: AppServerOptions = {
   model: null,
   reasoningEffort: null,
   sandbox: "danger-full-access",
+  inheritNativePermissions: true,
   approvalPolicy: "never",
   timeoutSeconds: null,
   idleTimeoutSeconds: null,
@@ -59,6 +62,7 @@ export class AppServerClient {
   private process: ChildProcessWithoutNullStreams | null = null;
   private nextId = 1;
   private pending = new Map<RequestId, PendingRequest>();
+  private lineQueue: Promise<void> = Promise.resolve();
   private notificationHandlers: Array<(message: JsonObject) => void> = [];
   private serverRequestHandlers: Array<(message: JsonObject) => void | Promise<void>> = [];
   private exited = false;
@@ -109,7 +113,7 @@ export class AppServerClient {
     });
 
     createInterface({ input: proc.stdout }).on("line", (line) => {
-      void this.handleLine(line).catch((error) => {
+      this.lineQueue = this.lineQueue.then(() => this.handleLine(line)).catch((error) => {
         if (this.options.streamConsole) {
           console.error(`[supercodex] failed to process app-server output: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -187,10 +191,13 @@ export class AppServerClient {
     if (!proc) {
       return;
     }
-    if (!proc.killed) {
-      proc.kill();
-    }
+    if (!proc.killed) proc.kill();
     this.process = null;
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error("Codex app-server connection closed"));
+    }
+    this.pending.clear();
   }
 
   hasExited(): boolean {
@@ -296,14 +303,9 @@ export class AppServerRunner {
     await writeFile(eventLogPath, "", "utf8");
     await writeFile(stderrPath, "", "utf8");
 
-    const env = this.authManager
-      ? await this.authManager.prepareEnvironment(process.env, project, {
-          model: this.options.model,
-          reasoningEffort: this.options.reasoningEffort,
-          sandbox: this.options.sandbox,
-          approvalPolicy: this.options.approvalPolicy,
-        })
-      : process.env;
+    // Use Codex's own persisted configuration and credentials; do not rewrite
+    // config.toml or rotate accounts as a side effect of opening a session.
+    const env = this.authManager ? { ...process.env, CODEX_HOME: this.authManager.codexHome } : process.env;
     const client = new AppServerClient(this.options, project, stderrPath, eventLogPath, env);
     const started = performance.now();
     let activeThreadId = input.threadId ?? null;
@@ -330,6 +332,7 @@ export class AppServerRunner {
     }
 
     try {
+      await expireInteractionRequests(project, input.runId);
       await saveSupervisorRuntime(
         project,
         {
@@ -521,6 +524,7 @@ export class AppServerRunner {
       ).catch(() => undefined);
       await client.stop();
       await Promise.allSettled([...rpcTasks]);
+      await expireInteractionRequests(project, input.runId).catch(() => undefined);
     }
 
     return {
@@ -543,12 +547,10 @@ export class AppServerRunner {
     return {
       cwd: project,
       model: this.options.model ?? null,
-      approvalPolicy: this.options.approvalPolicy,
-      sandbox: this.options.sandbox,
+      ...(this.options.inheritNativePermissions ? {} : { approvalPolicy: this.options.approvalPolicy, sandbox: this.options.sandbox }),
+      ...(this.options.reasoningEffort ? { config: { model_reasoning_effort: this.options.reasoningEffort } } : {}),
       serviceName: "supercodex",
       sessionStartSource: "startup",
-      experimentalRawEvents: false,
-      persistExtendedHistory: true,
     };
   }
 
@@ -557,9 +559,8 @@ export class AppServerRunner {
       threadId,
       cwd: project,
       model: this.options.model ?? null,
-      approvalPolicy: this.options.approvalPolicy,
-      sandbox: this.options.sandbox,
-      persistExtendedHistory: true,
+      ...(this.options.inheritNativePermissions ? {} : { approvalPolicy: this.options.approvalPolicy, sandbox: this.options.sandbox }),
+      ...(this.options.reasoningEffort ? { config: { model_reasoning_effort: this.options.reasoningEffort } } : {}),
     };
   }
 
@@ -609,7 +610,8 @@ export class AppServerRunner {
         if (turn.status !== "completed") {
           // Do not convert a failed/interrupted turn into success just because
           // a goal was marked complete before that turn finished.
-          return { completion, goalStatus: "active" };
+          const latest = await findNativeGoal(client, threadId).catch(() => null);
+          return { completion, goalStatus: latest?.status ?? "active" };
         }
         goal = await readNativeGoal(client, threadId, objective);
         idleSince = performance.now();
@@ -657,9 +659,9 @@ export class AppServerRunner {
     const task = (async () => {
       const method = pending.rpcMethod ?? "";
       try {
-        const parsed = parseNativeRpc(method + " " + JSON.stringify(pending.rpcParams ?? {}));
-        const params = { ...parsed.params };
-        if (params.threadId === "$thread") params.threadId = threadId;
+        const parsed = parseNativeRpc(method + (pending.rpcParams === undefined ? "" : " " + JSON.stringify(pending.rpcParams)));
+        const params = parsed.params ? { ...parsed.params } : undefined;
+        if (params?.threadId === "$thread") params.threadId = threadId;
         const result = await client.request(parsed.method, params, 15_000);
         await saveNativeRpcResult(project, runId, { id: pending.id, method, result });
       } catch (error) {

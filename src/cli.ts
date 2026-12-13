@@ -8,7 +8,7 @@ import { CodexAuthManager, defaultCodexHome, defaultSupervisorHome, readEffectiv
 import { defaultAppServerOptions, resolveCodexInvocation, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestInterrupt } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
-import { Supervisor, type SupervisorConfig, shouldResumeStoredThread, shouldStartFreshPlanReviewThread, resumableThreadId } from "./supervisor.js";
+import { Supervisor, type SupervisorConfig, shouldResumeStoredThread, resumableThreadId } from "./supervisor.js";
 import { chooseNextWork, ensureSupercodexGitignore, loadSnapshotForRun, loadSupervisorRuntime } from "./workspace.js";
 import { parseReasoningEffort, readSupervisorSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
@@ -80,30 +80,17 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
   const work = chooseNextWork(snapshot);
   const authManager = authManagerFromArgs(args);
   const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
-  const nextPlanReviewFresh = shouldStartFreshPlanReviewThread(snapshot.supervisorSession, work);
-  const nextThread = nextPlanReviewFresh ? null : resumableThreadId(snapshot.supervisorSession);
-  const nextResume = shouldResumeStoredThread(snapshot.supervisorSession, nextPlanReviewFresh);
+  const nextThread = resumableThreadId(snapshot.supervisorSession);
+  const nextResume = shouldResumeStoredThread(snapshot.supervisorSession);
   console.log(
     JSON.stringify(
       {
         project,
         done: snapshot.done,
-        phaseLocked: snapshot.phaseLocked,
-        missingDocs: snapshot.missingDocs,
-        state: {
-          mode: snapshot.state.mode,
-          phase: snapshot.state.phase,
-          currentStageId: snapshot.state.currentStageId,
-          currentTaskId: snapshot.state.currentTaskId,
-        },
-        nextWork: {
-          kind: work.kind,
-          stageId: work.stageId,
-          taskId: work.taskId,
-          title: work.title,
-          reason: work.reason,
-          source: work.source,
-        },
+        mode: "native",
+        goalStatus: snapshot.supervisorSession.goal_status ?? null,
+        sessionStatus: snapshot.state.phase,
+        sessionLabel: work.title,
         supercodexSession: snapshot.supervisorSession,
         supercodexSessionResumable: Boolean(nextThread),
         authRotation: {
@@ -159,9 +146,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
           launch: `${bunBin} --preload @opentui/solid/preload src/opentui-app.tsx`,
         },
         gitAvailable: gitStatus.status === 0,
-        missingDocs: snapshot.missingDocs,
-        hasSupercodexState: Object.keys(snapshot.state).length > 0,
-        hasAutoDevState: Object.keys(snapshot.autoDevState).length > 0,
+        nativeSession: snapshot.supervisorSession,
         authManagerRoot: authManager.root,
         codexHome: authManager.codexHome,
         authAccounts: await authManager.listAccounts(),
@@ -302,6 +287,7 @@ function appServerOptionsFromArgs(args: ParsedArgs): AppServerOptions {
     codexBin: stringFlag(args, "codex-bin", "codex"),
     model: booleanFlag(args, "use-codex-config-model") ? null : stringFlag(args, "model", "") || null,
     reasoningEffort: reasoning ? parseReasoningEffort(reasoning) : null,
+    inheritNativePermissions: !("sandbox" in args.flags || "approval" in args.flags),
     sandbox: stringFlag(args, "sandbox", defaultAppServerOptions.sandbox) as AppServerOptions["sandbox"],
     approvalPolicy: stringFlag(args, "approval", "never") as AppServerOptions["approvalPolicy"],
     timeoutSeconds: optionalNumberFlag(args, "timeout-seconds"),
@@ -451,10 +437,10 @@ Commands:
   tui         Start the interactive TUI explicitly
   init        Create the local runtime directory only
   codex       Forward all remaining arguments to the original Codex CLI
-  status      Show recovered state and next work
-  doctor      Check Codex app-server, git, scaffold, and auth availability
+  status      Show native session and goal metadata
+  doctor      Check Codex app-server, git, and auth availability
   run         Start a native goal or reconnect to a saved native session
-  once        Alias for run --max-cycles 1
+  once        Compatibility alias for run
   attach      Attach-only TUI for an already running SuperCodex run
   interrupt   Steer the active app-server turn, or inject the message into the next turn
   auth        Manage saved Codex auth.json accounts
@@ -465,13 +451,6 @@ Common:
   --clarify <text>           Clarify requirements without implementation
   --timeout-seconds <n>
   --idle-timeout-seconds <n>  Optional no-event timeout; disabled by default
-  --max-retries <n>           Retry threshold before recoverable failures escalate to a fresh thread; default 10
-  --network-transient-max-retries <n>
-                              Same-thread network transient failures before fresh thread; default 10
-  --remote-compaction-max-retries <n>
-                              Same-thread remote pre-sampling compaction failures before fresh thread; default 20
-  --same-session-retry-limit <n>
-                              Same-thread failure threshold before starting a fresh thread; default 10
   --codex-bin <path-or-name>
   --supercodex-home <path>     Saved auth/config root; defaults to ~/.supercodex
   --run-id <id>               Isolate SuperCodex controls/session for parallel worktrees

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AppServerClient, AppServerRunner, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
+import { AppServerClient, AppServerRunner, GoalTurnJournal, ensureNativeGoal, findNativeGoal, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
 import { requestSteer } from "../src/control.js";
 
 test("classifyAppServerFailure maps structured Codex errors", () => {
@@ -391,148 +391,72 @@ test("thread/resume params reopen the saved Codex app-server thread", () => {
   assert.equal(params.approvalPolicy, "never");
 });
 
-test("goal-mode retry on a resumed thread continues without replaying /goal prompt", async () => {
-  const runner = new AppServerRunner(undefinedDefaultOptions(), null);
-  const calls: Array<{ method: string; params?: unknown }> = [];
-  const input = await (
-    runner as unknown as {
-      turnStartInputForThread(
-        client: { request(method: string, params?: unknown): Promise<Record<string, unknown>> },
-        input: { threadId: string; prompt: string; resume: boolean },
-      ): Promise<Array<Record<string, unknown>>>;
-    }
-  ).turnStartInputForThread(
-    {
-      async request(method, params) {
-        calls.push({ method, params });
-        if (method === "thread/goal/get") {
-          return { goal: { threadId: "thr_saved", objective: "Build all", status: "active" } };
-        }
-        throw new Error(`unexpected method ${method}`);
-      },
-    },
-    { threadId: "thr_saved", prompt: "/goal Build all", resume: true },
-  );
-
-  assert.deepEqual(calls, [{ method: "thread/goal/get", params: { threadId: "thr_saved" } }]);
-  assert.deepEqual(input, []);
+test("new native goal uses thread/goal/set, not turn/start or text replay", async () => {
+  const calls: Array<{method:string; params?:unknown}> = [];
+  const goal = { threadId: "thr", objective: "Build all", status: "active" };
+  const client = { async request(method:string, params?:unknown) { calls.push({method,params}); return {goal}; } };
+  assert.deepEqual(await ensureNativeGoal(client, "thr", "Build all", false), goal);
+  assert.deepEqual(calls, [{method:"thread/goal/set",params:{threadId:"thr",objective:"Build all",status:"active",origin:"user"}}]);
 });
 
-test("goal-mode retry reactivates paused goal before continuing", async () => {
-  const runner = new AppServerRunner(undefinedDefaultOptions(), null);
-  const calls: Array<{ method: string; params?: unknown }> = [];
-  const input = await (
-    runner as unknown as {
-      turnStartInputForThread(
-        client: { request(method: string, params?: unknown): Promise<Record<string, unknown>> },
-        input: { threadId: string; prompt: string; resume: boolean },
-      ): Promise<Array<Record<string, unknown>>>;
-    }
-  ).turnStartInputForThread(
-    {
-      async request(method, params) {
-        calls.push({ method, params });
-        if (method === "thread/goal/get") {
-          return { goal: { threadId: "thr_saved", objective: "Build all", status: "paused" } };
-        }
-        if (method === "thread/goal/set") {
-          return { goal: { threadId: "thr_saved", objective: "Build all", status: "active" } };
-        }
-        throw new Error(`unexpected method ${method}`);
-      },
-    },
-    { threadId: "thr_saved", prompt: "/goal Build all", resume: true },
-  );
-
-  assert.deepEqual(calls, [
-    { method: "thread/goal/get", params: { threadId: "thr_saved" } },
-    { method: "thread/goal/set", params: { threadId: "thr_saved", status: "active" } },
-  ]);
-  assert.deepEqual(input, []);
+test("resuming a native goal does not replay it; pause and budget are respected", async () => {
+  for (const status of ["active","paused","blocked","budgetLimited","usageLimited","complete"]) {
+    const calls:string[]=[];
+    const client={async request(method:string){calls.push(method);return {goal:{threadId:"thr",objective:"Build all",status}};}};
+    assert.equal((await ensureNativeGoal(client,"thr","Build all",true)).status,status);
+    assert.deepEqual(calls,["thread/goal/get"]);
+  }
 });
 
-test("goal-mode retry falls back to /goal prompt replay when goal API is unavailable", async () => {
-  const runner = new AppServerRunner(undefinedDefaultOptions(), null);
-  const calls: Array<{ method: string; params?: unknown }> = [];
-  const input = await (
-    runner as unknown as {
-      turnStartInputForThread(
-        client: { request(method: string, params?: unknown): Promise<Record<string, unknown>> },
-        input: { threadId: string; prompt: string; resume: boolean },
-      ): Promise<Array<Record<string, unknown>>>;
-    }
-  ).turnStartInputForThread(
-    {
-      async request(method, params) {
-        calls.push({ method, params });
-        throw new Error('{"code":-32601,"message":"Method not found"}');
-      },
-    },
-    { threadId: "thr_saved", prompt: "/goal Build all", resume: true },
-  );
-
-  assert.deepEqual(calls, [{ method: "thread/goal/get", params: { threadId: "thr_saved" } }]);
-  assert.deepEqual(input, [{ type: "text", text: "/goal Build all", text_elements: [] }]);
+test("explicit user resume reactivates paused goal but not budget-limited goal", async () => {
+  for(const initial of ["paused","budgetLimited"]){
+    const calls: Array<{method:string;params?:unknown}>=[];
+    const client={async request(method:string,params?:unknown){calls.push({method,params});return {goal:{threadId:"thr",objective:"Build all",status:method==="thread/goal/set"?"active":initial}};}};
+    const result=await ensureNativeGoal(client,"thr","Build all",true,"user");
+    assert.equal(result.status,initial==="paused"?"active":"budgetLimited");
+    assert.equal(calls.length,initial==="paused"?2:1);
+    if(initial==="paused") assert.deepEqual(calls[1],{method:"thread/goal/set",params:{threadId:"thr",status:"active",origin:"user"}});
+  }
 });
 
-test("waitForGoalContinuationTurn attaches to an auto-resumed in-progress goal turn", async () => {
-  const runner = new AppServerRunner(undefinedDefaultOptions(), null);
-  let reads = 0;
-  const turnId = await (
-    runner as unknown as {
-      waitForGoalContinuationTurn(
-        client: { request(method: string, params?: unknown): Promise<Record<string, unknown>> },
-        threadId: string,
-        timeoutMs?: number,
-        intervalMs?: number,
-      ): Promise<string | null>;
-    }
-  ).waitForGoalContinuationTurn(
-    {
-      async request(method, params) {
-        assert.equal(method, "thread/read");
-        assert.deepEqual(params, { threadId: "thr_saved", includeTurns: true });
-        reads += 1;
-        if (reads < 2) {
-          return { thread: { turns: [] } };
-        }
-        return { thread: { turns: [{ id: "turn_goal", status: "inProgress" }] } };
-      },
-    },
-    "thr_saved",
-    50,
-    0,
-  );
-
-  assert.equal(turnId, "turn_goal");
-  assert.equal(reads >= 2, true);
+test("native goal protocol failure is explicit; ordinary sessions can still be used", async () => {
+  const client={async request():Promise<Record<string,unknown>>{throw new Error('{"code":-32601,"message":"Method not found"}');}};
+  await assert.rejects(ensureNativeGoal(client,"thr","Build all",false),/Native goal protocol/);
+  assert.equal(await findNativeGoal(client,"thr"),null);
 });
 
-test("waitForGoalContinuationTurn returns null when no in-progress turn appears", async () => {
-  const runner = new AppServerRunner(undefinedDefaultOptions(), null);
-  const turnId = await (
-    runner as unknown as {
-      waitForGoalContinuationTurn(
-        client: { request(method: string, params?: unknown): Promise<Record<string, unknown>> },
-        threadId: string,
-        timeoutMs?: number,
-        intervalMs?: number,
-      ): Promise<string | null>;
-    }
-  ).waitForGoalContinuationTurn(
-    {
-      async request(method, params) {
-        assert.equal(method, "thread/read");
-        assert.deepEqual(params, { threadId: "thr_saved", includeTurns: true });
-        return { thread: { turns: [{ id: "turn_done", status: "completed" }] } };
-      },
-    },
-    "thr_saved",
-    20,
-    0,
-  );
+test("buffered notifications keep fast turns separate by thread and survive completion before start", () => {
+  const journal=new GoalTurnJournal();
+  journal.observe({method:"turn/completed",params:{threadId:"other",turn:{id:"x",status:"completed"}}});
+  journal.observe({method:"turn/completed",params:{threadId:"thr",turn:{id:"t1",status:"completed"}}});
+  journal.observe({method:"turn/started",params:{threadId:"thr",turn:{id:"t1",status:"inProgress"}}});
+  journal.observe({method:"turn/started",params:{threadId:"thr",turn:{id:"t2",status:"inProgress"}}});
+  assert.equal(journal.next("thr",new Set()),"t1");
+  assert.deepEqual(journal.completion("thr","t1"),{threadId:"thr",turn:{id:"t1",status:"completed"}});
+  assert.equal(journal.next("thr",new Set(["t1"])),"t2");
+  assert.equal(journal.completion("thr","t2"),null);
+});
 
-  assert.equal(turnId, null);
+test("native lifecycle consumes two completed turns before reporting goal complete", async () => {
+  const runner=new AppServerRunner(undefinedDefaultOptions(),null);
+  const journal=new GoalTurnJournal();
+  for(const id of ["t1","t2"]) journal.observe({method:"turn/completed",params:{threadId:"thr",turn:{id,status:"completed"}}});
+  const started:string[]=[];
+  let reads=0;
+  const calls:string[]=[];
+  const client={async request(method:string){
+    calls.push(method);
+    if(method==="thread/read")return {thread:{turns:[]}};
+    if(method==="thread/goal/set")return {goal:{threadId:"thr",objective:"Build all",status:"active"}};
+    if(method==="thread/goal/get")return {goal:{threadId:"thr",objective:"Build all",status:++reads===1?"active":"complete"}};
+    throw new Error("unexpected method "+method);
+  }};
+  const lifecycle=runner as unknown as {runGoalLifecycle(input:Record<string,unknown>):Promise<{goalStatus:string}>};
+  const result=await lifecycle.runGoalLifecycle({client,project:"unused",threadId:"thr",objective:"Build all",resume:false,journal,
+    saveRunning:async(id:string)=>{started.push(id);},setOperator:()=>undefined});
+  assert.deepEqual(started,["t1","t2"]);
+  assert.equal(result.goalStatus,"complete");
+  assert.ok(!calls.includes("turn/start"));
 });
 
 function undefinedDefaultOptions() {

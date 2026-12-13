@@ -52,7 +52,7 @@ export function controlHandledDir(project: string, runId?: string | null): strin
   return join(controlQueueRoot(project, runId), "handled");
 }
 
-export async function requestNativeRpc(project: string, method: string, params: JsonObject, runId?: string | null): Promise<ControlRequest> {
+export async function requestNativeRpc(project: string, method: string, params: JsonObject | undefined, runId?: string | null): Promise<ControlRequest> {
   return await enqueueControl(project, { action: "rpc", rpcMethod: method, rpcParams: params }, runId);
 }
 

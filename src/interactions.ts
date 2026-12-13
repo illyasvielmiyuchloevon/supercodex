@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supervisorDataRoot } from "./settings.js";
@@ -68,6 +68,22 @@ export function respondedInteractionsDir(project: string, runId?: string | null)
 
 export function handledInteractionsDir(project: string, runId?: string | null): string {
   return join(interactionsRoot(project, runId), "handled");
+}
+
+// Native request IDs are scoped to a connection. Preserve expired question
+// metadata for diagnostics, but never replay a response from a dead connection.
+export async function expireInteractionRequests(project: string, runId?: string | null): Promise<void> {
+  const pending = pendingInteractionsDir(project, runId);
+  const expired = join(interactionsRoot(project, runId), "expired");
+  const entries = await readdir(pending).catch(() => []);
+  if (entries.length) await mkdir(expired, { recursive: true });
+  for (const name of entries.filter(name => name.endsWith(".json"))) {
+    await rename(join(pending, name), join(expired, name)).catch(() => undefined);
+  }
+  const responses = respondedInteractionsDir(project, runId);
+  for (const name of (await readdir(responses).catch(() => [])).filter(name => name.endsWith(".json"))) {
+    await rm(join(responses, name), { force: true });
+  }
 }
 
 export async function captureInteractionRequest(project: string, request: JsonObject, runId?: string | null): Promise<InteractionRecord> {

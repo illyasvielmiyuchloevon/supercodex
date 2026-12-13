@@ -147,7 +147,7 @@ test("slash command palette opens while typing a leading slash", () => {
   assert.ok(all.some((item) => item.name === "new"));
   assert.equal(slashCommandSuggestions("/mod")[0]?.name, "model");
   assert.equal(slashCommandSuggestions("/think")[0]?.name, "reasoning");
-  assert.equal(slashCommandSuggestions("/cl")[0]?.name, "new");
+  assert.equal(slashCommandSuggestions("/cl")[0]?.name, "clarify");
 });
 
 test("interaction keyboard helper confirms selected choice with enter and preserves shortcuts", () => {
@@ -328,72 +328,13 @@ test("fresh managed sessions use sanitized unique run IDs", () => {
   assert.notEqual(first, second);
 });
 
-test("managed plain input keeps a /start-selected run instead of opening fresh", () => {
-  assert.equal(
-    managedPlainTextAction({
-      supervisorRunning: false,
-      activeRunStarted: false,
-      activeRunIsResume: false,
-    }),
-    "initial_message",
-  );
-  assert.equal(
-    managedPlainTextAction({
-      supervisorRunning: false,
-      activeRunStarted: true,
-      activeRunIsResume: false,
-    }),
-    "new_message",
-  );
-  assert.equal(
-    managedPlainTextAction({
-      supervisorRunning: false,
-      activeRunStarted: true,
-      activeRunIsResume: true,
-    }),
-    "steer",
-  );
-  assert.equal(
-    managedPlainTextAction({
-      supervisorRunning: true,
-      activeRunStarted: true,
-      activeRunIsResume: false,
-    }),
-    "steer",
-  );
-
-  assert.equal(
-    shouldCreateFreshRunForManagedMessage({
-      supervisorRunning: false,
-      activeRunStarted: false,
-      activeRunIsResume: false,
-    }),
-    false,
-  );
-  assert.equal(
-    shouldCreateFreshRunForManagedMessage({
-      supervisorRunning: false,
-      activeRunStarted: true,
-      activeRunIsResume: false,
-    }),
-    true,
-  );
-  assert.equal(
-    shouldCreateFreshRunForManagedMessage({
-      supervisorRunning: false,
-      activeRunStarted: true,
-      activeRunIsResume: true,
-    }),
-    false,
-  );
-  assert.equal(
-    shouldCreateFreshRunForManagedMessage({
-      supervisorRunning: true,
-      activeRunStarted: true,
-      activeRunIsResume: true,
-    }),
-    false,
-  );
+test("managed plain input stays on its current native thread until /new", () => {
+  for (const activeRunIsResume of [false,true]) {
+    assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:true,activeRunIsResume}), "steer");
+    assert.equal(shouldCreateFreshRunForManagedMessage({supervisorRunning:false,activeRunStarted:true,activeRunIsResume}), false);
+  }
+  assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:false,activeRunIsResume:false}),"initial_message");
+  assert.equal(managedPlainTextAction({supervisorRunning:true,activeRunStarted:true,activeRunIsResume:false}),"steer");
 });
 
 test("input viewport keeps long pasted text on one rendered row with visible cursor", () => {

@@ -71,3 +71,24 @@ test("answers request_user_input with freeform response", async () => {
     },
   });
 });
+
+test("multi-question input requires every ID and sends native response shape", async () => {
+  const project=await mkdtemp(join(tmpdir(),"supercodex-multi-input-"));
+  const record=await captureInteractionRequest(project,{id:7,method:"item/tool/requestUserInput",params:{questions:[
+    {id:"language",question:"Language?",isOther:false,options:[{label:"Rust"},{label:"TypeScript"}]},
+    {id:"scope",question:"Scope?",isOther:true,options:null},
+  ]}},"run-multi");
+  assert.match(record.summary,/\[language\]/);
+  assert.match(record.summary,/\[scope\]/);
+  await assert.rejects(answerInteraction(project,'{"language":"Rust"}',record.id,"run-multi"),/scope/);
+  await assert.rejects(chooseInteraction(project,record.id,"accept","run-multi"),/Invalid choice/);
+  const response=await answerInteraction(project,'{"language":"Rust","scope":"CLI"}',record.id,"run-multi");
+  assert.deepEqual(response.response,{answers:{language:{answers:["Rust"]},scope:{answers:["CLI"]}}});
+});
+
+test("wrong approval choice never falls back to accept", async () => {
+  const project=await mkdtemp(join(tmpdir(),"supercodex-bad-choice-"));
+  const record=await captureInteractionRequest(project,{id:8,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["accept","decline"]}},"run");
+  await assert.rejects(chooseInteraction(project,record.id,"invalid","run"),/Invalid choice/);
+  assert.equal((await readInteractionResponses(project,"run")).length,0);
+});

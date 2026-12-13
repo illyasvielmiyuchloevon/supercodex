@@ -4,7 +4,7 @@ import { readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supervisorDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 
-export function parseNativeRpc(input: string): { method: string; params: JsonObject } {
+export function parseNativeRpc(input: string): { method: string; params?: JsonObject } {
   const match = input.trim().match(/^([A-Za-z][A-Za-z0-9_./-]*)(?:\s+([\s\S]+))?$/);
   if (!match?.[1]) throw new Error("Usage: /rpc <method> [JSON object]");
   const method = match[1];
@@ -13,7 +13,8 @@ export function parseNativeRpc(input: string): { method: string; params: JsonObj
       /^(thread\/(start|resume|fork|unsubscribe)|turn\/(start|steer|interrupt)|thread\/goal\/(set|clear))$/.test(method)) {
     throw new Error("Use the dedicated session command or supercodex codex for lifecycle changes.");
   }
-  const value: unknown = match[2] ? JSON.parse(match[2]) : {};
+  if (!match[2]) return { method };
+  const value: unknown = JSON.parse(match[2]);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("RPC params must be a JSON object.");
   return { method, params: value as JsonObject };
 }
