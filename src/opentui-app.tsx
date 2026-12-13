@@ -194,6 +194,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           supervisorRunning={activity().running}
           onSubmit={props.onSubmit}
           recordHistory={!currentInteraction()}
+          suppressPalette={Boolean(interactionPicker() || activePicker())}
           onCommandChoice={props.onCommandChoice}
           picker={promptPicker()}
           pickerSelection={pickerSelection()}

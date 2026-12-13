@@ -18,11 +18,9 @@ describe("OpenTUI frontend", () => {
     expect(frame).not.toContain("exiOpenTUI");
   });
 
-  test("renders command palette and Codex interaction picker as OpenTUI components", async () => {
+  test("native approval takes precedence over the slash palette without overlapping overlays", async () => {
     const frame = await smokeRenderOpenTuiPanels();
-    expect(frame).toContain("Slash commands");
-    expect(frame).toContain("/start");
-    expect(frame).toContain("/model");
+    expect(frame).not.toContain("Slash commands");
     expect(frame).toContain("Command Approval");
     expect(frame).toContain("npm test");
     expect(frame).toContain("accept");
@@ -170,7 +168,7 @@ describe("OpenTUI frontend", () => {
     expect(frame).toContain("metadata stays visible");
     expect(frame).toContain("model gpt-5.5");
     expect(frame).toContain("msgs 1");
-    expect(frame).toContain("stage stage-22");
+    expect(frame).toMatch(/stage\s+stage-22/);
   });
 
   test("prefers canonical transcript lines over stale structured messages", async () => {

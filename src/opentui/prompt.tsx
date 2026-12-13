@@ -38,6 +38,7 @@ export function AgentPrompt(props: {
   supervisorRunning?: boolean;
   onSubmit?: (value: string, textarea: TextareaRenderable) => void | Promise<void>;
   recordHistory?: boolean;
+  suppressPalette?: boolean;
   onCommandChoice?: (suggestion: SlashCommandSuggestion, textarea: TextareaRenderable, submit: boolean) => void | Promise<void>;
   picker?: AgentPickerRecord | null;
   pickerSelection?: number;
@@ -58,7 +59,7 @@ export function AgentPrompt(props: {
   const [historyIndex, setHistoryIndex] = createSignal(0);
   const [stash, setStash] = createSignal<PromptStashEntry[]>([]);
   const [pasteSummaries, setPasteSummaries] = createSignal<PasteSummary[]>([]);
-  const suggestions = createMemo(() => slashCommandSuggestions(value(), input?.cursorOffset ?? value().length));
+  const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(), input?.cursorOffset ?? value().length));
 
   onMount(() => {
     void refreshPromptState();

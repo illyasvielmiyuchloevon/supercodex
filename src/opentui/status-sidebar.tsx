@@ -53,7 +53,7 @@ export function StatusSidebar(props: {
           },
         }}
       >
-        <box flexShrink={0} gap={1} paddingRight={1}>
+        <box flexShrink={0} gap={0} paddingRight={1}>
           <text fg={props.theme.primary}>
             <b>SuperCodex</b>
           </text>

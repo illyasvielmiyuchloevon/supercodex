@@ -27,9 +27,12 @@ export function SessionFooter(props: {
   const thread = shorten(String(props.status.threadId ?? "none"), 18);
   const turn = shorten(String(props.status.turnId ?? "none"), 18);
   return (
-    <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panel}>
+    <box height={2} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panel}>
       <text fg={props.theme.muted} wrapMode="none">
-        {shortenByCellWidth(["status " + runtime, "model " + model, "effort " + reasoning, "auth " + String(props.status.activeAuth ?? "none"), "route " + (settings.autoRoute === false ? "off" : "on"), "req " + props.interactions.length, "theme " + tuiTheme, "mouse " + mouse, "perm " + sandbox + "/" + approval, "thread " + thread, "turn " + turn, "lines " + props.lineCount].join(" · "), Math.max(1, dimensions().width - 2))}
+        {shortenByCellWidth(["msgs " + props.messages.length, "req " + props.interactions.length, "model " + model, "effort " + reasoning, "auth " + String(props.status.activeAuth ?? "none")].join(" · "), Math.max(1, dimensions().width - 2))}
+      </text>
+      <text fg={props.theme.muted} wrapMode="none">
+        {shortenByCellWidth(["theme " + tuiTheme, "mouse " + mouse, "status " + runtime, "route " + (settings.autoRoute === false ? "off" : "on"), "perm " + sandbox + "/" + approval, "thread " + thread, "turn " + turn, "lines " + props.lineCount].join(" · "), Math.max(1, dimensions().width - 2))}
       </text>
     </box>
   );
