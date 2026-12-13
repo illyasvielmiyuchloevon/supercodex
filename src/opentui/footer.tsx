@@ -1,3 +1,5 @@
+import { useTerminalDimensions } from "@opentui/solid";
+import { shortenByCellWidth } from "../display-width.js";
 import type { InteractionRecord } from "../interactions.js";
 import type { JsonObject } from "../types.js";
 import type { AgentTuiConfig } from "./config";
@@ -12,6 +14,7 @@ export function SessionFooter(props: {
   tuiConfig?: AgentTuiConfig;
   theme: AgentTuiTheme;
 }) {
+  const dimensions = useTerminalDimensions();
   const settings = isObject(props.status.settings) ? props.status.settings : {};
   const effectiveConfig = isObject(props.status.effectiveCodexConfig) ? props.status.effectiveCodexConfig : {};
   const model = String(settings.model ?? effectiveConfig.model ?? "unset");
@@ -26,16 +29,14 @@ export function SessionFooter(props: {
   return (
     <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panel}>
       <text fg={props.theme.muted} wrapMode="none">
-        msgs {props.messages.length} · req {props.interactions.length} · status {runtime} · model {shorten(model, 18)} · theme {shorten(tuiTheme, 18)} · mouse {mouse} · perm {shorten(`${sandbox}/${approval}`, 24)} · reasoning {shorten(reasoning, 8)} · auth {shorten(String(props.status.activeAuth ?? "none"), 14)} · thread {thread} · turn {turn} · lines {props.lineCount}
+        {shortenByCellWidth(["status " + runtime, "model " + model, "effort " + reasoning, "auth " + String(props.status.activeAuth ?? "none"), "route " + (settings.autoRoute === false ? "off" : "on"), "req " + props.interactions.length, "theme " + tuiTheme, "mouse " + mouse, "perm " + sandbox + "/" + approval, "thread " + thread, "turn " + turn, "lines " + props.lineCount].join(" · "), Math.max(1, dimensions().width - 2))}
       </text>
     </box>
   );
 }
 
 function shorten(value: string, width: number): string {
-  if (value.length <= width) return value;
-  if (width <= 3) return value.slice(0, width);
-  return `${value.slice(0, width - 3)}...`;
+  return shortenByCellWidth(value, width);
 }
 
 function isObject(value: unknown): value is JsonObject {

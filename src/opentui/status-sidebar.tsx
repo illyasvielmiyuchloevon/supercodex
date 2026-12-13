@@ -1,3 +1,4 @@
+import { padRightCells, shortenByCellWidth } from "../display-width.js";
 import { createMemo, For } from "solid-js";
 import type { InteractionRecord } from "../interactions.js";
 import type { JsonObject } from "../types.js";
@@ -13,7 +14,7 @@ export function StatusSidebar(props: {
   tuiConfig?: AgentTuiConfig;
   theme: AgentTuiTheme;
 }) {
-  const contentWidth = createMemo(() => Math.max(6, (props.width ?? 40) - 12));
+  const contentWidth = createMemo(() => Math.max(6, (props.width ?? 40) - 14));
   const statusLines = createMemo(() => {
     const settings = isObject(props.status.settings) ? props.status.settings : {};
     const effectiveConfig = isObject(props.status.effectiveCodexConfig) ? props.status.effectiveCodexConfig : {};
@@ -28,6 +29,8 @@ export function StatusSidebar(props: {
       ["model", shorten(String(settings.model ?? effectiveConfig.model ?? "unset"), valueWidth)],
       ["reasoning", String(settings.reasoningEffort ?? effectiveConfig.reasoningEffort ?? "unset")],
       ["auth", String(props.status.activeAuth ?? "none")],
+      ["routing", settings.autoRoute === false ? "off" : "on"],
+      ["persistent", (settings.reasoningEffort ?? effectiveConfig.reasoningEffort) === "persistent" ? "on" : "off"],
       ["theme", shorten(themeLabel(props.tuiConfig), valueWidth)],
       ["mouse", props.tuiConfig?.mouse === false ? "off" : "on"],
       ["sandbox", shorten(String(settings.sandbox ?? effectiveConfig.sandbox ?? "danger-full-access"), valueWidth)],
@@ -57,8 +60,8 @@ export function StatusSidebar(props: {
           <For each={statusLines()}>
             {(row) => (
               <text fg={props.theme.text} wrapMode="none">
-                <span style={{ fg: props.theme.muted }}>{row[0]} </span>
-                {row[1]}
+                <span style={{ fg: props.theme.muted }}>{padRightCells(row[0] ?? "", 9)} </span>
+                {shortenByCellWidth(row[1] ?? "", contentWidth())}
               </text>
             )}
           </For>
@@ -86,9 +89,7 @@ function themeLabel(config?: AgentTuiConfig): string {
 }
 
 function shorten(value: string, width: number): string {
-  if (value.length <= width) return value;
-  if (width <= 3) return value.slice(0, width);
-  return `${value.slice(0, width - 3)}...`;
+  return shortenByCellWidth(value, width);
 }
 
 function isObject(value: unknown): value is JsonObject {

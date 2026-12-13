@@ -4,12 +4,17 @@ export function stripAnsi(value: string): string {
   return value.replace(ANSI_SEQUENCE, "");
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+function graphemes(value: string): string[] {
+  return Array.from(graphemeSegmenter.segment(value), item => item.segment);
+}
+function graphemeCellWidth(value: string): number {
+  if (/\p{Emoji_Presentation}|\uFE0F|\u20E3|\p{Regional_Indicator}/u.test(value)) return 2;
+  if (value.includes("\u200d") && /\p{Extended_Pictographic}/u.test(value)) return 2;
+  return Array.from(value).reduce((sum, char) => sum + charCellWidth(char), 0);
+}
 export function displayCellWidth(value: string): number {
-  let width = 0;
-  for (const char of stripAnsi(value)) {
-    width += charCellWidth(char);
-  }
-  return width;
+  return graphemes(stripAnsi(value)).reduce((sum, cluster) => sum + graphemeCellWidth(cluster), 0);
 }
 
 export function padRightCells(value: string, width: number): string {
@@ -30,29 +35,19 @@ export function sliceAnsiByCellWidth(value: string, width: number): string {
   let used = 0;
   let output = "";
   let sawAnsi = false;
-  for (let index = 0; index < value.length; ) {
-    if (value[index] === "\x1b" && value[index + 1] === "[") {
-      const match = value.slice(index).match(/^\x1b\[[0-9;?]*[ -/]*[@-~]/);
-      if (match) {
-        sawAnsi = true;
-        output += match[0];
-        index += match[0].length;
-        continue;
-      }
+  const parts = value.split(/(\x1b\[[0-9;?]*[ -/]*[@-~])/g);
+  outer: for (const part of parts) {
+    if (/^\x1b\[/.test(part)) {
+      sawAnsi = true;
+      output += part;
+      continue;
     }
-
-    const codePoint = value.codePointAt(index);
-    if (codePoint === undefined) {
-      break;
+    for (const cluster of graphemes(part)) {
+      const cells = graphemeCellWidth(cluster);
+      if (cells > 0 && used + cells > safeWidth) break outer;
+      output += cluster;
+      used += cells;
     }
-    const char = String.fromCodePoint(codePoint);
-    const widthForChar = charCellWidth(char);
-    if (widthForChar > 0 && used + widthForChar > safeWidth) {
-      break;
-    }
-    output += char;
-    used += widthForChar;
-    index += char.length;
   }
   return sawAnsi ? `${output}\x1b[0m` : output;
 }
@@ -66,12 +61,12 @@ export function sliceTextEndByCellWidth(value: string, width: number): string {
   if (safeWidth <= 0) {
     return "";
   }
-  const chars = Array.from(value);
+  const chars = graphemes(stripAnsi(value));
   const selected: string[] = [];
   let used = 0;
   for (let index = chars.length - 1; index >= 0; index--) {
     const char = chars[index] ?? "";
-    const widthForChar = charCellWidth(char);
+    const widthForChar = graphemeCellWidth(char);
     if (widthForChar > 0 && used + widthForChar > safeWidth) {
       break;
     }
@@ -145,7 +140,7 @@ function charCellWidth(char: string): number {
   if (codePoint === 0 || codePoint < 32 || (codePoint >= 0x7f && codePoint < 0xa0)) {
     return 0;
   }
-  if (isCombining(codePoint)) {
+  if (isCombining(codePoint) || /\p{Mark}/u.test(char)) {
     return 0;
   }
   return isWide(codePoint) ? 2 : 1;
@@ -166,7 +161,7 @@ function isCombining(codePoint: number): boolean {
 function wrapTokens(value: string): string[] {
   const tokens: string[] = [];
   let asciiRun = "";
-  for (const char of value) {
+  for (const char of graphemes(value)) {
     if (isAsciiTokenChar(char) || (asciiRun && isAsciiWrapperChar(char)) || isOpeningAsciiWrapperChar(char)) {
       asciiRun += char;
       continue;
@@ -188,8 +183,8 @@ function splitLongToken(token: string, width: number): string[] {
   const segments: string[] = [];
   let current = "";
   let currentWidth = 0;
-  for (const char of token) {
-    const widthForChar = charCellWidth(char);
+  for (const char of graphemes(token)) {
+    const widthForChar = graphemeCellWidth(char);
     if (widthForChar > 0 && currentWidth > 0 && currentWidth + widthForChar > safeWidth) {
       segments.push(current);
       current = "";

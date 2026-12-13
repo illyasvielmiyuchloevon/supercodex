@@ -1,3 +1,4 @@
+import { shortenByCellWidth } from "../display-width.js";
 import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
@@ -265,9 +266,7 @@ export function pickerAnchorFrame(anchor: BoxRenderable): PickerFrame {
 }
 
 export function truncateAscii(text: string, width: number): string {
-  if (text.length <= width) return text;
-  if (width <= 3) return text.slice(0, width);
-  return `${text.slice(0, width - 3)}...`;
+  return shortenByCellWidth(text.replace(/[\r\n\t]/g, " "), width);
 }
 
 function optionBackground(option: AgentPickerOption, theme: AgentTuiTheme) {
