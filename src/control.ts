@@ -14,7 +14,7 @@ import type { JsonObject, ReasoningEffort } from "./types.js";
 
 const legacyControlFile = "control.json";
 
-export type ControlAction = "auth_use" | "fresh_next" | "interrupt" | "pause" | "resume" | "set_settings" | "steer";
+export type ControlAction = "auth_use" | "fresh_next" | "interrupt" | "pause" | "resume" | "set_settings" | "steer" | "rpc";
 export type ControlStatus = "handled" | "observed" | "pending";
 
 export interface ControlRequest extends JsonObject {
@@ -24,6 +24,8 @@ export interface ControlRequest extends JsonObject {
   message?: string;
   settings?: SupervisorSettingsPatch;
   authName?: string;
+  rpcMethod?: string;
+  rpcParams?: JsonObject;
   runId?: string;
   createdAt: string;
   observedAt: string | null;
@@ -48,6 +50,10 @@ export function controlPendingDir(project: string, runId?: string | null): strin
 
 export function controlHandledDir(project: string, runId?: string | null): string {
   return join(controlQueueRoot(project, runId), "handled");
+}
+
+export async function requestNativeRpc(project: string, method: string, params: JsonObject, runId?: string | null): Promise<ControlRequest> {
+  return await enqueueControl(project, { action: "rpc", rpcMethod: method, rpcParams: params }, runId);
 }
 
 export async function requestSteer(project: string, message: string, runId?: string | null): Promise<ControlRequest> {

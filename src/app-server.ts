@@ -19,6 +19,7 @@ import { patchSupervisorSettings } from "./settings.js";
 import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, ReasoningEffort } from "./types.js";
 import { saveSupervisorRuntime } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
+import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
 
 export { summarizeAppServerNotification } from "./app-server-events.js";
 
@@ -313,6 +314,9 @@ export class AppServerRunner {
     let controlId: string | null = null;
     let goalStatus: NativeGoalStatus | undefined;
     const goalTurns = new GoalTurnJournal();
+    const liveRequests = new Set<string>();
+    const rpcTasks = new Set<Promise<void>>();
+    let clarificationQuestions = 0;
     const command = client.command();
 
     if (this.options.streamConsole) {
@@ -351,7 +355,17 @@ export class AppServerRunner {
           if (typeof message.id === "string" || typeof message.id === "number") client.respondError(message.id, -32601, "Unsupported client request: " + String(message.method));
           return;
         }
+        if (input.clarify && message.method === "item/tool/requestUserInput") {
+          const params = isPlainObject(message.params) ? message.params : {};
+          const count = Array.isArray(params.questions) ? params.questions.length : 0;
+          if (clarificationQuestions + count > 10) {
+            if (typeof message.id === "string" || typeof message.id === "number") client.respondError(message.id, -32602, "Clarification limit of 10 questions reached. Summarize using confirmed facts and reasonable assumptions.");
+            return;
+          }
+          clarificationQuestions += count;
+        }
         const interaction = await captureInteractionRequest(project, message, input.runId);
+        liveRequests.add(interaction.id);
         if (this.options.streamConsole) {
           console.error(`[codex interaction] ${summarizeInteraction(interaction)}`);
           console.error(`[codex interaction] respond in TUI with /approve, /approve-session, /deny, /cancel, or /answer <text>`);
@@ -371,9 +385,10 @@ export class AppServerRunner {
       });
 
       await client.start();
+      const restrictions = input.clarify ? { sandbox: "read-only", approvalPolicy: "never" } : {};
       const threadResponse = input.resume && input.threadId
-        ? await client.request("thread/resume", this.threadResumeParams(input.threadId, project))
-        : await client.request("thread/start", this.threadStartParams(project));
+        ? await client.request("thread/resume", { ...this.threadResumeParams(input.threadId, project), ...restrictions })
+        : await client.request("thread/start", { ...this.threadStartParams(project), ...restrictions });
       const thread = isPlainObject(threadResponse.thread) ? threadResponse.thread : {};
       activeThreadId = typeof thread.id === "string" ? thread.id : activeThreadId;
       if (!activeThreadId) {
@@ -420,7 +435,7 @@ export class AppServerRunner {
         const result = await this.runGoalLifecycle({
           client, project, runId: input.runId, threadId: activeThreadId,
           objective: goalObjective, resume: Boolean(input.resume),
-          reactivateGoal: input.reactivateGoal, journal: goalTurns, saveRunning, setOperator,
+          reactivateGoal: input.reactivateGoal, journal: goalTurns, saveRunning, setOperator, liveRequests, rpcTasks,
         });
         completion = result.completion;
         goalStatus = result.goalStatus;
@@ -446,7 +461,7 @@ export class AppServerRunner {
             client, project, runId: input.runId, threadId: targetThread, turnId: targetTurn,
             initialCompletion: goalTurns.completion(targetThread, targetTurn),
             readCompletion: () => goalTurns.completion(targetThread, targetTurn),
-            nativeGoal: existingGoal?.status === "active", setOperator,
+            nativeGoal: existingGoal?.status === "active", setOperator, liveRequests, rpcTasks,
           });
           const finished = isPlainObject(completion.turn) ? completion.turn.status : null;
           if (finished === "completed" && !input.clarify) {
@@ -455,7 +470,7 @@ export class AppServerRunner {
               const result = await this.runGoalLifecycle({
                 client, project, runId: input.runId, threadId: targetThread,
                 objective: nativeGoal.objective, resume: true, journal: goalTurns,
-                saveRunning, setOperator, completedTurns: new Set([targetTurn]),
+                saveRunning, setOperator, completedTurns: new Set([targetTurn]), liveRequests, rpcTasks,
               });
               completion = result.completion;
               goalStatus = result.goalStatus;
@@ -505,6 +520,7 @@ export class AppServerRunner {
         input.runId,
       ).catch(() => undefined);
       await client.stop();
+      await Promise.allSettled([...rpcTasks]);
     }
 
     return {
@@ -559,6 +575,8 @@ export class AppServerRunner {
     reactivateGoal?: "user" | "automatic";
     journal: GoalTurnJournal;
     completedTurns?: Set<string>;
+    liveRequests?: Set<string>;
+    rpcTasks?: Set<Promise<void>>;
     saveRunning: (turnId: string) => Promise<void>;
     setOperator: (message: string | null, id: string | null) => void;
   }): Promise<{ completion: JsonObject; goalStatus: NativeGoalStatus }> {
@@ -585,7 +603,7 @@ export class AppServerRunner {
           client, project: input.project, runId: input.runId, threadId, turnId,
           initialCompletion: journal.completion(threadId, turnId),
           readCompletion: () => journal.completion(threadId, turnId),
-          nativeGoal: true, setOperator: input.setOperator,
+          nativeGoal: true, setOperator: input.setOperator, liveRequests: input.liveRequests, rpcTasks: input.rpcTasks,
         });
         const turn = isPlainObject(completion.turn) ? completion.turn : {};
         if (turn.status !== "completed") {
@@ -607,6 +625,10 @@ export class AppServerRunner {
       // empty turn/start. Keep servicing operator controls and fail explicitly
       // if the host never admits another turn.
       for (const pending of await readPendingControls(input.project, input.runId)) {
+        if (pending.action === "rpc") {
+          await this.launchNativeRpc(client, input.project, input.runId, threadId, pending, input.rpcTasks);
+          continue;
+        }
         if (pending.action !== "interrupt" && pending.action !== "pause") continue;
         const observed = await markControlObserved(input.project, pending, input.runId);
         if (observed.action === "interrupt" || observed.action === "pause") {
@@ -627,6 +649,29 @@ export class AppServerRunner {
     }
   }
 
+  private async launchNativeRpc(client: AppServerClient, project: string, runId: string | null | undefined, threadId: string,
+    pending: Awaited<ReturnType<typeof readPendingControls>>[number], tasks?: Set<Promise<void>>): Promise<void> {
+    await markControlObserved(project, pending, runId);
+    // Don't await the RPC in the event/control pump: a native method may itself
+    // need approval or user input before returning.
+    const task = (async () => {
+      const method = pending.rpcMethod ?? "";
+      try {
+        const parsed = parseNativeRpc(method + " " + JSON.stringify(pending.rpcParams ?? {}));
+        const params = { ...parsed.params };
+        if (params.threadId === "$thread") params.threadId = threadId;
+        const result = await client.request(parsed.method, params, 15_000);
+        await saveNativeRpcResult(project, runId, { id: pending.id, method, result });
+      } catch (error) {
+        await saveNativeRpcResult(project, runId, { id: pending.id, method, error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        await markControlHandled(project, pending, runId);
+      }
+    })();
+    tasks?.add(task);
+    void task.catch(error => console.error("[supercodex RPC]", error)).finally(() => tasks?.delete(task));
+  }
+
   private async waitForTurnCompletion(input: {
     client: AppServerClient;
     project: string;
@@ -636,6 +681,8 @@ export class AppServerRunner {
     initialCompletion?: JsonObject | null;
     readCompletion?: () => JsonObject | null;
     nativeGoal?: boolean;
+    liveRequests?: Set<string>;
+    rpcTasks?: Set<Promise<void>>;
     setOperator: (message: string | null, id: string | null) => void;
   }): Promise<JsonObject> {
     const started = performance.now();
@@ -667,6 +714,7 @@ export class AppServerRunner {
       }
       const interactionResponses = await readInteractionResponses(input.project, input.runId);
       for (const response of interactionResponses) {
+        if (input.liveRequests && !input.liveRequests.delete(response.id)) continue;
         input.client.respond(response.requestId, response.response);
         await markInteractionHandled(input.project, response, input.runId);
         if (this.options.streamConsole) {
@@ -676,6 +724,10 @@ export class AppServerRunner {
 
       const pendingControls = await readPendingControls(input.project, input.runId);
       for (const pending of pendingControls) {
+        if (pending.action === "rpc") {
+          await this.launchNativeRpc(input.client, input.project, input.runId, input.threadId, pending, input.rpcTasks);
+          continue;
+        }
         const observed = await markControlObserved(input.project, pending, input.runId);
         if (observed.action === "steer" && typeof observed.message === "string" && observed.message.trim()) {
           await input.client.request("turn/steer", {

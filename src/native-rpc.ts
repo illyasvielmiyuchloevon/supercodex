@@ -1,0 +1,41 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { readJson, writeJsonAtomic } from "./fs-utils.js";
+import { supervisorDataRoot } from "./settings.js";
+import type { JsonObject } from "./types.js";
+
+export function parseNativeRpc(input: string): { method: string; params: JsonObject } {
+  const match = input.trim().match(/^([A-Za-z][A-Za-z0-9_./-]*)(?:\s+([\s\S]+))?$/);
+  if (!match?.[1]) throw new Error("Usage: /rpc <method> [JSON object]");
+  const method = match[1];
+  // Session ownership stays with the adapter; don't race its lifecycle.
+  if (/^(initialize|initialized|shutdown|exit)$/.test(method) ||
+      /^(thread\/(start|resume|fork|unsubscribe)|turn\/(start|steer|interrupt)|thread\/goal\/(set|clear))$/.test(method)) {
+    throw new Error("Use the dedicated session command or supercodex codex for lifecycle changes.");
+  }
+  const value: unknown = match[2] ? JSON.parse(match[2]) : {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("RPC params must be a JSON object.");
+  return { method, params: value as JsonObject };
+}
+export interface NativeRpcResult {
+  id: string;
+  method: string;
+  result?: unknown;
+  error?: string;
+}
+function resultsDir(project: string, runId?: string | null): string {
+  return join(supervisorDataRoot(project, runId), "rpc-results");
+}
+export async function saveNativeRpcResult(project: string, runId: string | null | undefined, result: NativeRpcResult): Promise<void> {
+  await writeJsonAtomic(join(resultsDir(project, runId), result.id + ".json"), result);
+}
+export async function readNativeRpcResults(project: string, runId?: string | null): Promise<NativeRpcResult[]> {
+  const dir = resultsDir(project, runId);
+  const entries = await readdir(dir).catch(() => []);
+  const results: NativeRpcResult[] = [];
+  for (const name of entries.filter(name => name.endsWith(".json"))) {
+    const result = await readJson<NativeRpcResult | null>(join(dir, name), null);
+    if (result?.id && result.method) results.push(result);
+  }
+  return results;
+}

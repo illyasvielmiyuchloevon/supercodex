@@ -147,7 +147,7 @@ export class Supervisor {
     const fresh = await consumeForceFreshNext(project, runId);
     const storedThreadId = fresh ? null : resumableThreadId(saved);
     const prompt = pending?.trim() || (this.config.goalMode && goal ? "/goal " + goal : goal);
-    const threadId = this.config.goalMode && goal && saved.goal_objective !== goal ? null : storedThreadId;
+    const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && goal && saved.goal_objective !== goal) ? null : storedThreadId;
     const resumeOnly = !prompt && Boolean(threadId);
     if (!prompt && !resumeOnly) {
       await recordProgress(project, "idle", "No saved Codex thread or pending input.");

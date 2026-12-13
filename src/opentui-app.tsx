@@ -6,7 +6,8 @@ import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } f
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
-import { requestSteer, requestTurnInterrupt } from "./control.js";
+import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume } from "./control.js";
+import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import {
   answerInteraction,
   chooseInteraction,
@@ -100,7 +101,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   const dialogs = createMemo(() => props.dialogs ?? []);
   const interactionPicker = createMemo(() => {
     const interaction = currentInteraction();
-    return interaction ? interactionPickerRecord(interaction) : null;
+    return interaction && interaction.method !== "item/tool/requestUserInput" ? interactionPickerRecord(interaction) : null;
   });
   const activePicker = createMemo(() => props.picker ?? null);
   const promptPicker = createMemo(() => activePicker()?.placement === "anchor" ? activePicker() : null);
@@ -191,6 +192,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           onInputReady={props.promptInputReady}
           supervisorRunning={activity().running}
           onSubmit={props.onSubmit}
+          recordHistory={!currentInteraction()}
           onCommandChoice={props.onCommandChoice}
           picker={promptPicker()}
           pickerSelection={pickerSelection()}
@@ -1320,6 +1322,8 @@ function OpenTuiRuntime(props: {
     renderer.requestRender();
   };
 
+  const shownQuestions = new Set<string>();
+  const shownRpcResults = new Set<string>();
   const refresh = async () => {
     const snapshot = await loadSnapshotForRun(props.project, runId());
     const runtime = await loadSupervisorRuntime(props.project, runId());
@@ -1332,6 +1336,17 @@ function OpenTuiRuntime(props: {
     const pending = await readPendingInteractions(props.project, runId());
     const currentTuiConfig = await readAgentTuiConfig(props.project, runId());
     setInteractions(pending);
+    for (const question of pending) {
+      if (question.method === "item/tool/requestUserInput" && !shownQuestions.has(question.id)) {
+        shownQuestions.add(question.id);
+        transcript.appendLocal("[Codex question] " + question.summary);
+      }
+    }
+    for (const result of await readNativeRpcResults(props.project, runId())) {
+      if (shownRpcResults.has(result.id)) continue;
+      shownRpcResults.add(result.id);
+      transcript.appendLocal("[RPC " + result.method + "] " + (result.error ?? JSON.stringify(result.result, null, 2)));
+    }
     setTuiConfig(currentTuiConfig);
     publishTranscript();
     setStatus({
@@ -1390,8 +1405,20 @@ function OpenTuiRuntime(props: {
   const submit = async (rawValue: string) => {
     const value = rawValue.trim();
     if (!value) return;
-    if (value.startsWith("/")) {
-      await submitCommand(value);
+    const pending = interactions()[0];
+    try {
+      if (pending?.method === "item/tool/requestUserInput" && (!value.startsWith("/") || value.startsWith("/answer "))) {
+        await answerInteraction(props.project, value.startsWith("/answer ") ? value.slice(8) : value, pending.id, runId());
+        appendLocal(transcript, publishTranscript, "[Codex] Answer submitted.");
+        await refresh();
+        return;
+      }
+      if (value.startsWith("/")) {
+        await submitCommand(value);
+        return;
+      }
+    } catch (error) {
+      appendLocal(transcript, publishTranscript, "[supercodex] " + formatError(error));
       return;
     }
     appendUser(transcript, publishTranscript, value);
@@ -1449,9 +1476,11 @@ function OpenTuiRuntime(props: {
   const choose = async (choiceId: string) => {
     const interaction = interactions()[0];
     if (!interaction) return;
-    const response = await chooseInteraction(props.project, interaction.id, choiceId, runId());
-    appendLocal(transcript, publishTranscript, `[supercodex] answered interaction ${response.id} with ${response.choiceId ?? choiceId}`);
-    await refresh();
+    try {
+      const response = await chooseInteraction(props.project, interaction.id, choiceId, runId());
+      appendLocal(transcript, publishTranscript, "[supercodex] answered interaction " + response.id + " with " + (response.choiceId ?? choiceId));
+      await refresh();
+    } catch (error) { appendLocal(transcript, publishTranscript, formatError(error)); }
   };
 
   const chooseCommand = async (suggestion: SlashCommandSuggestion, textarea: TextareaRenderable, submit: boolean) => {
@@ -1787,7 +1816,7 @@ async function handleOpenTuiCommand(input: {
   switch (parsed.command) {
     case "":
     case "help":
-      appendLocal(input.transcript, input.publishTranscript, "Commands: /goal <prompt>, /new [prompt], /start [run-id], /model <name>, /reasoning <effort>, /auth <name>, /permissions, /sandbox, /approval, /interrupt [prompt], /pause, /resume, /approve, /deny, /answer <text>, /exit");
+      appendLocal(input.transcript, input.publishTranscript, "Commands: /goal <prompt>, /clarify <request>, /rpc <method> [JSON], /new [prompt], /start [run-id], /model <name>, /reasoning <effort>, /auth <name>, /permissions, /sandbox, /approval, /interrupt [prompt], /pause, /resume, /approve, /deny, /answer <text>, /exit");
       return;
     case "status":
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.status, null, 2));
@@ -1817,6 +1846,17 @@ async function handleOpenTuiCommand(input: {
     case "goal":
       await input.startGoalSession(parsed.arg);
       return;
+    case "clarify":
+      if (!parsed.arg.trim()) throw new Error("Usage: /clarify <request>");
+      await input.startFreshSession("/clarify " + parsed.arg);
+      return;
+    case "rpc": {
+      if (!input.supervisorTask && !isRuntimeActive(input.status)) throw new Error("No live app-server connection. Start a session, or use supercodex codex.");
+      const rpc = parseNativeRpc(parsed.arg);
+      const request = await requestNativeRpc(input.project, rpc.method, rpc.params, input.runId);
+      appendLocal(input.transcript, input.publishTranscript, "[RPC queued] " + request.id + " " + rpc.method);
+      return;
+    }
     case "model":
       if (!parsed.arg && input.showModelPicker) {
         input.showModelPicker();
@@ -1911,13 +1951,14 @@ async function handleOpenTuiCommand(input: {
       return;
     }
     case "pause":
-      await patchSupervisorSettings(input.project, { paused: true }, input.runId);
-      appendLocal(input.transcript, input.publishTranscript, "[supercodex] run will pause before the next turn.");
+      await requestPause(input.project, input.runId);
+      appendLocal(input.transcript, input.publishTranscript, "[supercodex] native pause requested.");
       return;
     case "resume": {
       if (parsed.arg === "current" || parsed.arg === "--current") {
-        await patchSupervisorSettings(input.project, { paused: false }, input.runId);
-        appendLocal(input.transcript, input.publishTranscript, "[supercodex] current run resumed from pause.");
+        if (input.supervisorTask || isRuntimeActive(input.status)) await requestResume(input.project, input.runId);
+        else await input.startSavedRun(input.runId);
+        appendLocal(input.transcript, input.publishTranscript, "[supercodex] native resume requested.");
         return;
       }
       const sessions = await listRunSessions(input.project);

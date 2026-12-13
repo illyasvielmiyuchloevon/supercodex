@@ -35,9 +35,23 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     requiresArgument: true,
   },
   {
+    name: "clarify",
+    usage: "/clarify <request>",
+    description: "Clarify requirements only; do not implement or create a plan.",
+    insertText: "/clarify ",
+    requiresArgument: true,
+  },
+  {
+    name: "rpc",
+    usage: "/rpc <method> [JSON object]",
+    description: "Call an app-server method on the live connection; use $thread for the current thread ID.",
+    insertText: "/rpc ",
+    requiresArgument: true,
+  },
+  {
     name: "status",
     usage: "/status",
-    description: "Show current run, thread, turn, settings, auth, and next work.",
+    description: "Show current native run, thread, turn, goal, settings and auth.",
     aliases: ["state"],
   },
   {
@@ -130,7 +144,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   {
     name: "pause",
     usage: "/pause",
-    description: "Pause before the next turn.",
+    description: "Pause the active native goal.",
   },
   {
     name: "resume",

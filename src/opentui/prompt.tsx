@@ -37,6 +37,7 @@ export function AgentPrompt(props: {
   onInputReady?: (textarea: TextareaRenderable) => void;
   supervisorRunning?: boolean;
   onSubmit?: (value: string, textarea: TextareaRenderable) => void | Promise<void>;
+  recordHistory?: boolean;
   onCommandChoice?: (suggestion: SlashCommandSuggestion, textarea: TextareaRenderable, submit: boolean) => void | Promise<void>;
   picker?: AgentPickerRecord | null;
   pickerSelection?: number;
@@ -75,7 +76,7 @@ export function AgentPrompt(props: {
     setValue("");
     setSelection(0);
     setPasteSummaries([]);
-    const historyUpdate = appendPromptHistory(props.project, raw, props.runId).catch(() => null);
+    const historyUpdate = props.recordHistory === false ? Promise.resolve(null) : appendPromptHistory(props.project, raw, props.runId).catch(() => null);
     await props.onSubmit?.(raw, input);
     const nextHistory = await historyUpdate;
     if (nextHistory) {

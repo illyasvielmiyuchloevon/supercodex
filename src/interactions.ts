@@ -116,14 +116,14 @@ export async function chooseInteraction(
   runId?: string | null,
 ): Promise<InteractionResponse> {
   const pending = await readPendingInteractions(project, runId);
-  const interaction = pending.find((item) => item.id === interactionIdOrChoice) ?? pending[0];
+  const interaction = maybeChoiceId != null ? pending.find(item => item.id === interactionIdOrChoice) : pending.find(item => item.id === interactionIdOrChoice) ?? pending[0];
   if (!interaction) {
     throw new Error("No pending Codex interaction request.");
   }
   const choiceId = interaction.id === interactionIdOrChoice ? maybeChoiceId : interactionIdOrChoice;
-  const selected = findChoice(interaction, choiceId ?? "accept") ?? interaction.choices[0];
-  if (!selected) {
-    throw new Error(`No available choice for interaction ${interaction.id}.`);
+  const selected = findChoice(interaction, choiceId ?? "accept");
+  if (!selected || selected.id === "answer") {
+    throw new Error("Invalid choice; use a displayed option or /answer.");
   }
   return await writeInteractionResponse(project, interaction, selected.id, selected.response, runId);
 }
@@ -311,13 +311,13 @@ function permissionChoices(params: JsonObject): InteractionChoice[] {
 function toolInputChoices(params: JsonObject): InteractionChoice[] {
   const questions = Array.isArray(params.questions) ? params.questions.filter(isObject) : [];
   if (questions.length !== 1) {
-    return [{ id: "answer", label: "answer with /answer <text>", response: { answers: {} } }];
+    return [];
   }
   const question = questions[0]!;
   const questionId = typeof question.id === "string" ? question.id : "answer";
   const options = Array.isArray(question.options) ? question.options.filter(isObject) : [];
   if (options.length === 0) {
-    return [{ id: "answer", label: "answer with /answer <text>", response: { answers: {} } }];
+    return [];
   }
   return options.map((option, index) => {
     const label = typeof option.label === "string" ? option.label : `option-${index + 1}`;
@@ -333,15 +333,36 @@ function toolInputChoices(params: JsonObject): InteractionChoice[] {
 function buildFreeformResponse(interaction: InteractionRecord, answer: string): JsonObject {
   if (interaction.method === "item/tool/requestUserInput") {
     const questions = Array.isArray(interaction.params.questions) ? interaction.params.questions.filter(isObject) : [];
-    const question = questions[0];
-    const questionId = typeof question?.id === "string" ? question.id : "answer";
-    return { answers: { [questionId]: { answers: [answer] } } };
+    if (!questions.length) throw new Error("No questions in this Codex request.");
+    const parsed = parseJsonObject(answer);
+    const supplied = parsed && isObject(parsed.answers) ? parsed.answers : parsed;
+    if (questions.length > 1 && !supplied) {
+      throw new Error('Answer every question using JSON, e.g. {"question-id":"answer"}.');
+    }
+    const entries = questions.map((question) => {
+      if (typeof question.id !== "string") throw new Error("Question has no ID.");
+      const id = question.id;
+      const options = Array.isArray(question.options) ? question.options.filter(isObject) : [];
+      const raw = supplied && Object.prototype.hasOwnProperty.call(supplied, id) ? supplied[id] : questions.length === 1 && !supplied ? answer : undefined;
+      const values = isObject(raw) ? raw.answers : raw;
+      let answers = Array.isArray(values) ? values : typeof values === "string" ? [values] : [];
+      if (!supplied && answers.length === 1 && typeof answers[0] === "string" && /^\d+$/.test(answers[0])) {
+        const option = options[Number(answers[0]) - 1];
+        if (option && typeof option.label === "string") answers = [option.label];
+      }
+      if (!answers.length || answers.some(v => typeof v !== "string" || !v.trim())) throw new Error("Missing or invalid answer for " + id);
+      if (options.length && question.isOther !== true && answers.some(v => !options.some(option => option.label === v))) {
+        throw new Error("Select a listed option for " + id);
+      }
+      return [id, { answers }] as const;
+    });
+    return { answers: Object.fromEntries(entries) };
   }
   if (interaction.method === "mcpServer/elicitation/request") {
     const parsed = parseJsonObject(answer);
     return { action: "accept", content: parsed ?? { value: answer }, _meta: null };
   }
-  return { value: answer };
+  throw new Error("This request requires a displayed approval or permission choice.");
 }
 
 async function writeInteractionResponse(
@@ -406,7 +427,12 @@ function toolInputSummary(params: JsonObject): string {
   if (questions.length === 0) {
     return "Codex requests user input.";
   }
-  return questions.map((question) => String(question.question ?? question.header ?? question.id ?? "question")).join(" | ");
+  return questions.map((question, index) => {
+    const options = Array.isArray(question.options) ? question.options.filter(isObject) : [];
+    const heading = String(index + 1) + ". [" + String(question.id ?? "") + "] " + String(question.question ?? question.header ?? "question");
+    const choices = options.map((option, i) => "   " + (i + 1) + ". " + String(option.label ?? "") + (option.description ? " — " + String(option.description) : ""));
+    return [heading, ...choices, ...(question.isSecret === true ? ["   Sensitive answer: input is not masked in this frontend."] : [])].join("\n");
+  }).join("\n") + (questions.length === 1 ? "\nType your answer or a listed option number." : '\nAnswer all questions as JSON: {"question-id":"answer", ...}');
 }
 
 function normalizeChoiceId(value: string): string {

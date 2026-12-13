@@ -3,12 +3,13 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { join, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
 import { CodexAuthManager, defaultCodexHome, defaultSupervisorHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
 import { defaultAppServerOptions, resolveCodexInvocation, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestInterrupt } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
 import { Supervisor, type SupervisorConfig, shouldResumeStoredThread, shouldStartFreshPlanReviewThread, resumableThreadId } from "./supervisor.js";
-import { chooseNextWork, ensureScaffold, ensureSupercodexGitignore, loadSnapshotForRun, loadSupervisorRuntime } from "./workspace.js";
+import { chooseNextWork, ensureSupercodexGitignore, loadSnapshotForRun, loadSupervisorRuntime } from "./workspace.js";
 import { parseReasoningEffort, readSupervisorSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
 
@@ -19,8 +20,17 @@ interface ParsedArgs {
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
-  const parsed = parseArgs(argv);
   try {
+    // Exact argv and inherited terminal: native CLI flags, slash commands,
+    // continuous modes and future subcommands remain owned by Codex.
+    if (argv[0] === "codex") {
+      const invocation = resolveCodexInvocation(process.env.SUPERCODEX_CODEX_BIN || "codex");
+      const args = argv[1] === "--" ? argv.slice(2) : argv.slice(1);
+      const child = spawnSync(invocation.command, [...invocation.argsPrefix, ...args], { stdio: "inherit", shell: false });
+      if (child.error) throw child.error;
+      return child.status ?? (child.signal === "SIGINT" ? 130 : 1);
+    }
+    const parsed = parseArgs(argv);
     switch (parsed.command) {
       case "tui":
         return await cmdTui(parsed);
@@ -57,8 +67,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
 async function cmdInit(args: ParsedArgs): Promise<number> {
   const project = await projectFromArgs(args);
-  const created = await ensureScaffold(project, stringFlag(args, "goal", ""));
-  console.log(JSON.stringify({ project, created }, null, 2));
+  const runtime = join(project, ".supercodex", "runtime");
+  await mkdir(runtime, { recursive: true });
+  console.log(JSON.stringify({ project, runtime }, null, 2));
   return 0;
 }
 
@@ -172,7 +183,8 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
   const project = await projectFromArgs(args);
   const dryRun = booleanFlag(args, "dry-run");
   const explicitMaxCycles = optionalNumberFlag(args, "max-cycles");
-  const goal = stringFlag(args, "goal", "");
+  const clarification = stringFlag(args, "clarify", "").trim();
+  const goal = clarification ? "/clarify " + clarification : stringFlag(args, "goal", "");
   const config: SupervisorConfig = {
     project,
     goal,
@@ -186,7 +198,7 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
     dryRun,
     appServerOptions: appServerOptionsFromArgs(args),
     authManager: authManagerFromArgs(args),
-    goalMode: Boolean(goal.trim()),
+    goalMode: !clarification && Boolean(goal.trim()),
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
     supervisorConsole: !booleanFlag(args, "quiet-supercodex"),
   };
@@ -437,10 +449,11 @@ function printHelp(): void {
 Commands:
   supercodex  Start the interactive TUI in the current directory
   tui         Start the interactive TUI explicitly
-  init        Supplement .supercodex runtime/state files without injecting AGENTS.md
+  init        Create the local runtime directory only
+  codex       Forward all remaining arguments to the original Codex CLI
   status      Show recovered state and next work
   doctor      Check Codex app-server, git, scaffold, and auth availability
-  run         Run until done by default; use --max-cycles to cap cycles
+  run         Start a native goal or reconnect to a saved native session
   once        Alias for run --max-cycles 1
   attach      Attach-only TUI for an already running SuperCodex run
   interrupt   Steer the active app-server turn, or inject the message into the next turn
@@ -448,8 +461,8 @@ Commands:
 
 Common:
   --project <path>
-  --goal <text>
-  --max-cycles <n>            Optional cap; omitted real runs continue until done
+  --goal <text>              Native Goal objective
+  --clarify <text>           Clarify requirements without implementation
   --timeout-seconds <n>
   --idle-timeout-seconds <n>  Optional no-event timeout; disabled by default
   --max-retries <n>           Retry threshold before recoverable failures escalate to a fresh thread; default 10

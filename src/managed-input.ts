@@ -11,9 +11,6 @@ export function managedPlainTextAction(input: {
   if (!input.activeRunStarted && !input.activeRunIsResume) {
     return "initial_message";
   }
-  if (input.activeRunStarted && !input.activeRunIsResume) {
-    return "new_message";
-  }
   return "steer";
 }
 
