@@ -387,8 +387,8 @@ test("thread/resume params reopen the saved Codex app-server thread", () => {
   const params = (runner as unknown as { threadResumeParams(threadId: string, project: string): Record<string, unknown> }).threadResumeParams("thr_saved", ".");
   assert.equal(params.threadId, "thr_saved");
   assert.equal(params.persistExtendedHistory, undefined); // not in native 0.177.4 schema
-  assert.equal(params.sandbox, "danger-full-access");
-  assert.equal(params.approvalPolicy, "never");
+  assert.equal(params.sandbox, undefined); // native configuration is inherited
+  assert.equal(params.approvalPolicy, undefined);
 });
 
 test("new native goal uses thread/goal/set, not turn/start or text replay", async () => {
