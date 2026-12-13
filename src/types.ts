@@ -37,7 +37,10 @@ export interface ProjectSnapshot {
   phaseLocked: boolean;
 }
 
+export type NativeGoalStatus = "active" | "paused" | "blocked" | "usageLimited" | "budgetLimited" | "complete";
+
 export interface CodexRunResult {
+  goalStatus?: NativeGoalStatus;
   returnCode: number;
   classification: string;
   promptPath: string;
