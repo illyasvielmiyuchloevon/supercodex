@@ -1,5 +1,5 @@
 import { copyFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { accountAvailable } from "./account-router.js";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -96,6 +96,18 @@ export class CodexAuthManager {
     return typeof state.active === "string" && accounts.includes(state.active) ? state.active : accounts[0] ?? null;
   }
 
+  async routingActiveAccount(): Promise<string | null> {
+    const active = await this.activeAccount();
+    if (!active) return null;
+    const current = await readFile(this.codexAuthPath()).catch(()=>null);
+    if (!current) return null;
+    for (const account of [active,...(await this.listAccounts()).filter(name=>name!==active)]) {
+      const saved=await readFile(this.accountAuthPath(account)).catch(()=>null);
+      if(saved&&credentialIdentity(saved)===credentialIdentity(current))return account;
+    }
+    return null;
+  }
+
   async captureCurrent(name: string, snapshotConfig = false): Promise<string> {
     const account = sanitizeAccountName(name);
     if (!(await pathExists(this.codexAuthPath()))) {
@@ -115,14 +127,8 @@ export class CodexAuthManager {
       accounts.push(account);
     }
     state.accounts = accounts;
-    if (!state.active) {
-      state.active = account;
-    }
+    state.active = account;
     await this.saveState(state);
-    await this.applyAccountConfig(account);
-    if (state.active === account) {
-      await this.applyAccountToCodexHome(account);
-    }
     return target;
   }
 
@@ -131,7 +137,6 @@ export class CodexAuthManager {
     if (await pathExists(this.codexConfigPath())) {
       await copyFile(this.codexConfigPath(), this.configPath);
     }
-    await this.ensureHighAccessConfig();
     for (const account of await this.listAccounts()) {
       await this.applyAccountConfig(account);
     }
@@ -184,7 +189,11 @@ export class CodexAuthManager {
   async markUsageLimited(account: string, resetAt?: number | null): Promise<void> {
     const state = await this.loadState();
     const limits = isPlainObject(state.usageLimited) ? state.usageLimited : {};
-    limits[account] = { observedAt: Date.now(), resetAt: typeof resetAt === "number" ? resetAt : null };
+    const identity=credentialIdentity(await readFile(this.accountAuthPath(account)));
+    for(const alias of await this.listAccounts()){
+      const saved=await readFile(this.accountAuthPath(alias)).catch(()=>null);
+      if(saved&&credentialIdentity(saved)===identity) limits[alias]={observedAt:Date.now(),resetAt:typeof resetAt==="number"?resetAt:null};
+    }
     state.usageLimited = limits;
     await this.saveState(state);
   }
@@ -192,7 +201,16 @@ export class CodexAuthManager {
   async eligibleAccounts(): Promise<string[]> {
     const state = await this.loadState();
     const limits = isPlainObject(state.usageLimited) ? state.usageLimited : {};
-    return (await this.listAccounts()).filter(account => accountAvailable(limits[account]));
+    const identities=new Set<string>();
+    const eligible:string[]=[];
+    for(const account of await this.listAccounts()){
+      const data=await readFile(this.accountAuthPath(account)).catch(()=>null);
+      if(!data||!accountAvailable(limits[account]))continue;
+      const identity=credentialIdentity(data);
+      if(identities.has(identity))continue;
+      identities.add(identity);eligible.push(account);
+    }
+    return eligible;
   }
 
   // Explicitly registered accounts only. Leave config, thread databases and
@@ -200,13 +218,14 @@ export class CodexAuthManager {
   async activateRoutedAccount(account: string): Promise<void> {
     const name = sanitizeAccountName(account);
     if (!(await this.listAccounts()).includes(name)) throw new Error("Account is not registered: " + name);
+    const previous=await this.routingActiveAccount();
+    if(previous){
+      const current=await readFile(this.codexAuthPath());
+      await atomicCredentialWrite(this.accountAuthPath(previous),current);
+    }
     const data = await readFile(this.accountAuthPath(name));
     await mkdir(this.codexHome,{recursive:true});
-    const tmp = this.codexAuthPath() + "." + randomUUID() + ".tmp";
-    try {
-      await writeFile(tmp,data,{mode:0o600,flag:"wx"});
-      await rename(tmp,this.codexAuthPath());
-    } finally { await rm(tmp,{force:true}); }
+    await atomicCredentialWrite(this.codexAuthPath(),data);
     const state = await this.loadState();
     state.active = name;
     await this.saveState(state);
@@ -240,21 +259,10 @@ export class CodexAuthManager {
   }
 
   async useAccount(name: string): Promise<string> {
-    const account = sanitizeAccountName(name);
-    if (!(await pathExists(this.accountAuthPath(account)))) {
-      throw new Error(`Unknown Codex auth account: ${account}`);
-    }
-    const state = await this.loadState();
-    const accounts = (state.accounts as unknown[]).filter((item): item is string => typeof item === "string");
-    if (!accounts.includes(account)) {
-      accounts.push(account);
-    }
-    state.accounts = accounts;
-    state.active = account;
-    await this.saveState(state);
-    await this.ensureHighAccessConfig();
-    await this.applyAccountToCodexHome(account);
-    return this.accountDir(account);
+    const account=sanitizeAccountName(name);
+    const release=await this.acquireRoutingLease();
+    try { await this.activateRoutedAccount(account);return this.accountDir(account); }
+    finally {await release();}
   }
 
   async resetUsageLimits(): Promise<void> {
@@ -449,4 +457,30 @@ function escapeRegExp(value: string): string {
 
 function isPlainObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Identity comparison only; never logs token or identity data. When stable
+ * identity claims are unavailable use exact credential bytes (fail closed). */
+export function credentialIdentity(bytes:Buffer):string {
+  const hash=(s:string|Buffer)=>createHash("sha256").update(s).digest("hex");
+  try{
+    const auth=JSON.parse(bytes.toString("utf8")) as JsonObject;
+    if(typeof auth.OPENAI_API_KEY==="string"&&auth.OPENAI_API_KEY)return hash("api:"+auth.OPENAI_API_KEY);
+    const tokens=isPlainObject(auth.tokens)?auth.tokens:{};
+    const jwt=typeof tokens.id_token==="string"?tokens.id_token:"";
+    const payload=jwt.split(".")[1];
+    if(payload){
+      const claims=JSON.parse(Buffer.from(payload,"base64url").toString("utf8")) as JsonObject;
+      const details=isPlainObject(claims["https://api.openai.com/auth"])?claims["https://api.openai.com/auth"] as JsonObject:{};
+      const user=details.chatgpt_user_id??claims.sub;
+      const account=tokens.account_id??details.chatgpt_account_id;
+      if(typeof user==="string"&&typeof account==="string")return hash("chatgpt:"+user+":"+account);
+    }
+  }catch{/* unrecognized credential format */}
+  return hash(bytes);
+}
+async function atomicCredentialWrite(path:string,data:Buffer):Promise<void>{
+  const tmp=path+"."+randomUUID()+".tmp";
+  try{await writeFile(tmp,data,{mode:0o600,flag:"wx"});await rename(tmp,path);}
+  finally{await rm(tmp,{force:true});}
 }

@@ -29,7 +29,7 @@ For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requi
 
 The clarification prompt asks only necessary questions, up to ten; native question requests are counted within the clarification run. It returns a clarified objective for the user to approve and does not automatically create a goal or write governance files. Ordinary follow-up messages may start normal execution; use a new /clarify session for another clarification.
 
-Native user-input requests display question IDs and choices. For a single question, type an answer or an option number. For multiple questions, submit a JSON object, e.g. `/answer {"language":"Rust","scope":"CLI"}`. Every question must receive an answer. Sensitive answers are not masked; use the official client for secret-input workflows.
+Native user-input requests display question IDs and choices. For a single question, type an answer or an option number. For multiple questions, use the sequential native picker, or submit a JSON object, e.g. `/answer {"language":"Rust","scope":"CLI"}`. Every question must receive an answer. Secret-input workflows require the official client; the managed question wizard rejects secret answers.
 
 ## Native CLI and protocol escape hatches
 
@@ -50,9 +50,19 @@ During a live managed session:
 
 RPC calls use the same connection; results/errors appear in the transcript. Lifecycle operations have dedicated commands to avoid concurrent turn ownership. RPCs that create additional long-lived sessions or require client-side capabilities are not yet fully projected by the managed UI. The native CLI passthrough is the complete CLI fallback, not a claim of full managed-UI parity.
 
+## Persistent mode, live connection and account routing
+
+Managed TUI opens an app-server connection and retains it between turns. `/new` or `/start` closes the previous idle connection; active turns must be interrupted first.
+
+- `/model` and `/reasoning` use the live server model catalog. `/effort` is an alias. `/persistent on|off|status` (alias `/continuous`) selects native persistent reasoning for future turns; off restores the saved previous effort. Support depends on the model.
+- Native commands: `/compact`, `/review [instructions]`, `/rename`, `/skills`, `/mcp`, `/apps`, `/plugins`, `/usage [thread]`, `/limits`, `/config`, `/goal status`.
+- `/agents` shows observed child thread states; select an agent or use `/agent <thread-id>` to inspect it. `/events [method-prefix]` displays recent structured events. Not every official CLI-only command or advanced agent action has a dedicated managed control.
+
+Register explicitly authorized accounts with `supercodex auth add --name NAME` and select one with `/auth NAME`. `/route on|off|status` controls transport routing (enabled by default for registered accounts). On an explicit usage-limit result, the current credential identity is checked and the account marked limited. The next eligible account is selected once per recovery chain, preserving the native thread. Known server reset timestamps expire local markers; unknown resets require the user to recheck the account. No server quota is changed. If no saved eligible account remains, the run stops; no ambiguous original instruction is replayed. Switching accounts uses the same local CODEX_HOME and requires exclusive managed access; use separate homes for concurrent managed processes. Do not run competing credential-changing clients against the shared home.
+
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores session IDs, native goal status, operator controls and interaction records. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external acceptance, retry, or account-rotation loop. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
+`.supercodex/runtime` stores session IDs, native goal status, operator controls and interaction records. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external development or acceptance loop. Account routing is a transport recovery feature, not an agent workflow. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
 
 `supercodex init` creates runtime storage only. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach.
 

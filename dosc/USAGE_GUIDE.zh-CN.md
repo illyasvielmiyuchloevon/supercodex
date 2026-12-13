@@ -29,7 +29,7 @@ supercodex
 
 需求澄清仅询问会影响决策的必要问题，最多十问（当前澄清 run 内对原生提问计数），输出确认后的目标、约束、假设和验收条件，不自动生成 PRD/PLAN 或开启 Goal。普通后续消息可以开启正常执行。
 
-Codex 原生问题显示问题 ID、选项及说明。单题可以输入文本或选项编号；多题使用 JSON，如 `/answer {"language":"Rust","scope":"CLI"}`，需要回答所有题目。当前前端不遮蔽秘密输入，敏感输入建议使用官方客户端。
+Codex 原生问题显示问题 ID、选项及说明。单题可以输入文本或选项编号；多题逐项显示交互式选择器，也可以使用 JSON，如 `/answer {"language":"Rust","scope":"CLI"}`，需要回答所有题目。秘密输入需要官方客户端；managed 问答向导不会接受秘密答案。
 
 ## 原生 CLI 与实时 RPC
 
@@ -51,9 +51,19 @@ supercodex codex -- exec "Inspect this repository"
 
 RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。为避免 turn 生命周期冲突，创建、恢复及 Goal 修改等操作使用专用命令。产生额外长生命周期会话或要求客户端能力的 RPC 尚未全部具备独立 UI。原生 CLI 透传不等同于 managed TUI 已实现全部官方功能。
 
+## 持续模式、常驻连接与多账号路由
+
+Managed TUI 在打开时连接 app-server，并在 turn 之间保持连接。切换会话先关闭空闲连接；执行中的 turn 需要先中断。
+
+- `/model` 和 `/reasoning` 读取原生模型目录；`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭恢复此前强度；是否支持取决于模型。
+- 原生命令：`/compact`、`/review [instructions]`、`/rename`、`/skills`、`/mcp`、`/apps`、`/plugins`、`/usage [thread]`、`/limits`、`/config`、`/goal status`。
+- `/agents` 显示实际收到的子代理状态；选择代理或使用 `/agent <thread-id>` 查看原生 thread。`/events [method-prefix]` 查看近期结构化协议事件。官方 TUI 专有功能与高级代理操作尚未全部具备专用控件。
+
+通过 `supercodex auth add --name NAME` 保存明确授权的账号，`/auth NAME` 手动切换。`/route on|off|status` 控制自动路由（对已登记账号默认开启）。只有收到原生用量限制才执行故障切换；校验当前凭据身份，标记已受限账号，选择下一可用账号并恢复原生 thread。每次恢复链内每个账号最多尝试一次；依据服务端实际返回的重置时间解除本地受限标记，未知重置时间则需用户重新核对。不会修改服务端用量限制，也不会盲目重放原始指令。所有账号均受限则停止。账号切换复用同一个 CODEX_HOME，因此共享凭据目录的 managed 进程需要独占，多个并发进程应使用不同 CODEX_HOME，避免其他客户端同时改写凭据。
+
 ## 升级与运行状态
 
-保留本地 `.supercodex/runtime` 会话、交互和控制信息，以及日志。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划、故障重放和自动账号轮换；原生失败、暂停、阻塞及预算状态按实际结果展示。
+保留本地 `.supercodex/runtime` 会话、交互和控制信息，以及日志。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
 
 `supercodex init` 只初始化运行目录。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。
 

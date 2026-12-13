@@ -29,6 +29,7 @@ export { summarizeAppServerNotification } from "./app-server-events.js";
 
 export interface AppServerOptions {
   codexBin: string;
+  codexArgsPrefix?: string[];
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
   sandbox: CodexSandboxMode;
@@ -84,12 +85,12 @@ export class AppServerClient {
   ) {}
 
   command(): string[] {
-    return [this.options.codexBin, "app-server", "--listen", "stdio://"];
+    return [this.options.codexBin, ...(this.options.codexArgsPrefix??[]), "app-server", "--listen", "stdio://"];
   }
 
   spawnCommand(): string[] {
     const invocation = resolveCodexInvocation(this.options.codexBin);
-    return [invocation.command, ...invocation.argsPrefix, "app-server", "--listen", "stdio://"];
+    return [invocation.command, ...invocation.argsPrefix, ...(this.options.codexArgsPrefix??[]), "app-server", "--listen", "stdio://"];
   }
 
   async start(): Promise<JsonObject> {
@@ -104,6 +105,7 @@ export class AppServerClient {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.process = proc;
+    proc.stdin.on("error",()=>undefined);
     proc.on("error", error => {
       this.exited = true;
       for (const pending of this.pending.values()) { clearTimeout(pending.timeout); pending.reject(error); }
@@ -311,6 +313,7 @@ export class AppServerRunner {
     resumeOnly?: boolean;
     clarify?: boolean;
     recoveryAfterLimit?: boolean;
+    interruptedTurnId?: string | null;
     keepAlive?: boolean;
   }): Promise<CodexRunResult> {
     const project = resolve(input.project);
@@ -501,6 +504,10 @@ export class AppServerRunner {
           if (current.resumeOnly) {
             turnId = goalTurns.next(activeThreadId, seen) ?? await findRunningTurn(client, activeThreadId);
             if (!turnId && current.recoveryAfterLimit) {
+              const history=await client.request("thread/read",{threadId:activeThreadId,includeTurns:true},10_000);
+              const thread=isPlainObject(history.thread)?history.thread:{};
+              const persisted=Array.isArray(thread.turns)&&thread.turns.some(t=>isPlainObject(t)&&t.id===input.interruptedTurnId);
+              if(!input.interruptedTurnId||!persisted)throw Error("Previous submission was not confirmed in native history. Re-enter the instruction rather than replaying it automatically.");
               const resumed = await client.request("turn/start", {
                 threadId: activeThreadId,
                 input: textTurnInput("Continue the last interrupted request from the current conversation and worktree. Inspect existing changes before repeating any actions."),
@@ -513,7 +520,7 @@ export class AppServerRunner {
             const text = input.clarify ? clarificationPrompt(current.prompt.replace(/^\/clarify\s+/, "")) : current.prompt;
             const turnResponse = await client.request("turn/start", {
               threadId: activeThreadId, input: textTurnInput(text),
-              ...await this.nextTurnOverrides(project, input.runId),
+              ...await this.nextTurnOverrides(project, input.runId, Boolean(input.clarify)),
             });
             const turn = isPlainObject(turnResponse.turn) ? turnResponse.turn : {};
             turnId = typeof turn.id === "string" ? turn.id : null;
@@ -546,7 +553,9 @@ export class AppServerRunner {
         }
         const completedTurn = isPlainObject(completion.turn) ? completion.turn : {};
         const status = String(completedTurn.status ?? "");
-        if (goalStatus && goalStatus !== "active" && goalStatus !== "complete" && status !== "interrupted") {
+        const failure = status === "failed" ? this.classifyFailureWithDiagnostics(completedTurn.error ?? completion,client.stderrText()) : null;
+        if(failure==="usage_limit") {classification="usage_limit";returnCode=1;}
+        else if (goalStatus && goalStatus !== "active" && goalStatus !== "complete" && status !== "interrupted") {
           classification = goalStatus === "usageLimited" ? "usage_limit" : "goal_" + goalStatus;
           returnCode = 1;
         } else if (status === "completed") {
@@ -751,11 +760,14 @@ export class AppServerRunner {
     }
   }
 
-  private async nextTurnOverrides(project: string, runId?: string | null): Promise<JsonObject> {
+  private async nextTurnOverrides(project: string, runId?: string | null, clarify=false): Promise<JsonObject> {
     const settings = await readSupervisorSettings(project, runId);
     const effort = settings.reasoningEffort ?? this.options.reasoningEffort;
     const model = settings.model ?? this.options.model;
-    return { ...(effort ? {effort} : {}), ...(model ? {model} : {}) };
+    const sandbox=settings.sandbox??(!this.options.inheritNativePermissions?this.options.sandbox:null);
+    const sandboxPolicy=clarify?{type:"readOnly",networkAccess:false}:sandbox==="danger-full-access"?{type:"dangerFullAccess"}:sandbox==="read-only"?{type:"readOnly",networkAccess:false}:sandbox==="workspace-write"?{type:"workspaceWrite",writableRoots:[project],networkAccess:false,excludeTmpdirEnvVar:false,excludeSlashTmp:false}:null;
+    const approval=clarify?"never":settings.approvalPolicy??(!this.options.inheritNativePermissions?this.options.approvalPolicy:null);
+    return { ...(effort ? {effort} : {}), ...(model ? {model} : {}), ...(sandboxPolicy?{sandboxPolicy}:{}), ...(approval?{approvalPolicy:approval}:{}) };
   }
 
   private async waitForIdleAction(input: {

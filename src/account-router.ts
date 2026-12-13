@@ -3,6 +3,7 @@ import type { CodexRunResult, JsonObject } from "./types.js";
 export interface AccountRoutingBackend {
   listAccounts(): Promise<string[]>;
   activeAccount(): Promise<string | null>;
+  routingActiveAccount?(): Promise<string | null>;
   markUsageLimited(account: string, resetAt?: number | null): Promise<void>;
   eligibleAccounts(): Promise<string[]>;
   activateRoutedAccount(account: string): Promise<void>;
@@ -17,6 +18,7 @@ export type RouteAttempt = {
   clarify?: boolean;
   keepAlive?: boolean;
   recoveryAfterLimit?: boolean;
+  interruptedTurnId?: string | null;
 };
 
 export function selectAccount(accounts: readonly string[], eligible: readonly string[], active: string | null, visited: ReadonlySet<string>): string | null {
@@ -45,7 +47,7 @@ export async function runWithAccountRouting(
   let current = attempt;
   const visited = new Set<string>();
   while (true) {
-    const active = backend ? await backend.activeAccount() : null;
+    const active = backend ? await (backend.routingActiveAccount?.() ?? backend.activeAccount()) : null;
     if (active) visited.add(active);
     const result = await run(current);
     if (backend && result.classification === "auth_switch" && result.requestedAuthName && result.threadId) {
@@ -55,9 +57,10 @@ export async function runWithAccountRouting(
       current = {...current,prompt:"",threadId:result.threadId,resume:true,resumeOnly:true,reactivateGoal:undefined,recoveryAfterLimit:false};
       continue;
     }
-    if (!backend || !active || result.classification !== "usage_limit" || !await enabled()) return result;
-    if (await backend.activeAccount() !== active) return result;
+    if (!backend || !active || result.classification !== "usage_limit") return result;
+    if (await (backend.routingActiveAccount?.() ?? backend.activeAccount()) !== active) return result;
     await backend.markUsageLimited(active, result.rateLimitResetAt);
+    if(!await enabled())return result;
     const next = selectAccount(await backend.listAccounts(), await backend.eligibleAccounts(), active, visited);
     // Never replay a prompt whose submission is ambiguous.
     if (!next || !result.threadId || current.clarify) return result;
@@ -65,7 +68,7 @@ export async function runWithAccountRouting(
     await onRoute(active,next);
     current = {
       ...current, prompt: "", threadId: result.threadId, resume:true, resumeOnly:true,
-      reactivateGoal:"automatic", recoveryAfterLimit:true,
+      reactivateGoal:"automatic", recoveryAfterLimit:true, interruptedTurnId:result.turnId,
     };
   }
 }

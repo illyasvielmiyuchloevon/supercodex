@@ -2026,7 +2026,6 @@ async function handleOpenTuiCommand(input: {
       }
       {
         const next = await patchSupervisorSettings(input.project, parsePermissionSetting(parsed.arg), input.runId);
-        await persistCodexRuntimePreferences(input.project, input.authManager, next);
         appendLocal(input.transcript, input.publishTranscript, `[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? defaultAppServerOptions.sandbox} approval=${next.approvalPolicy ?? defaultAppServerOptions.approvalPolicy}`);
       }
       return;
@@ -2041,7 +2040,6 @@ async function handleOpenTuiCommand(input: {
       }
       {
         const next = await patchSupervisorSettings(input.project, { sandbox: parseSandboxMode(parsed.arg) }, input.runId);
-        await persistCodexRuntimePreferences(input.project, input.authManager, next);
         appendLocal(input.transcript, input.publishTranscript, `[supercodex] sandbox set for next turn: ${next.sandbox}`);
       }
       return;
@@ -2057,7 +2055,6 @@ async function handleOpenTuiCommand(input: {
       }
       {
         const next = await patchSupervisorSettings(input.project, { approvalPolicy: parseApprovalPolicy(parsed.arg) }, input.runId);
-        await persistCodexRuntimePreferences(input.project, input.authManager, next);
         appendLocal(input.transcript, input.publishTranscript, `[supercodex] approval set for next turn: ${next.approvalPolicy}`);
       }
       return;
@@ -2334,15 +2331,6 @@ function permissionModeLabelFromStatus(status: JsonObject): string {
   if (mode === "auto-review") return "Auto-review";
   if (mode === "full-access") return "Full access";
   return "Custom";
-}
-
-async function persistCodexRuntimePreferences(project: string, authManager: CodexAuthManager, settings: { model?: string | null; reasoningEffort?: AppServerOptions["reasoningEffort"] | null; sandbox?: AppServerOptions["sandbox"] | null; approvalPolicy?: AppServerOptions["approvalPolicy"] | null }): Promise<void> {
-  await authManager.ensureHighAccessConfig(project, {
-    model: settings.model,
-    reasoningEffort: settings.reasoningEffort,
-    sandbox: settings.sandbox,
-    approvalPolicy: settings.approvalPolicy,
-  });
 }
 
 function formatPermissionsHelp(status: JsonObject): string {

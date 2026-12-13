@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {mkdtemp} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {AppServerRunner,defaultAppServerOptions} from "../src/app-server.js";
+import {requestCloseSession,requestNativeRpc,requestSteer} from "../src/control.js";
+import {readPendingInteractions,answerInteraction} from "../src/interactions.js";
+import {readNativeRpcResults} from "../src/native-rpc.js";
+import {loadSupervisorRuntime} from "../src/workspace.js";
+import {credentialIdentity} from "../src/auth.js";
+async function until<T>(read:()=>Promise<T|undefined>,timeout=12_000):Promise<T>{
+  const start=Date.now();
+  while(Date.now()-start<timeout){const value=await read();if(value!==undefined)return value;await new Promise(r=>setTimeout(r,100));}
+  throw Error("Timed out waiting for mock native server");
+}
+test("real stdio host: native goal, two continuation turns, question response, idle RPC and follow-up share one process",{timeout:30_000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),"native-stdio-integration-"));
+  const fixture=fileURLToPath(new URL("./fixtures/native-app-server.js",import.meta.url));
+  const runner=new AppServerRunner({...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture],streamConsole:false,startupTimeoutSeconds:5,idleTimeoutSeconds:10},null);
+  const running=runner.run({project:root,prompt:"/goal Build fixture",keepAlive:true});
+  try{
+    const pending=await until(async()=> (await readPendingInteractions(root))[0]);
+    assert.equal(pending.method,"item/tool/requestUserInput");
+    await answerInteraction(root,JSON.stringify({lang:"Rust",scope:"CLI"}),pending.id);
+    await until(async()=>{const runtime=await loadSupervisorRuntime(root);return runtime.status==="connected"?runtime:undefined;});
+    const first=await requestNativeRpc(root,"test/ping",undefined);
+    const one=await until(async()=>(await readNativeRpcResults(root)).find(r=>r.id===first.id));
+    assert.equal((one.result as Record<string,unknown>).turnCount,2);
+    await requestSteer(root,"follow up");
+    await until(async()=>{const runtime=await loadSupervisorRuntime(root);return runtime.status==="connected"&&runtime.goal_status==="complete"?runtime:undefined;});
+    const second=await requestNativeRpc(root,"test/ping",undefined);
+    const two=await until(async()=>{const r=(await readNativeRpcResults(root)).find(r=>r.id===second.id);return (r?.result as Record<string,unknown>|undefined)?.turnCount===3?r:undefined;});
+    assert.equal((two.result as Record<string,unknown>).pid,(one.result as Record<string,unknown>).pid);
+  }finally{await requestCloseSession(root);const result=await running;assert.equal(result.returnCode,0);assert.equal(result.threadId,"native-test-thread");}
+});
+test("credential identity is stable across token refresh and scoped to user and account",()=>{
+  const sample=(user:string,account:string,extra:string)=>Buffer.from(JSON.stringify({tokens:{account_id:account,id_token:"x."+Buffer.from(JSON.stringify({sub:user,extra})).toString("base64url")+".x",access_token:extra}}));
+  assert.equal(credentialIdentity(sample("user","a","old")),credentialIdentity(sample("user","a","new")));
+  assert.notEqual(credentialIdentity(sample("user","a","old")),credentialIdentity(sample("other","a","old")));
+  assert.notEqual(credentialIdentity(sample("user","a","old")),credentialIdentity(sample("user","b","old")));
+});

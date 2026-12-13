@@ -56,6 +56,7 @@ export interface Runner {
     reactivateGoal?: "user" | "automatic";
     clarify?: boolean;
     recoveryAfterLimit?: boolean;
+    interruptedTurnId?: string | null;
     keepAlive?: boolean;
   }): Promise<CodexRunResult>;
 }
@@ -174,8 +175,8 @@ export class Supervisor {
         ...attempt, project, runId, workKind: this.config.goalMode ? "native-goal" : "native-session",
       }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,
       async (from,to) => {
-        await recordProgress(project,"account-route","Usage limit: " + from + " -> " + to + "; reconnecting native thread");
-        if (this.config.supervisorConsole) console.log("[supercodex] usage limit: " + from + " -> " + to);
+        await recordProgress(project,"account-route","Account route: " + from + " -> " + to + "; reconnecting native thread");
+        if (this.config.supervisorConsole) console.log("[supercodex] account route: " + from + " -> " + to);
       });
     } finally { await release?.(); }
     await saveSupervisorSession(project, {
