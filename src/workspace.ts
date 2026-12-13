@@ -177,11 +177,18 @@ export async function loadSnapshot(projectInput: string): Promise<ProjectSnapsho
   };
 }
 
+// Compatibility projection for existing TUI components. Legacy governance
+// documents remain on disk but never participate in live session scheduling.
 export async function loadSnapshotForRun(projectInput: string, runId?: string | null): Promise<ProjectSnapshot> {
-  const snapshot = await loadSnapshot(projectInput);
-  snapshot.supervisorSession = await loadRecoverableSupervisorSession(snapshot.project, runId);
-  snapshot.done = autoDevStateDelivered(snapshot.autoDevState, snapshot.supervisorSession);
-  return snapshot;
+  const project = resolve(projectInput);
+  const supervisorSession = await loadRecoverableSupervisorSession(project, runId);
+  const runtime = await loadSupervisorRuntime(project, runId);
+  const goalStatus = runtime.goal_status ?? supervisorSession.goal_status ?? null;
+  return {
+    project, state: { mode: "native", phase: goalStatus ?? runtime.status ?? "idle" },
+    autoDevState: {}, docsPresent: {}, missingDocs: [], planTasks: [],
+    supervisorSession, done: goalStatus === "complete", phaseLocked: false,
+  };
 }
 
 export function parsePlanTasks(planText: string): PlanTask[] {
@@ -212,6 +219,7 @@ export function parsePlanTasks(planText: string): PlanTask[] {
 }
 
 export function chooseNextWork(snapshot: ProjectSnapshot): WorkItem {
+  if (snapshot.state.mode === "native") return { kind: snapshot.done ? "done" : "operator_intervention", title: snapshot.done ? "Native goal complete" : "Codex session", reason: "Codex controls execution and continuation.", source: "native" };
   if (snapshot.done && autoDevStateDelivered(snapshot.autoDevState, snapshot.supervisorSession)) {
     return { kind: "done", title: "Project delivered", reason: ".supercodex/AUTO_DEV_STATE.json decision is DELIVERED, final acceptance passed, and Phase 3 delivery is complete.", source: "auto-dev-state" };
   }
@@ -392,7 +400,7 @@ export async function saveSupervisorRuntime(project: string, data: JsonObject, r
   await writeJsonAtomic(supervisorRuntimePath(project, runId), { ...data, updatedAt: nowIso() });
 }
 
-async function loadRecoverableSupervisorSession(project: string, runId?: string | null): Promise<JsonObject> {
+export async function loadRecoverableSupervisorSession(project: string, runId?: string | null): Promise<JsonObject> {
   const session = normalizeLoadedRuntimeData(project, await readJson<JsonObject>(supervisorSessionPath(project, runId), {}));
   const runtime = normalizeLoadedRuntimeData(project, await readJson<JsonObject>(supervisorRuntimePath(project, runId), {}));
   if (!isObject(runtime)) {

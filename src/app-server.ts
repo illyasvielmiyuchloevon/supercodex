@@ -18,6 +18,7 @@ import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { patchSupervisorSettings } from "./settings.js";
 import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, ReasoningEffort } from "./types.js";
 import { saveSupervisorRuntime } from "./workspace.js";
+import { clarificationPrompt } from "./clarification.js";
 
 export { summarizeAppServerNotification } from "./app-server-events.js";
 
@@ -176,6 +177,10 @@ export class AppServerClient {
     this.process.stdin.write(`${JSON.stringify({ id, result })}\n`);
   }
 
+  respondError(id: RequestId, code: number, message: string): void {
+    if (this.process?.stdin.writable) this.process.stdin.write(JSON.stringify({ id, error: { code, message } }) + "\n");
+  }
+
   async stop(): Promise<void> {
     const proc = this.process;
     if (!proc) {
@@ -224,6 +229,11 @@ export class AppServerClient {
     }
     this.recordActivity(typeof message.method === "string" ? message.method : typeof message.id === "number" ? "response" : "stdout-json");
     if (typeof message.id === "number" || typeof message.id === "string") {
+      // Server-initiated requests have an independent ID space.
+      if (typeof message.method === "string") {
+        for (const handler of this.serverRequestHandlers) await handler(message);
+        return;
+      }
       const pending = this.pending.get(message.id);
       if (pending) {
         clearTimeout(pending.timeout);
@@ -234,11 +244,6 @@ export class AppServerClient {
           pending.resolve((message.result ?? {}) as JsonObject);
         }
         return;
-      }
-      if (typeof message.method === "string") {
-        for (const handler of this.serverRequestHandlers) {
-          await handler(message);
-        }
       }
       return;
     }
@@ -276,6 +281,8 @@ export class AppServerRunner {
     taskId?: string | null;
     workKind?: string | null;
     reactivateGoal?: "user" | "automatic";
+    resumeOnly?: boolean;
+    clarify?: boolean;
   }): Promise<CodexRunResult> {
     const project = resolve(input.project);
     const logDir = join(project, ".supercodex", "logs", "supercodex");
@@ -304,7 +311,6 @@ export class AppServerRunner {
     let returnCode = 1;
     let operatorMessage: string | null = null;
     let controlId: string | null = null;
-    let completion: JsonObject | null = null;
     let goalStatus: NativeGoalStatus | undefined;
     const goalTurns = new GoalTurnJournal();
     const command = client.command();
@@ -337,12 +343,12 @@ export class AppServerRunner {
         },
         input.runId,
       );
-      await client.start();
       client.onServerRequest(async (message) => {
         if (!isInteractionRequest(message)) {
           if (this.options.streamConsole) {
             console.error(`[codex interaction] unsupported server request ${String(message.method ?? "unknown")}`);
           }
+          if (typeof message.id === "string" || typeof message.id === "number") client.respondError(message.id, -32601, "Unsupported client request: " + String(message.method));
           return;
         }
         const interaction = await captureInteractionRequest(project, message, input.runId);
@@ -353,12 +359,6 @@ export class AppServerRunner {
       });
       client.onNotification((message) => {
         goalTurns.observe(message);
-        if (message.method === "turn/completed" && isPlainObject(message.params)) {
-          const turn = isPlainObject(message.params.turn) ? message.params.turn : null;
-          if (!activeTurnId || turn?.id === activeTurnId) {
-            completion = message.params;
-          }
-        }
         if (this.options.streamConsole) {
           streamNotificationSummary(message);
         }
@@ -370,6 +370,7 @@ export class AppServerRunner {
         }
       });
 
+      await client.start();
       const threadResponse = input.resume && input.threadId
         ? await client.request("thread/resume", this.threadResumeParams(input.threadId, project))
         : await client.request("thread/start", this.threadStartParams(project));
@@ -396,7 +397,12 @@ export class AppServerRunner {
         input.runId,
       );
 
-      const goalObjective = parseGoalObjectiveFromPrompt(input.prompt.trim());
+      let completion: JsonObject;
+      let goalObjective = parseGoalObjectiveFromPrompt(input.prompt.trim());
+      if (input.resumeOnly) {
+        const savedGoal = await findNativeGoal(client, activeThreadId);
+        goalObjective = savedGoal?.objective ?? null;
+      }
       const saveRunning = async (turnId: string) => {
         activeTurnId = turnId;
         await saveSupervisorRuntime(project, {
@@ -419,19 +425,43 @@ export class AppServerRunner {
         completion = result.completion;
         goalStatus = result.goalStatus;
       } else {
-        const turnResponse = await client.request("turn/start", {
-          threadId: activeThreadId,
-          input: textTurnInput(input.prompt),
-        });
-        const turn = isPlainObject(turnResponse.turn) ? turnResponse.turn : {};
-        const turnId = typeof turn.id === "string" ? turn.id : null;
-        if (!turnId) throw new Error("app-server did not return a turn id");
-        await saveRunning(turnId);
-        completion = await this.waitForTurnCompletion({
-          client, project, runId: input.runId, threadId: activeThreadId, turnId,
-          initialCompletion: goalTurns.completion(activeThreadId, turnId),
-          setOperator,
-        });
+        const existingGoal = input.resume ? await findNativeGoal(client, activeThreadId) : null;
+        let turnId: string | null = null;
+        if (input.resumeOnly) {
+          turnId = goalTurns.next(activeThreadId, new Set()) ?? await findRunningTurn(client, activeThreadId);
+        } else {
+          const text = input.clarify ? clarificationPrompt(input.prompt.replace(/^\/clarify\s+/, "")) : input.prompt;
+          const turnResponse = await client.request("turn/start", {
+            threadId: activeThreadId, input: textTurnInput(text),
+          });
+          const turn = isPlainObject(turnResponse.turn) ? turnResponse.turn : {};
+          turnId = typeof turn.id === "string" ? turn.id : null;
+          if (!turnId) throw new Error("app-server did not return a turn id");
+        }
+        if (turnId) {
+          const targetThread = activeThreadId;
+          const targetTurn = turnId;
+          await saveRunning(targetTurn);
+          completion = await this.waitForTurnCompletion({
+            client, project, runId: input.runId, threadId: targetThread, turnId: targetTurn,
+            initialCompletion: goalTurns.completion(targetThread, targetTurn),
+            readCompletion: () => goalTurns.completion(targetThread, targetTurn),
+            nativeGoal: existingGoal?.status === "active", setOperator,
+          });
+          const finished = isPlainObject(completion.turn) ? completion.turn.status : null;
+          if (finished === "completed" && !input.clarify) {
+            const nativeGoal = await findNativeGoal(client, targetThread);
+            if (nativeGoal?.status === "active") {
+              const result = await this.runGoalLifecycle({
+                client, project, runId: input.runId, threadId: targetThread,
+                objective: nativeGoal.objective, resume: true, journal: goalTurns,
+                saveRunning, setOperator, completedTurns: new Set([targetTurn]),
+              });
+              completion = result.completion;
+              goalStatus = result.goalStatus;
+            } else goalStatus = nativeGoal?.status;
+          }
+        } else completion = { turn: { status: "completed" } };
       }
       const completedTurn = isPlainObject(completion.turn) ? completion.turn : {};
       const status = String(completedTurn.status ?? "");
@@ -528,6 +558,7 @@ export class AppServerRunner {
     resume: boolean;
     reactivateGoal?: "user" | "automatic";
     journal: GoalTurnJournal;
+    completedTurns?: Set<string>;
     saveRunning: (turnId: string) => Promise<void>;
     setOperator: (message: string | null, id: string | null) => void;
   }): Promise<{ completion: JsonObject; goalStatus: NativeGoalStatus }> {
@@ -535,12 +566,12 @@ export class AppServerRunner {
     const started = performance.now();
     let idleSince = started;
     let goal = await ensureNativeGoal(client, threadId, objective, input.resume, input.reactivateGoal);
-    const seen = new Set<string>();
+    const seen = input.completedTurns ?? new Set<string>();
     while (true) {
       // Notifications are authoritative for fast turns; reconcile with a read
       // when attaching to a turn that was already running before this process.
       let turnId = journal.next(threadId, seen);
-      if (!turnId && (goal.status === "active" || goal.status === "complete")) {
+      if (!turnId) {
         const response = await client.request("thread/read", { threadId, includeTurns: true }, 10_000);
         const thread = isPlainObject(response.thread) ? response.thread : {};
         const turns = Array.isArray(thread.turns) ? thread.turns : [];
@@ -576,6 +607,7 @@ export class AppServerRunner {
       // empty turn/start. Keep servicing operator controls and fail explicitly
       // if the host never admits another turn.
       for (const pending of await readPendingControls(input.project, input.runId)) {
+        if (pending.action !== "interrupt" && pending.action !== "pause") continue;
         const observed = await markControlObserved(input.project, pending, input.runId);
         if (observed.action === "interrupt" || observed.action === "pause") {
           await client.request("thread/goal/set", { threadId, status: "paused", origin: "user" });
@@ -916,14 +948,14 @@ type NativeGoal = { threadId: string; objective: string; status: NativeGoalStatu
 
 const nativeGoalStatuses = new Set<NativeGoalStatus>(["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]);
 
-function decodeNativeGoal(response: JsonObject, threadId: string, objective: string): NativeGoal | null {
+function decodeNativeGoal(response: JsonObject, threadId: string, objective?: string): NativeGoal | null {
   if (response.goal === null) return null;
   const goal = response.goal;
   if (!isPlainObject(goal) || goal.threadId !== threadId || typeof goal.objective !== "string" ||
       typeof goal.status !== "string" || !nativeGoalStatuses.has(goal.status as NativeGoalStatus)) {
     throw new Error("Native goal protocol: malformed thread goal response");
   }
-  if (goal.objective.trim() !== objective.trim()) {
+  if (objective !== undefined && goal.objective.trim() !== objective.trim()) {
     throw new Error("Native goal conflict: stored objective differs from requested objective");
   }
   return { threadId, objective: goal.objective, status: goal.status as NativeGoalStatus };
@@ -939,6 +971,25 @@ async function goalRpc(client: GoalRpc, method: string, params: JsonObject): Pro
     }
     throw error;
   }
+}
+
+// Older Codex versions can still serve ordinary turns. Native goals require
+// the actual RPC and fail explicitly if it is unavailable.
+export async function findNativeGoal(client: GoalRpc, threadId: string): Promise<NativeGoal | null> {
+  try {
+    return decodeNativeGoal(await goalRpc(client, "thread/goal/get", { threadId }), threadId);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Native goal protocol: thread/goal/get unavailable:")) return null;
+    throw error;
+  }
+}
+
+async function findRunningTurn(client: GoalRpc, threadId: string): Promise<string | null> {
+  const response = await client.request("thread/read", { threadId, includeTurns: true }, 10_000);
+  const thread = isPlainObject(response.thread) ? response.thread : {};
+  const turns = Array.isArray(thread.turns) ? thread.turns : [];
+  const running = [...turns].reverse().find(item => isPlainObject(item) && item.status === "inProgress" && typeof item.id === "string");
+  return isPlainObject(running) && typeof running.id === "string" ? running.id : null;
 }
 
 export async function readNativeGoal(client: GoalRpc, threadId: string, objective: string): Promise<NativeGoal> {
