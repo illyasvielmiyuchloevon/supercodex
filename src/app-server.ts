@@ -291,6 +291,8 @@ export class AppServerRunner {
     reactivateGoal?: "user" | "automatic";
     resumeOnly?: boolean;
     clarify?: boolean;
+    recoveryAfterLimit?: boolean;
+    keepAlive?: boolean;
   }): Promise<CodexRunResult> {
     const project = resolve(input.project);
     const logDir = join(project, ".supercodex", "logs", "supercodex");
@@ -315,6 +317,7 @@ export class AppServerRunner {
     let operatorMessage: string | null = null;
     let controlId: string | null = null;
     let goalStatus: NativeGoalStatus | undefined;
+    let rateLimitResetAt: number | null = null;
     const goalTurns = new GoalTurnJournal();
     const liveRequests = new Set<string>();
     const rpcTasks = new Set<Promise<void>>();
@@ -376,6 +379,16 @@ export class AppServerRunner {
       });
       client.onNotification((message) => {
         goalTurns.observe(message);
+        if (message.method === "account/rateLimits/updated" && isPlainObject(message.params)) {
+          const limits = message.params.rateLimits;
+          if (isPlainObject(limits)) {
+            for (const window of [limits.primary, limits.secondary]) {
+              if (isPlainObject(window) && typeof window.usedPercent === "number" && window.usedPercent >= 100 && typeof window.resetsAt === "number") {
+                rateLimitResetAt = Math.max(rateLimitResetAt ?? 0, window.resetsAt * 1000);
+              }
+            }
+          }
+        }
         if (this.options.streamConsole) {
           streamNotificationSummary(message);
         }
@@ -447,6 +460,15 @@ export class AppServerRunner {
         let turnId: string | null = null;
         if (input.resumeOnly) {
           turnId = goalTurns.next(activeThreadId, new Set()) ?? await findRunningTurn(client, activeThreadId);
+          if (!turnId && input.recoveryAfterLimit) {
+            const resumed = await client.request("turn/start", {
+              threadId: activeThreadId,
+              input: textTurnInput("Continue the last interrupted request from the current conversation and worktree. Inspect existing changes before repeating any actions."),
+              ...(this.options.reasoningEffort ? { effort: this.options.reasoningEffort } : {}),
+            });
+            if (isPlainObject(resumed.turn) && typeof resumed.turn.id === "string") turnId = resumed.turn.id;
+            if (!turnId) throw new Error("Codex did not return a continuation turn ID.");
+          }
         } else {
           const text = input.clarify ? clarificationPrompt(input.prompt.replace(/^\/clarify\s+/, "")) : input.prompt;
           const turnResponse = await client.request("turn/start", {
@@ -533,6 +555,7 @@ export class AppServerRunner {
       returnCode,
       classification,
       goalStatus,
+      rateLimitResetAt,
       promptPath,
       eventLogPath,
       stderrPath,

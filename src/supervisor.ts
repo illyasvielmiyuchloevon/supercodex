@@ -17,6 +17,7 @@ import {
   type SupervisorRuntimeSettings,
 } from "./settings.js";
 import type { CodexRunResult } from "./types.js";
+import { runWithAccountRouting } from "./account-router.js";
 
 
 export interface SupervisorConfig {
@@ -53,6 +54,8 @@ export interface Runner {
     resumeOnly?: boolean;
     reactivateGoal?: "user" | "automatic";
     clarify?: boolean;
+    recoveryAfterLimit?: boolean;
+    keepAlive?: boolean;
   }): Promise<CodexRunResult>;
 }
 
@@ -156,12 +159,23 @@ export class Supervisor {
     await this.applyPendingAuth(project, runId);
     const settings = await readSupervisorSettings(project, runId);
     const options = this.applySettingsToOptions(this.config.appServerOptions, settings);
-    const result = await this.createRunner(options).run({
-      prompt, project, runId, threadId, resume: Boolean(threadId), resumeOnly,
-      reactivateGoal: resumeOnly ? "user" : undefined,
-      clarify: prompt.startsWith("/clarify "),
-      workKind: this.config.goalMode ? "native-goal" : "native-session",
-    });
+    const manager = this.config.dryRun ? null : this.config.authManager ?? null;
+    const backend = manager && (await manager.listAccounts()).length > 0 ? manager : null;
+    const release = backend ? await backend.acquireRoutingLease() : null;
+    let result: CodexRunResult;
+    try {
+      result = await runWithAccountRouting(backend, {
+        prompt, threadId, resume: Boolean(threadId), resumeOnly,
+        reactivateGoal: resumeOnly ? "user" : undefined,
+        clarify: prompt.startsWith("/clarify "),
+      }, async attempt => this.createRunner(options).run({
+        ...attempt, project, runId, workKind: this.config.goalMode ? "native-goal" : "native-session",
+      }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,
+      async (from,to) => {
+        await recordProgress(project,"account-route","Usage limit: " + from + " -> " + to + "; reconnecting native thread");
+        if (this.config.supervisorConsole) console.log("[supercodex] usage limit: " + from + " -> " + to);
+      });
+    } finally { await release?.(); }
     await saveSupervisorSession(project, {
       thread_id: result.threadId ?? threadId ?? null,
       session_id: result.threadId ?? threadId ?? null,

@@ -1897,7 +1897,9 @@ async function handleOpenTuiCommand(input: {
     case "route": {
       const settings = await readSupervisorSettings(input.project, input.runId);
       if (!parsed.arg || parsed.arg === "status") {
-        appendLocal(input.transcript, input.publishTranscript, "Automatic account routing: " + (settings.autoRoute === false ? "off" : "on"));
+        const eligible = await input.authManager.eligibleAccounts();
+        const accounts = await input.authManager.listAccounts();
+        appendLocal(input.transcript, input.publishTranscript, JSON.stringify({ autoRoute: settings.autoRoute !== false, active: await input.authManager.activeAccount(), available: eligible, usageLimited: accounts.filter(account => !eligible.includes(account)) }, null, 2));
         return;
       }
       if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /route on|off|status");

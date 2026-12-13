@@ -1,4 +1,6 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { accountAvailable } from "./account-router.js";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathExists, readJson, readText, writeJsonAtomic, writeTextAtomic } from "./fs-utils.js";
@@ -163,6 +165,51 @@ export class CodexAuthManager {
       await this.applyAccountToCodexHome(active);
     }
     return { ...baseEnv, CODEX_HOME: this.codexHome };
+  }
+
+  /** Serialize managed runs sharing a writable Codex credential store. */
+  async acquireRoutingLease(): Promise<() => Promise<void>> {
+    await mkdir(this.codexHome, { recursive: true });
+    const path = join(this.codexHome, ".supercodex-account-routing.lock");
+    const handle = await open(path, "wx", 0o600).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Another managed session holds the shared Codex account lease. Use another CODEX_HOME, or remove a stale lease only after confirming no session is running.");
+      throw error;
+    });
+    try { await handle.writeFile(String(process.pid)); }
+    catch (error) { await handle.close(); await rm(path,{force:true}); throw error; }
+    await handle.close();
+    return async () => { await rm(path, { force: true }); };
+  }
+
+  async markUsageLimited(account: string, resetAt?: number | null): Promise<void> {
+    const state = await this.loadState();
+    const limits = isPlainObject(state.usageLimited) ? state.usageLimited : {};
+    limits[account] = { observedAt: Date.now(), resetAt: typeof resetAt === "number" ? resetAt : null };
+    state.usageLimited = limits;
+    await this.saveState(state);
+  }
+
+  async eligibleAccounts(): Promise<string[]> {
+    const state = await this.loadState();
+    const limits = isPlainObject(state.usageLimited) ? state.usageLimited : {};
+    return (await this.listAccounts()).filter(account => accountAvailable(limits[account]));
+  }
+
+  // Explicitly registered accounts only. Leave config, thread databases and
+  // quota state untouched; atomically replace the credential file.
+  async activateRoutedAccount(account: string): Promise<void> {
+    const name = sanitizeAccountName(account);
+    if (!(await this.listAccounts()).includes(name)) throw new Error("Account is not registered: " + name);
+    const data = await readFile(this.accountAuthPath(name));
+    await mkdir(this.codexHome,{recursive:true});
+    const tmp = this.codexAuthPath() + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(tmp,data,{mode:0o600,flag:"wx"});
+      await rename(tmp,this.codexAuthPath());
+    } finally { await rm(tmp,{force:true}); }
+    const state = await this.loadState();
+    state.active = name;
+    await this.saveState(state);
   }
 
   async rotateAfterUsageLimit(): Promise<string | null> {
