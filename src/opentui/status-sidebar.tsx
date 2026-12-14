@@ -19,7 +19,7 @@ export function StatusSidebar(props: {
   theme: AgentTuiTheme;
 }) {
   const contentWidth = createMemo(() => Math.max(1, (props.width ?? 40) - 4));
-  const labelWidth = createMemo(() => Math.min(9, Math.max(5, Math.floor(contentWidth() * 0.4))));
+  const labelWidth = createMemo(() => Math.min(10, Math.max(9, Math.floor(contentWidth() * 0.45))));
   const valueWidth = createMemo(() => Math.max(1, contentWidth() - labelWidth() - 1));
   const goal = createMemo(() => isObject(props.status.nativeGoal) ? props.status.nativeGoal : null);
   const goalPreview = createMemo(() => {
@@ -50,7 +50,7 @@ export function StatusSidebar(props: {
       { title: "MODEL & ACCOUNT", rows: [
         ["model", String(settings.model ?? effective.model ?? "unset"), "primary"],
         ["reasoning", effort],
-        ["persistent", effort === "persistent" ? "on" : "off", effort === "persistent" ? "success" : "muted"],
+        ["persist", effort === "persistent" ? "on" : "off", effort === "persistent" ? "success" : "muted"],
         ["auth", String(props.status.activeAuth ?? "none")],
         ["routing", settings.autoRoute === false ? "off" : "on"],
       ] },
