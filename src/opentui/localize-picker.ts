@@ -1,0 +1,23 @@
+import { tr, translateStatus, type TuiLocale } from "../tui-i18n.js";
+import type { AgentPickerRecord } from "./picker";
+/** Translate only frontend-owned labels; keep all option ids and native data intact. */
+export function localizePicker(record:AgentPickerRecord,locale:TuiLocale):AgentPickerRecord{
+  if(locale==="en")return record;
+  const t=(s:string)=>tr(locale,s);
+  const builtInOptions=new Set(["reasoning-effort","permissions-preset","sandbox-mode","approval-policy","stop-supervisor","tui-language"]);
+  const title=record.title.startsWith("Slash commands > ")?t("Slash commands")+record.title.slice("Slash commands".length):t(record.title);
+  let subtitle=record.subtitle?t(record.subtitle):undefined;
+  if(record.id==="permissions-preset"&&record.subtitle){
+    const rest=record.subtitle.slice("Codex Permissions - ".length);
+    const match=/^(.*?) \((.*)\)$/.exec(rest);
+    if(match)subtitle=t("Codex Permissions")+" · "+t(match[1]??"")+" ("+match[2]+")";
+  }
+  return {...record,title,subtitle,emptyMessage:record.emptyMessage?t(record.emptyMessage):undefined,footerText:record.footerText?t(record.footerText):undefined,
+    options:record.options.map(option=>{
+      if(record.id==="resume-sessions"||record.id==="native-agents"||record.id==="codex-model")return option;
+      return {...option,
+        label:record.id==="permissions-preset"||record.id==="stop-supervisor"?t(option.label):option.label,
+        description:option.description&&(builtInOptions.has(record.id)||record.id==="auth-account")?t(option.description):option.description
+      };
+    })};
+}

@@ -1,5 +1,6 @@
 import type { InteractionRecord } from "./interactions.js";
 import type { JsonObject } from "./types.js";
+import { tr, type TuiLocale } from "./tui-i18n.js";
 export interface QuestionDraft {answers:Record<string,string[]>;freeform?:boolean}
 export interface NativeQuestion {id:string;text:string;header:string;allowOther:boolean;secret:boolean;options:Array<{label:string;description:string}>}
 const object=(v:unknown):v is JsonObject=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -16,12 +17,12 @@ export function questionStep(record:InteractionRecord,draft:QuestionDraft){
   const question=index<0?undefined:all[index];
   return {all,index,question};
 }
-export function questionView(record:InteractionRecord,draft:QuestionDraft):InteractionRecord{
+export function questionView(record:InteractionRecord,draft:QuestionDraft,locale:TuiLocale="en"):InteractionRecord{
   const {all,index,question:q}=questionStep(record,draft);
   if(!q)return {...record,choices:[]};
   const choices=draft.freeform||q.secret?[]:q.options.map((o,i)=>({id:"option-"+i,label:o.label,description:o.description,response:{}}));
-  if(choices.length&&q.allowOther)choices.push({id:"other",label:"Other — type an answer",description:"Enter a free-form answer",response:{}});
-  return {...record,id:record.id+":"+q.id,title:"Codex question "+(index+1)+"/"+all.length+(q.header?" · "+q.header:""),summary:q.text,choices};
+  if(choices.length&&q.allowOther)choices.push({id:"other",label:tr(locale,"Other — type an answer"),description:tr(locale,"Enter a free-form answer"),response:{}});
+  return {...record,id:record.id+":"+q.id,title:tr(locale,"Codex question")+" "+(index+1)+"/"+all.length+(q.header?" · "+q.header:""),summary:q.text,choices};
 }
 export function advanceQuestion(record:InteractionRecord,draft:QuestionDraft,value:string,selected=false):QuestionDraft{
   const {question:q}=questionStep(record,draft);
