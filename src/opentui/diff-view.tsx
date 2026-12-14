@@ -4,12 +4,14 @@ import { diffMode,parseUnifiedDiff,inlineReviewRows,diffFileLabel,diffChangeCoun
 import { cleanContent } from "./rich-content.js";
 import type { AgentTuiTheme } from "./theme";
 
-export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiTheme;preferredMode?:"auto"|"inline"|"side-by-side";hideContext?:boolean}) {
+export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiTheme;preferredMode?:"auto"|"inline"|"side-by-side";hideContext?:boolean;onModeChange?:(mode:"auto"|"inline"|"side-by-side")=>void;onContextChange?:(hidden:boolean)=>void}) {
   const [localMode,setLocalMode]=createSignal<"auto"|"inline"|"side-by-side">("auto");
   const [localContext,setLocalContext]=createSignal(false);
   const rows=createMemo(()=>parseUnifiedDiff(cleanContent(props.diff.slice(0,120000))));
   const mode=()=>((props.preferredMode??localMode())==="inline" || props.width<88)?"inline":"side-by-side";
   const hidden=()=>props.hideContext??localContext();
+  const toggleMode=()=>{const next=mode()==="inline"?"auto":"inline";if(props.onModeChange)props.onModeChange(next);else setLocalMode(next);};
+  const toggleContext=()=>{const next=!hidden();if(props.onContextChange)props.onContextChange(next);else setLocalContext(next);};
   const visible=createMemo(()=>{
     const base=mode()==="inline"?inlineReviewRows(rows()):rows();
     if(!hidden())return base;
@@ -23,7 +25,7 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
   const sideWidth=()=>Math.max(1,Math.floor((props.width-3)/2));
   const inlineWidth=()=>Math.max(1,props.width);
   const counts=createMemo(()=>diffChangeCounts(rows()));
-  const digits=createMemo(()=>Math.min(9,Math.max(3,...rows().flatMap(r=>r.kind==="line"?[String(r.left?.number??0).length,String(r.right?.number??0).length]:[]))));
+  const digits=createMemo(()=>Math.min(9,rows().reduce((n,r)=>r.kind==="line"?Math.max(n,String(r.left?.number??0).length,String(r.right?.number??0).length):n,3)));
   const title=()=>mode()==="side-by-side"?"SIDE-BY-SIDE DIFF":"INLINE DIFF";
   return (
     <box flexShrink={0} backgroundColor={props.theme.panelRaised}>
@@ -34,9 +36,9 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
         </text>
       </box>
       <box height={1} flexDirection="row">
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>setLocalMode(v=>v==="inline"?"auto":"inline")}>{props.width>=88?(mode()==="inline"?"[ Split view ]":"[ Inline view ]"):"Inline"}</text>
+        <text fg={props.theme.primary} wrapMode="none" onMouseUp={toggleMode}>{props.width>=88?(mode()==="inline"?"[ Split view ]":"[ Inline view ]"):"Inline"}</text>
         <text fg={props.theme.muted}>  </text>
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>setLocalContext(v=>!v)}>{hidden()?"[ Show context ]":"[ Hide context ]"}</text>
+        <text fg={props.theme.primary} wrapMode="none" onMouseUp={toggleContext}>{hidden()?"[ Show context ]":"[ Hide context ]"}</text>
       </box>
       <Show when={mode()==="side-by-side"}>
         <box flexDirection="row" height={1} backgroundColor={props.theme.panel}>
