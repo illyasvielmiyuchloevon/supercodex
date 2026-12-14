@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, open, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { TuiTranscriptSource } from "../src/tui-transcript.js";
@@ -80,7 +80,7 @@ test("tui transcript source buffers partial JSONL lines before projecting assist
   assert.notEqual(firstIndex, -1);
   assert.notEqual(secondIndex, -1);
   assert.equal(firstIndex < secondIndex, true);
-  const message = snapshot.messages.find((entry) => entry.id === "assistant-partial");
+  const message = snapshot.messages.find((entry) => entry.role === "assistant");
   assert.ok(message);
   assert.equal(message.parts.some((part) => part.text.includes("第一段\n\n第二段")), true);
 });
@@ -192,4 +192,116 @@ test("native thread history projects saved messages and tools without an active 
   assert.ok(snapshot.messages.some(m=>m.role==="assistant"&&m.parts.some(p=>p.text.includes("saved answer"))));
   assert.ok(snapshot.messages.some(m=>m.role==="command"));
   assert.ok(snapshot.lines.join("\n").includes("saved answer"));
+});
+
+test("incremental logs decode split Chinese and emoji bytes separately for each file",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-utf8-"));
+  const eventLogPath=join(project,"events.jsonl"),stderrPath=join(project,"stderr.log");
+  const event=Buffer.from(jsonLine({method:"item/agentMessage/delta",params:{threadId:"t",turnId:"1",itemId:"a",delta:"中文🙂日本語"}}));
+  const error=Buffer.from("错误🚀\r\n");
+  const eventSplit=event.indexOf(Buffer.from("中"))+1;
+  const errorSplit=error.indexOf(Buffer.from("🚀"))+2;
+  await writeFile(eventLogPath,event.subarray(0,eventSplit));
+  await writeFile(stderrPath,error.subarray(0,errorSplit));
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({eventLogPath,stderrPath});
+  assert.deepEqual(transcript.snapshot().messages,[]);
+  await appendFile(eventLogPath,event.subarray(eventSplit));
+  await appendFile(stderrPath,error.subarray(errorSplit));
+  await Promise.all([transcript.sync({eventLogPath,stderrPath}),transcript.sync({eventLogPath,stderrPath})]);
+  const snapshot=transcript.snapshot();
+  assert.equal(snapshot.messages.find(m=>m.role==="assistant")?.parts[0]?.text,"中文🙂日本語");
+  assert.equal(snapshot.messages.find(m=>m.role==="error")?.parts[0]?.text,"错误🚀");
+  assert.equal(snapshot.lines.some(l=>l.includes("\uFFFD")),false);
+  assert.equal(snapshot.messages.length,2);
+});
+
+test("UTF-8 characters crossing the internal read chunk boundary remain intact",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-chunk-"));
+  const eventLogPath=join(project,"events.jsonl");
+  const header=JSON.stringify({method:"item/agentMessage/delta",params:{itemId:"long",delta:""}}).split('""')[0]!+'"';
+  const padding="x".repeat(65535-Buffer.byteLength(header));
+  const text=padding+"🧪汉字";
+  const event=Buffer.from(jsonLine({method:"item/agentMessage/delta",params:{itemId:"long",delta:text}}));
+  assert.equal(event.indexOf(Buffer.from("🧪")),65535);
+  await writeFile(eventLogPath,event);
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({eventLogPath});
+  assert.equal(transcript.snapshot().messages[0]?.parts[0]?.text,text);
+});
+
+test("log cursor advances only by bytes returned even when a read ends before the stat size",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-short-read-"));
+  const eventLogPath=join(project,"events.jsonl");
+  const first=jsonLine({method:"item/agentMessage/delta",params:{itemId:"first",delta:"first message"}});
+  const second=jsonLine({method:"item/agentMessage/delta",params:{itemId:"second",delta:"中文 second"}});
+  const data=Buffer.from(first+second);
+  const split=data.indexOf(Buffer.from("中"))+1;
+  await writeFile(eventLogPath,data);
+  const probe=await open(eventLogPath,"r");
+  const prototype=Object.getPrototypeOf(probe) as {read:(buffer:Buffer,offset:number,length:number,position:number)=>Promise<{bytesRead:number;buffer:Buffer}>};
+  await probe.close();
+  const original=prototype.read;
+  let calls=0;
+  const transcript=new TuiTranscriptSource();
+  prototype.read=async function(this:typeof probe,buffer,offset,length,position){
+    if(calls++===0)return original.call(this,buffer,offset,Math.min(length,split),position);
+    return {bytesRead:0,buffer};
+  };
+  try{
+    await transcript.sync({eventLogPath});
+    assert.deepEqual(transcript.snapshot().messages.map(m=>m.parts[0]?.text),["first message"]);
+    assert.equal(calls,2);
+  }finally{prototype.read=original;}
+  await transcript.sync({eventLogPath});
+  assert.deepEqual(transcript.snapshot().messages.map(m=>m.parts[0]?.text),["first message","中文 second"]);
+  assert.equal(await transcript.sync({eventLogPath}),false);
+});
+
+test("truncation and replacement discard the old decoder and partial record without losing new bytes",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-rotation-"));
+  const stderrPath=join(project,"stderr.log");
+  const incomplete=Buffer.concat([Buffer.from("stale incomplete ".repeat(10)),Buffer.from("中").subarray(0,1)]);
+  await writeFile(stderrPath,incomplete);
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({stderrPath});
+  await writeFile(stderrPath,"new error\n");
+  await transcript.sync({stderrPath});
+  await rename(stderrPath,stderrPath+".old");
+  await writeFile(stderrPath,"new alert\n");
+  await transcript.sync({stderrPath});
+  assert.deepEqual(transcript.snapshot().messages.map(m=>m.parts[0]?.text),["new error","new alert"]);
+  assert.equal(await transcript.sync({stderrPath}),false);
+});
+
+test("raw and structured transcript reconcile final-only, corrected, interleaved and replayed assistant items",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-final-"));
+  const eventLogPath=join(project,"events.jsonl");
+  const delta=(threadId:string,turnId:string,itemId:string,text:string)=>jsonLine({method:"item/agentMessage/delta",params:{threadId,turnId,itemId,delta:text}});
+  const final=(threadId:string,turnId:string,id:string,text:string)=>jsonLine({method:"item/completed",params:{threadId,turnId,item:{type:"agentMessage",id,text,phase:"final"}}});
+  await writeFile(eventLogPath,delta("a","1","same","incorrect streamed answer")+delta("b","1","same","partial B"));
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({eventLogPath});
+  assert.ok(transcript.snapshot().lines.join("\n").includes("incorrect streamed answer"));
+  await appendFile(eventLogPath,final("a","1","same","correct A")+final("b","1","same","correct B")+final("a","1","same","correct A")+delta("a","1","same","late duplicate")+final("a","2","same","final without delta"));
+  await transcript.sync({eventLogPath});
+  const snapshot=transcript.snapshot();
+  assert.deepEqual(snapshot.messages.filter(m=>m.role==="assistant").map(m=>m.parts[0]?.text),["correct A","correct B","final without delta"]);
+  assert.deepEqual(snapshot.lines,["[assistant] correct A","[assistant] correct B","[assistant] final without delta"]);
+});
+
+test("native history call IDs and final text do not leak between different files",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-history-scope-"));
+  const first=join(project,"a.jsonl"),second=join(project,"b.jsonl");
+  const history=(payload:object)=>jsonLine({type:"response_item",payload});
+  await writeFile(first,history({type:"function_call",name:"shell_command",arguments:JSON.stringify({command:"first command"}),call_id:"shared"})+history({type:"function_call_output",call_id:"shared",output:"first output"})+history({type:"message",role:"assistant",id:"message",content:[{type:"output_text",text:"old answer"}]})+history({type:"message",role:"assistant",id:"message",content:[{type:"output_text",text:"correct answer"}]}));
+  await writeFile(second,history({type:"function_call",name:"other_tool",arguments:"{}",call_id:"shared"})+history({type:"function_call_output",call_id:"shared",output:"second output"})+history({type:"message",role:"assistant",id:"message",content:[{type:"output_text",text:"second answer"}]}));
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({nativeSessionPath:first});
+  await transcript.sync({nativeSessionPath:second});
+  const snapshot=transcript.snapshot();
+  assert.deepEqual(snapshot.messages.filter(m=>m.role==="assistant").map(m=>m.parts[0]?.text),["correct answer","second answer"]);
+  assert.equal(snapshot.lines.some(l=>l.includes("old answer")),false);
+  assert.equal(snapshot.messages.find(m=>m.role==="command")?.parts.find(p=>p.type==="command-output")?.text,"first output");
+  assert.equal(snapshot.messages.find(m=>m.role==="tool")?.parts.some(p=>p.text==="second output"),true);
 });
