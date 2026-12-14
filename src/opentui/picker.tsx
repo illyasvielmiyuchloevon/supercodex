@@ -25,6 +25,7 @@ export interface AgentPickerOption {
   footer?: string;
   marker?: string;
   variant?: "primary" | "danger" | "muted";
+  searchText?: string;
 }
 
 export interface AgentPickerRecord {
@@ -32,6 +33,9 @@ export interface AgentPickerRecord {
   title: string;
   subtitle?: string;
   options: AgentPickerOption[];
+  searchable?: boolean;
+  searchQuery?: string;
+  searchTotal?: number;
   currentId?: string | null;
   emptyMessage?: string;
   footerText?: string;
@@ -82,7 +86,7 @@ export function PickerOverlay(props: {
       maxRows: props.picker.maxRows,
       minWidth: props.picker.minWidth,
       placement,
-      chromeRows: 4 + (props.picker.subtitle ? 1 : 0),
+      chromeRows: 4 + (props.picker.subtitle ? 1 : 0) + (props.picker.searchable ? 3 : 0),
     });
   });
 
@@ -160,6 +164,11 @@ export function PickerOverlay(props: {
           </box>
         )}
       </Show>
+      <Show when={props.picker.searchable}>
+        <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelSelected}>
+          <text fg={props.theme.primary} wrapMode="none">{truncateAscii("Search: "+(props.picker.searchQuery||"type to filter") + "  ·  "+props.picker.options.length+"/"+(props.picker.searchTotal??props.picker.options.length),layout().rowWidth)}</text>
+        </box>
+      </Show>
       <Show
         when={props.picker.options.length > 0}
         fallback={
@@ -191,6 +200,12 @@ export function PickerOverlay(props: {
             {optionRows()}
           </scrollbox>
         </Show>
+      </Show>
+      <Show when={props.picker.searchable && props.picker.options[props.selection]}>
+        <box height={2} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
+          <text fg={props.theme.text} wrapMode="none">{truncateAscii(props.picker.options[props.selection]?.label??"",layout().rowWidth)}</text>
+          <text fg={props.theme.muted} wrapMode="none">{truncateAscii((props.picker.options[props.selection]?.description??"")+" · "+(props.picker.options[props.selection]?.footer??""),layout().rowWidth)}</text>
+        </box>
       </Show>
       <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
         <text fg={props.theme.muted} wrapMode="none">
