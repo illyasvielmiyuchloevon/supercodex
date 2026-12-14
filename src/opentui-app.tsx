@@ -648,7 +648,7 @@ export async function smokeOperateActivityInspector(width:number):Promise<{initi
       transcript={["canonical fallback"]} messages={sample} structuredByDefault={true} activityInspectorByDefault={true}
       status={{runtimeStatus:"connected",settings:{model:"fixture-model",reasoningEffort:"high"}}}
       tuiConfig={{theme:"studio",themeMode:"dark",resolvedMode:"dark"}}
-      interactions={requests} onSubmit={text=>{submitted=text;}}/>;
+      interactions={requests()} onSubmit={text=>{submitted=text;}}/>;
   };
   const setup=await testRender(()=><Fixture/>,{width,height:34});
   try{
