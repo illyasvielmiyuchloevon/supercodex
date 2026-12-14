@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { appendLog, writeJsonAtomic, writeTextAtomic } from "../src/fs-utils.js";
+import { appendLog, listJsonFiles, writeJsonAtomic, writeTextAtomic } from "../src/fs-utils.js";
 
 test("appendLog supports concurrent stderr line appends without temp rename races", async () => {
   const dir = await mkdtemp(join(tmpdir(), "supercodex-log-"));
@@ -39,4 +39,18 @@ test("writeTextAtomic supports concurrent config writes and unchanged rewrites",
 
   await Promise.all(Array.from({ length: 20 }, () => writeTextAtomic(target, firstFinal)));
   assert.equal(await readFile(target, "utf8"), firstFinal);
+});
+
+
+test("JSON queue enumeration skips temporary files and directories, and distinguishes absent queues from failures", async () => {
+  const root = await mkdtemp(join(tmpdir(), "supercodex-json-queue-"));
+  const dir = join(root, "queue");
+  assert.deepEqual(await listJsonFiles(dir), []);
+  await mkdir(dir);
+  await writeFile(join(dir, "b.json"), "{}");
+  await writeFile(join(dir, "a.json"), "{}");
+  await writeFile(join(dir, "a.json.tmp"), "{}");
+  await mkdir(join(dir, "directory.json"));
+  assert.deepEqual(await listJsonFiles(dir), ["a.json", "b.json"]);
+  await assert.rejects(listJsonFiles(join(dir, "a.json")), {code: "ENOTDIR"});
 });

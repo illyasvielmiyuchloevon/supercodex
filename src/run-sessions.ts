@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { open, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { defaultCodexHome } from "./auth.js";
-import { pathExists } from "./fs-utils.js";
 import { readNativeSessionInfo } from "./native-session-info.js";
 import { copySessionPreferences, defaultRunId, sanitizeRunId, supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
@@ -201,12 +200,15 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
   const root = supercodexDataRoot(project, runId);
   const sessionPath = sessionRecordPath(project, runId);
   const runtimePath = runtimeRecordPath(project, runId);
-  const [{session, runtime}, hasSession, hasRuntime, mtimeMs] = await Promise.all([
+  const [{session, runtime}, rootStat, sessionStat, runtimeStat] = await Promise.all([
     loadNativeSessionState(project, runId),
-    pathExists(sessionPath),
-    pathExists(runtimePath),
-    newestMtimeMs([root, sessionPath, runtimePath]),
+    statIfPresent(root),
+    statIfPresent(sessionPath),
+    statIfPresent(runtimePath),
   ]);
+  const hasSession = Boolean(sessionStat);
+  const hasRuntime = Boolean(runtimeStat);
+  const mtimeMs = Math.max(rootStat?.mtimeMs ?? 0, sessionStat?.mtimeMs ?? 0, runtimeStat?.mtimeMs ?? 0);
   const updatedAt = firstString(session.updatedAt, runtime.updatedAt);
   const nativeInfo = await readNativeSessionInfo(project, runId, firstString(session.thread_id, runtime.thread_id));
   const goal = isObject(nativeInfo.goal) ? nativeInfo.goal : {};
@@ -269,13 +271,16 @@ async function readCodexSessionForProject(project: string, filePath: string): Pr
   const root = supercodexDataRoot(project, runId);
   const sessionPath = join(root, "session.json");
   const runtimePath = join(root, "runtime.json");
-  const [hasSession, hasRuntime, fileMtimeMs, localMtimeMs] = await Promise.all([
-    pathExists(sessionPath),
-    pathExists(runtimePath),
-    newestMtimeMs([filePath]),
-    newestMtimeMs([root, sessionPath, runtimePath]),
+  const [fileStat, rootStat, sessionStat, runtimeStat] = await Promise.all([
+    statIfPresent(filePath),
+    statIfPresent(root),
+    statIfPresent(sessionPath),
+    statIfPresent(runtimePath),
   ]);
-  const mtimeMs = Math.max(fileMtimeMs, localMtimeMs, metadata.timestamp ? Date.parse(metadata.timestamp) || 0 : 0);
+  const hasSession = Boolean(sessionStat);
+  const hasRuntime = Boolean(runtimeStat);
+  const mtimeMs = Math.max(fileStat?.mtimeMs ?? 0, rootStat?.mtimeMs ?? 0, sessionStat?.mtimeMs ?? 0,
+    runtimeStat?.mtimeMs ?? 0, metadata.timestamp ? Date.parse(metadata.timestamp) || 0 : 0);
 
   return {
     runId,
@@ -420,15 +425,13 @@ function compareRunSessions(a: RunSessionSummary, b: RunSessionSummary): number 
   return a.runId.localeCompare(b.runId);
 }
 
-async function newestMtimeMs(paths: string[]): Promise<number> {
-  const mtimes = await Promise.all(paths.map(async (path) => {
-    try {
-      return (await stat(path)).mtimeMs;
-    } catch {
-      return 0;
-    }
-  }));
-  return Math.max(0, ...mtimes);
+async function statIfPresent(path: string) {
+  try {
+    return await stat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 function firstString(...values: unknown[]): string | null {

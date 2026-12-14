@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 const atomicWriteLocks = new Map<string, Promise<void>>();
@@ -27,6 +27,19 @@ export async function readText(path: string, fallback = ""): Promise<string> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return fallback;
     }
+    throw error;
+  }
+}
+
+/** Enumerate only complete JSON record files; a missing queue is empty. */
+export async function listJsonFiles(directory: string): Promise<string[]> {
+  try {
+    return (await readdir(directory, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
+      .map(entry => entry.name)
+      .sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
 }

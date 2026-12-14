@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
+import { listJsonFiles, nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 
@@ -95,19 +95,13 @@ export type QueuedControl = ControlRequest & { path: string };
 export async function readPendingControls(project: string, runId?: string | null): Promise<QueuedControl[]> {
   const pendingDir = controlPendingDir(project, runId);
   const result: QueuedControl[] = [];
-  if (await pathExists(pendingDir)) {
-    const entries = (await readdir(pendingDir, { withFileTypes: true }))
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-      .map((entry) => entry.name)
-      .sort();
-    for (const entry of entries) {
-      const path = join(pendingDir, entry);
-      const data = await readJson<ControlRequest | null>(path, null);
-      if (!data || data.status !== "pending" || !nativeActions.has(data.action) || typeof data.id !== "string") {
-        continue;
-      }
-      result.push({ ...data, path });
+  for (const entry of await listJsonFiles(pendingDir)) {
+    const path = join(pendingDir, entry);
+    const data = await readJson<ControlRequest | null>(path, null);
+    if (!data || data.status !== "pending" || !nativeActions.has(data.action) || typeof data.id !== "string") {
+      continue;
     }
+    result.push({ ...data, path });
   }
   return result;
 }

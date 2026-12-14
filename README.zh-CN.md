@@ -83,7 +83,7 @@ supercodex codex -- exec "Inspect this repository"
 /rpc account/rateLimits/read
 ```
 
-RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。为避免 turn 生命周期冲突，创建、恢复及 Goal 修改等操作使用专用命令。产生额外长生命周期会话或要求客户端能力的 RPC 尚未全部具备独立 UI。原生 CLI 透传不等同于 managed TUI 已实现全部官方功能。
+RPC 与当前 app-server 共用连接，结果或错误只在对话区域展示一次；元数据响应按请求 ID 直接读取。为避免 turn 生命周期冲突，创建、恢复及 Goal 修改等操作使用专用命令。产生额外长生命周期会话或要求客户端能力的 RPC 尚未全部具备独立 UI。原生 CLI 透传不等同于 managed TUI 已实现全部官方功能。
 
 ## 持续模式、常驻连接与多账号路由
 
@@ -97,7 +97,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 升级与运行状态
 
-`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数直接以结构化数据传递；已观察的控制请求不会因归档失败而重放。原生事件和 stderr 保存在本地日志中，执行结果由会话及运行记录保存；进度日志仅记录特殊生命周期与账号路由事件，不重复记录完成摘要。废弃调度字段及无作用域缓存均不再使用。
+`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。废弃调度字段及无作用域缓存均不再使用。
 
 `supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。 Goal 请求与 OpenTUI 共用原生命令入口；本地记录只用于识别线程，不判断目标是否完成。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
