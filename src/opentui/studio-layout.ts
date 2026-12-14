@@ -12,35 +12,64 @@ export function diffMode(width: number): "inline" | "side-by-side" {
 // Interpret unified patches, preserving headers, hunk boundaries and binary notices.
 export function parseUnifiedDiff(diff: string): DiffRow[] {
   const result: DiffRow[] = [];
-  let oldLine = 0, newLine = 0, inHunk = false;
-  let removed: DiffCell[] = [], added: DiffCell[] = [];
-  const flush = () => {
-    for (let i = 0; i < Math.max(removed.length, added.length); i++)
-      result.push({kind:"line", left:removed[i], right:added[i]});
-    removed = []; added = [];
+  let oldLine=0,newLine=0,oldRemaining=0,newRemaining=0,inHunk=false;
+  let removed:DiffCell[]=[],added:DiffCell[]=[];
+  const flush=()=>{
+    for(let i=0;i<Math.max(removed.length,added.length);i++)result.push({kind:"line",left:removed[i],right:added[i]});
+    removed=[];added=[];
   };
-  const lines = diff.replace(/\r\n/g, "\n").split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  for (const line of lines) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      flush(); oldLine = Number(hunk[1]); newLine = Number(hunk[2]); inHunk = true;
-      result.push({kind:"meta",text:line}); continue;
+  const lines=diff.replace(/\r\n/g,"\n").split("\n");
+  if(lines.at(-1)==="")lines.pop();
+  for(const line of lines){
+    const hunk=/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if(hunk){
+      flush();oldLine=Number(hunk[1]);newLine=Number(hunk[3]);
+      oldRemaining=Number(hunk[2]??1);newRemaining=Number(hunk[4]??1);
+      inHunk=oldRemaining>0||newRemaining>0;
+      result.push({kind:"meta",text:line});continue;
     }
-    if (line.startsWith("diff --git ") || line.startsWith("Index: ")) inHunk = false;
-    if (inHunk && line.startsWith("-")) { removed.push({kind:"delete",number:oldLine++,text:line.slice(1)}); continue; }
-    if (inHunk && line.startsWith("+")) { added.push({kind:"add",number:newLine++,text:line.slice(1)}); continue; }
+    if(line.startsWith("diff --git ")||line.startsWith("Index: ")||line.startsWith("File: ")){inHunk=false;}
+    if(inHunk&&line.startsWith("-")&&oldRemaining>0){removed.push({kind:"delete",number:oldLine++,text:line.slice(1)});oldRemaining--;inHunk=oldRemaining>0||newRemaining>0;continue;}
+    if(inHunk&&line.startsWith("+")&&newRemaining>0){added.push({kind:"add",number:newLine++,text:line.slice(1)});newRemaining--;inHunk=oldRemaining>0||newRemaining>0;continue;}
     flush();
-    if (inHunk && line.startsWith(" ")) {
-      const text = line.slice(1);
-      result.push({kind:"line",left:{kind:"context",number:oldLine++,text},right:{kind:"context",number:newLine++,text}});
-    } else {
+    if(inHunk&&line.startsWith(" ")&&oldRemaining>0&&newRemaining>0){
+      const text=line.slice(1);result.push({kind:"line",left:{kind:"context",number:oldLine++,text},right:{kind:"context",number:newLine++,text}});
+      oldRemaining--;newRemaining--;inHunk=oldRemaining>0||newRemaining>0;
+    }else{
       result.push({kind:"meta",text:line});
-      if (!line.startsWith("\\")) inHunk = false;
+      if(!line.startsWith("\\"))inHunk=false;
     }
   }
-  flush();
-  return result;
+  flush();return result;
+}
+
+// Inline view keeps patch order: deleted lines first, then inserted lines.
+// Side-by-side view instead pairs adjacent deletion/addition blocks.
+export function inlineReviewRows(rows:DiffRow[]):DiffRow[]{
+  const output:DiffRow[]=[];let old:DiffRow[]=[],next:DiffRow[]=[];
+  const flush=()=>{output.push(...old,...next);old=[];next=[];};
+  for(const row of rows){
+    if(row.kind==="line"&&(row.left?.kind==="delete"||row.right?.kind==="add")){
+      if(row.left)old.push({kind:"line",left:row.left});
+      if(row.right)next.push({kind:"line",right:row.right});
+    }else{flush();output.push(row);}
+  }
+  flush();return output;
+}
+
+export function diffFileLabel(line:string):string|null{
+  if(line.startsWith("File: "))return line.slice(6);
+  if(line.startsWith("diff --git ")){
+    const match=/ b\/(.+)$/.exec(line);
+    return match?.[1]??line.slice(11);
+  }
+  if(line.startsWith("Index: "))return line.slice(7);
+  return null;
+}
+export function diffChangeCounts(rows:DiffRow[]):{added:number;removed:number;files:number}{
+  return {added:rows.filter(r=>r.kind==="line"&&r.right?.kind==="add").length,
+    removed:rows.filter(r=>r.kind==="line"&&r.left?.kind==="delete").length,
+    files:new Set(rows.flatMap(r=>r.kind==="meta"&&diffFileLabel(r.text)?[diffFileLabel(r.text)!]:[])).size};
 }
 
 export type MarkdownRow = {kind:"heading"|"text"|"code"|"fence"|"list"|"quote"|"table"|"rule";text:string};
