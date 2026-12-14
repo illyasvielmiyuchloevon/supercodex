@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { displayCellWidth } from "../src/display-width.js";
+import { displayCellWidth, padRightCells } from "../src/display-width.js";
 import { cleanContent,inlineRuns,richMarkdownRows,codeRuns,wrapRuns } from "../src/opentui/rich-content.js";
 import { parseUnifiedDiff,inlineReviewRows,diffChangeCounts,observedToolState } from "../src/opentui/studio-layout.js";
 
@@ -51,4 +51,15 @@ test("tool lifecycle completion without an exit result is neutral",()=>{
   assert.equal(observedToolState(m),"completed");
   assert.equal(observedToolState({...m,metadata:{exitCode:0}}),"success");
   assert.equal(observedToolState({...m,metadata:{exitCode:1}}),"failed");
+});
+
+
+test("cell-width padding preserves ANSI resets and mixed CJK text", () => {
+  const styled = "\x1b[36m\x1b[7m SuperCodex \x1b[27m\x1b[39m";
+  const clipped = padRightCells(styled, 10);
+  assert.match(clipped, /\x1b\[0m$/);
+  assert.equal(displayCellWidth(clipped), 10);
+  const mixed = padRightCells("会话 日本語 / English / 中文", 16);
+  assert.ok(displayCellWidth(mixed) <= 16);
+  assert.ok(mixed.startsWith("会话"));
 });

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, access } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ensureSupercodexGitignore, loadNativeSessionState, saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
@@ -107,4 +109,27 @@ test("session preference copying preserves unset native defaults and never trans
   assert.equal(copied.approvalPolicy, undefined);
   assert.equal(copied.reasoningEffort, undefined);
   assert.equal(copied.pendingAuthName, undefined);
+});
+
+
+test("status and doctor do not initialize or modify a project", async () => {
+  const root = await mkdtemp(join(tmpdir(), "supercodex-readonly-cli-"));
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const gitignore = join(root, ".gitignore");
+  const original = "node_modules/\n";
+  await writeFile(gitignore, original);
+  for (const command of ["status", "doctor"]) {
+    const result = spawnSync(process.execPath, [
+      cli, command, "--project", root,
+      "--supercodex-home", join(root, "auth"),
+      "--codex-home", join(root, "codex"),
+      "--codex-bin", join(root, "missing-codex"),
+    ], { encoding: "utf8", env: {...process.env, SUPERCODEX_BUN_BIN: join(root, "missing-bun")} });
+    assert.ifError(result.error);
+    assert.equal(result.status, command === "status" ? 0 : 1, result.stderr);
+    assert.equal(JSON.parse(result.stdout).project, root);
+    assert.equal(await readFile(gitignore, "utf8"), original);
+    await assert.rejects(access(join(root, ".supercodex")), { code: "ENOENT" });
+    await assert.rejects(access(join(root, "auth")), { code: "ENOENT" });
+  }
 });

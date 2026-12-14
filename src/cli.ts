@@ -8,7 +8,7 @@ import { CodexAuthManager, defaultCodexHome, defaultSupercodexHome, readEffectiv
 import { defaultAppServerOptions, resolveCodexInvocation, applySessionSettings, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestSteer } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
-import { NativeSession, type NativeSessionConfig, shouldResumeStoredThread, resumableThreadId } from "./native-session.js";
+import { NativeSession, type NativeSessionConfig, resumableThreadId } from "./native-session.js";
 import { ensureSupercodexGitignore, loadNativeSessionState } from "./workspace.js";
 import { parseReasoningEffort, readSessionSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
@@ -64,7 +64,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 }
 
 async function cmdInit(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
+  await ensureSupercodexGitignore(project);
   const runtime = join(project, ".supercodex", "runtime");
   await mkdir(runtime, { recursive: true });
   console.log(JSON.stringify({ project, runtime }, null, 2));
@@ -72,13 +73,13 @@ async function cmdInit(args: ParsedArgs): Promise<number> {
 }
 
 async function cmdStatus(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSessionSettings(project, runId));
+  const settings = await readSessionSettings(project, runId);
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), settings);
   const nextThread = resumableThreadId(snapshot.session);
-  const nextResume = shouldResumeStoredThread(snapshot.session);
   console.log(
     JSON.stringify(
       {
@@ -97,10 +98,10 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
         runId,
         runtime: snapshot.runtime,
-        settings: await readSessionSettings(project, runId),
+        settings,
         codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
         nextDefaultCommand: `${appServerOptions.codexBin} app-server --listen stdio://`,
-        nextDefaultThreadAction: nextResume ? `thread/resume ${nextThread}` : "thread/start",
+        nextDefaultThreadAction: nextThread ? `thread/resume ${nextThread}` : "thread/start",
       },
       null,
       2,
@@ -110,12 +111,13 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
 }
 
 async function cmdDoctor(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
   const codexBin = stringFlag(args, "codex-bin", "codex");
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSessionSettings(project, runId));
+  const settings = await readSessionSettings(project, runId);
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), settings);
   const codexInvocation = resolveCodexInvocation(codexBin);
   const bunBin = process.env.SUPERCODEX_BUN_BIN || "bun";
   const codexHelp = spawnSync(codexInvocation.command, [...codexInvocation.argsPrefix, "app-server", "--help"], {
@@ -147,7 +149,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
         runId,
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
         runtime: snapshot.runtime,
-        settings: await readSessionSettings(project, runId),
+        settings,
         codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
       },
       null,
@@ -158,7 +160,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
 }
 
 async function cmdRun(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
   const dryRun = booleanFlag(args, "dry-run");
   const clarification = stringFlag(args, "clarify", "").trim();
   const goal = clarification ? "/clarify " + clarification : stringFlag(args, "goal", "");
@@ -176,7 +178,8 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
 }
 
 async function cmdTui(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
+  await ensureSupercodexGitignore(project);
   return await runAttach({
     project,
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
@@ -187,7 +190,7 @@ async function cmdTui(args: ParsedArgs): Promise<number> {
 }
 
 async function cmdAttach(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
   return await runAttach({
     project,
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
@@ -198,12 +201,13 @@ async function cmdAttach(args: ParsedArgs): Promise<number> {
 }
 
 async function cmdInterrupt(args: ParsedArgs): Promise<number> {
-  const project = await projectFromArgs(args);
+  const project = projectFromArgs(args);
   if (booleanFlag(args, "clear")) {
     console.log(JSON.stringify({ project, cleared: await clearControl(project, stringFlag(args, "run-id", "default")) }, null, 2));
     return 0;
   }
   const message = stringFlag(args, "message", "") || (await readInterruptPrompt(project));
+  await ensureSupercodexGitignore(project);
   const payload = await requestSteer(project, message, stringFlag(args, "run-id", "default"));
   console.log(JSON.stringify({ project, interrupt: payload }, null, 2));
   return 0;
@@ -275,10 +279,8 @@ function appServerOptionsFromArgs(args: ParsedArgs): AppServerOptions {
   };
 }
 
-async function projectFromArgs(args: ParsedArgs): Promise<string> {
-  const project = resolve(stringFlag(args, "project", "."));
-  await ensureSupercodexGitignore(project);
-  return project;
+function projectFromArgs(args: ParsedArgs): string {
+  return resolve(stringFlag(args, "project", "."));
 }
 
 function authManagerFromArgs(args: ParsedArgs): CodexAuthManager {
@@ -397,7 +399,7 @@ Commands:
   doctor      Check Codex app-server, git, and auth availability
   run         Start a native goal or reconnect to a saved native session
   attach      Attach-only TUI for an already running SuperCodex run
-  interrupt   Steer the active app-server turn, or inject the message into the next turn
+  interrupt   Queue a user message for an active or next native turn (legacy CLI name)
   auth        Manage saved Codex auth.json accounts
 
 Common:
@@ -407,7 +409,7 @@ Common:
   --timeout-seconds <n>
   --idle-timeout-seconds <n>  Optional no-event timeout; disabled by default
   --codex-bin <path-or-name>
-  --supercodex-home <path>     Saved auth/config root; defaults to ~/.supercodex
+  --supercodex-home <path>     Saved account root; defaults to ~/.supercodex
   --run-id <id>               Isolate SuperCodex controls/session for parallel worktrees
   --model <name>
   --reasoning <effort>        Native model reasoning effort (including persistent where supported)

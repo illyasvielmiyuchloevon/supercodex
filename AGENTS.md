@@ -8,4 +8,5 @@ SuperCodex is a native Codex CLI orchestration frontend, not a software-delivery
 - Keep requirement clarification separate and read-only; ask at most ten necessary questions and let the user choose when to execute.
 - Preserve existing user files and run isolation. Never silently approve an unknown interaction or replay request IDs from another connection.
 - Keep one canonical native thread identifier (`thread_id`) in new runtime records. Read old aliases only at the storage boundary. Keep preferences separate from live user controls; do not retain unused supervisor APIs.
+- Keep the English and Chinese README as the user documentation. Remove duplicated or obsolete guidance rather than maintaining parallel manuals.
 - Add regression tests for protocol and UI changes; run npm test when the environment permits. Report actual test results and limitations.

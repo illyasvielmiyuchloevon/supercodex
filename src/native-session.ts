@@ -213,6 +213,3 @@ export function resumableThreadId(sessionState: Record<string, unknown>): string
   return candidate?.trim() ? candidate : null;
 }
 
-export function shouldResumeStoredThread(sessionState: Record<string, unknown>): boolean {
-  return Boolean(resumableThreadId(sessionState));
-}
