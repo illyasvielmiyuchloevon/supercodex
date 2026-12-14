@@ -10,7 +10,7 @@ import { clearControl, readControl, requestSteer } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
 import { NativeSession, type NativeSessionConfig, resumableThreadId } from "./native-session.js";
 import { ensureSupercodexGitignore, loadNativeSessionState } from "./workspace.js";
-import { parseReasoningEffort, readSessionSettings, sanitizeRunId } from "./settings.js";
+import { parseApprovalPolicy, parseReasoningEffort, parseSandboxMode, readSessionSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
 
 interface ParsedArgs {
@@ -265,13 +265,15 @@ async function cmdAuth(args: ParsedArgs): Promise<number> {
 
 function appServerOptionsFromArgs(args: ParsedArgs): AppServerOptions {
   const reasoning = stringFlag(args, "reasoning", "");
+  const sandbox = stringFlag(args, "sandbox", "");
+  const approval = stringFlag(args, "approval", "");
   return {
     ...defaultAppServerOptions,
     codexBin: stringFlag(args, "codex-bin", "codex"),
     model: booleanFlag(args, "use-codex-config-model") ? null : stringFlag(args, "model", "") || null,
     reasoningEffort: reasoning ? parseReasoningEffort(reasoning) : null,
-    sandbox: (stringFlag(args, "sandbox", "") || null) as AppServerOptions["sandbox"],
-    approvalPolicy: (stringFlag(args, "approval", "") || null) as AppServerOptions["approvalPolicy"],
+    sandbox: sandbox ? parseSandboxMode(sandbox) : null,
+    approvalPolicy: approval ? parseApprovalPolicy(approval) : null,
     timeoutSeconds: optionalNumberFlag(args, "timeout-seconds"),
     idleTimeoutSeconds: optionalNumberFlag(args, "idle-timeout-seconds"),
     startupTimeoutSeconds: optionalNumberFlag(args, "startup-timeout-seconds") ?? 180,
@@ -413,7 +415,7 @@ Common:
   --run-id <id>               Isolate SuperCodex controls/session for parallel worktrees
   --model <name>
   --reasoning <effort>        Native model reasoning effort (including persistent where supported)
-  --quiet-supercodex          Hide SuperCodex lifecycle lines; used by TUI
+  --quiet-supercodex          Hide SuperCodex account-route messages
 `);
 }
 

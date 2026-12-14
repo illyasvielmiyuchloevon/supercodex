@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   handleAttachInput,
   resumeSelectionMessage,
 } from "../src/tui.js";
-import { controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlHandled } from "../src/control.js";
+import { controlHandledDir, controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlObserved, markControlHandled } from "../src/control.js";
 import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
 import { readSessionSettings, patchSessionSettings } from "../src/settings.js";
 import { parseSlashCommand, shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
@@ -348,4 +348,37 @@ test("connected runtime queues an account switch instead of mutating a live conn
   const manager={async useAccount(){throw new Error("must not switch immediately");}} as unknown as CodexAuthManager;
   await handleAttachInput(project,"default","/auth account-b",manager);
   assert.equal((await readSessionSettings(project)).pendingAuthName,"account-b");
+});
+
+
+test("control observation preserves the original record path and timestamp through archival",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-control-observed-"));
+  await requestSteer(project,"User message","run");
+  const pending=(await readPendingControls(project,"run"))[0]!;
+  const observed=await markControlObserved(pending);
+  assert.equal(observed.path,pending.path);
+  assert.equal(observed.status,"observed");
+  assert.ok(observed.observedAt);
+  assert.deepEqual(await readPendingControls(project,"run"),[]);
+  await markControlHandled(project,observed,"run");
+  const dir=controlHandledDir(project,"run");
+  const files=await readdir(dir);
+  assert.equal(files.length,1);
+  const archived=JSON.parse(await readFile(join(dir,files[0]!),"utf8"));
+  assert.equal(archived.status,"handled");
+  assert.equal(archived.observedAt,observed.observedAt);
+  assert.ok(archived.handledAt);
+  assert.equal(archived.path,undefined);
+});
+
+test("failed control archival does not make an observed request replayable",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-control-archive-failure-"));
+  await requestSteer(project,"Only once");
+  const pending=(await readPendingControls(project))[0]!;
+  await writeFile(controlHandledDir(project),"not a directory");
+  await assert.rejects(markControlHandled(project,pending));
+  assert.deepEqual(await readPendingControls(project),[]);
+  const stored=JSON.parse(await readFile(pending.path,"utf8"));
+  assert.equal(stored.status,"observed");
+  assert.ok(stored.observedAt);
 });

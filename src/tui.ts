@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { requestSteer, requestTurnInterrupt, requestResume, requestPause } from "./control.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
-import { summarizeAppServerNotification } from "./app-server-events.js";
+import { isBulkOutputMethod, summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
 import {
@@ -415,14 +415,6 @@ function renderEventLogLine(line: string): void {
     return;
   }
   const method = typeof message.method === "string" ? message.method : "";
-  const params = typeof message.params === "object" && message.params !== null && !Array.isArray(message.params) ? (message.params as JsonObject) : {};
-  if (method === "item/agentMessage/delta") {
-    const delta = typeof params.delta === "string" ? params.delta : "";
-    if (delta) {
-      output.write(delta);
-    }
-    return;
-  }
   if (isBulkOutputMethod(method)) {
     return;
   }
@@ -512,10 +504,6 @@ async function shouldApplyAuthImmediately(project: string, runId: string, sessio
   }
   const runtime = await loadRuntimeRecord(project, runId);
   return !isLiveRuntimeStatus(runtime.status);
-}
-
-function isBulkOutputMethod(method: string): boolean {
-  return method === "item/commandExecution/outputDelta" || method === "command/exec/outputDelta" || method === "item/fileChange/outputDelta";
 }
 
 export function resumeSelectionMessage(runId: string): string {

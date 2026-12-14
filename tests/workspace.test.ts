@@ -175,3 +175,22 @@ test("native record boundaries exclude unknown fields and opposite-record metada
   assert.equal(snapshot.runtime.unknownSupervisorFlag,undefined);
   assert.equal(snapshot.session.eventLogPath,undefined);
 });
+
+
+test("CLI permission flags share the native settings parser", async()=>{
+  const root=await mkdtemp(join(tmpdir(),"supercodex-cli-permissions-"));
+  const cli=fileURLToPath(new URL("../src/cli.js",import.meta.url));
+  const common=[cli,"status","--project",root,"--supercodex-home",join(root,"auth"),"--codex-home",join(root,"codex")];
+  const valid=spawnSync(process.execPath,[...common,"--sandbox","read-only","--approval","on-request"],{encoding:"utf8"});
+  assert.ifError(valid.error);
+  assert.equal(valid.status,0,valid.stderr);
+  const status=JSON.parse(valid.stdout);
+  assert.equal(status.codexPermissions.appServerThreadSandbox,"read-only");
+  assert.equal(status.codexPermissions.appServerThreadApprovalPolicy,"on-request");
+  for(const flag of ["--sandbox","--approval"]){
+    const invalid=spawnSync(process.execPath,[...common,flag,"not-a-native-value"],{encoding:"utf8"});
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status,1);
+    assert.ok(invalid.stderr.trim());
+  }
+});

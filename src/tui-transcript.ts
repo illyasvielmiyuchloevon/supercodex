@@ -1,5 +1,5 @@
 import { open, stat } from "node:fs/promises";
-import { summarizeAppServerNotification } from "./app-server-events.js";
+import { isBulkOutputMethod, summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { TuiMessageProjection, type TuiMessage, type TuiMessagePartType, type TuiMessageRole } from "./opentui/message-projection.js";
 import type { JsonObject } from "./types.js";
@@ -305,14 +305,6 @@ export class TuiTranscriptSource {
 
     this.projection.consumeEvent(message);
     const method = typeof message.method === "string" ? message.method : "";
-    const params = isPlainObject(message.params) ? message.params : {};
-    if (method === "item/agentMessage/delta") {
-      const delta = typeof params.delta === "string" ? params.delta : "";
-      if (delta) {
-        this.appendText(delta, { inline: true });
-      }
-      return;
-    }
     if (isBulkOutputMethod(method)) {
       return;
     }
@@ -480,10 +472,6 @@ function splitTextLines(text: string): string[] {
     lines.pop();
   }
   return lines.length > 0 ? lines : [""];
-}
-
-function isBulkOutputMethod(method: string): boolean {
-  return method === "item/commandExecution/outputDelta" || method === "command/exec/outputDelta" || method === "item/fileChange/outputDelta";
 }
 
 function compactNativeToolOutput(text: string): string {
