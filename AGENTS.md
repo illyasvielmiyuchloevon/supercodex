@@ -2,6 +2,7 @@
 
 SuperCodex is a native Codex CLI orchestration frontend, not a software-delivery supervisor.
 - Do not reintroduce generated PRD/PLAN/FINAL_GOAL documents, synthetic work cycles, acceptance gates, or external supervisor prompt injection.
+- Build a focused orchestration workspace in the spirit of T3 Code. Keep common operations simple and use native responses directly, without redundant settings or frontend entitlement checks.
 - Use the installed Codex app-server protocol and native thread/turn/goal lifecycle. Do not equate a completed turn with a completed goal, or replay an ambiguous submission.
 - Keep requirement clarification separate and read-only; ask at most ten necessary questions and let the user choose when to execute.
 - Preserve existing user files and run isolation. Never silently approve an unknown interaction or replay request IDs from another connection.

@@ -73,6 +73,26 @@ export class TuiTranscriptSource {
     this.appendText(`[operator] ${message}\n`, { inline: false });
   }
 
+  /** Render saved thread items without resuming the thread or starting a turn. */
+  loadThreadHistory(thread:JsonObject):void{
+    if(typeof thread.id!=="string"||!Array.isArray(thread.turns))throw Error("Codex did not return thread history.");
+    this.reset();
+    for(const turn of thread.turns){
+      if(!isPlainObject(turn)||!Array.isArray(turn.items))continue;
+      for(const item of turn.items){
+        if(!isPlainObject(item))continue;
+        this.appendEventLine(JSON.stringify({method:"item/completed",params:{threadId:thread.id,turnId:turn.id,item}}));
+        if(item.type==="userMessage"){
+          const text=nativeContentText(item.content);
+          if(text)this.appendText("[user] "+text+"\n",{inline:false});
+        }else if(item.type==="agentMessage"&&typeof item.text==="string"){
+          this.appendText("[assistant] "+item.text+"\n",{inline:false});
+        }
+      }
+      if(turn.status==="failed"||turn.status==="interrupted")this.appendEventLine(JSON.stringify({method:"turn/completed",params:{threadId:thread.id,turn}}));
+    }
+  }
+
   async sync(paths: TuiTranscriptPaths): Promise<boolean> {
     let changed = false;
     if (paths.nativeSessionPath) {

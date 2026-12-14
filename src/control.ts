@@ -1,20 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { nowIso, pathExists, readJson, removeIfExists, writeJsonAtomic } from "./fs-utils.js";
+import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
 import {
-  defaultRunId,
-  legacySupervisorDataRoot,
   parseReasoningEffort,
-  sanitizeRunId,
   supervisorDataRoot,
   type SupervisorSettingsPatch,
 } from "./settings.js";
 import type { JsonObject, ReasoningEffort } from "./types.js";
 
+// Kept only as a path for migration diagnostics, never a live input queue.
 const legacyControlFile = "control.json";
+const nativeActions=new Set(["auth_use","interrupt","pause","resume","set_settings","steer","rpc","close_session"]);
 
-export type ControlAction = "auth_use" | "fresh_next" | "interrupt" | "pause" | "resume" | "set_settings" | "steer" | "rpc" | "close_session";
+export type ControlAction = "auth_use" | "interrupt" | "pause" | "resume" | "set_settings" | "steer" | "rpc" | "close_session";
 export type ControlStatus = "handled" | "observed" | "pending";
 
 export interface ControlRequest extends JsonObject {
@@ -34,10 +33,6 @@ export interface ControlRequest extends JsonObject {
 
 export function controlPath(project: string): string {
   return join(supervisorDataRoot(project), legacyControlFile);
-}
-
-function legacyControlPath(project: string): string {
-  return join(legacySupervisorDataRoot(project), legacyControlFile);
 }
 
 export function controlQueueRoot(project: string, runId?: string | null): string {
@@ -99,10 +94,6 @@ export async function requestAuthUse(project: string, authName: string, runId?: 
   return await enqueueControl(project, { action: "auth_use", authName: cleaned }, runId);
 }
 
-export async function requestFreshNext(project: string, runId?: string | null): Promise<ControlRequest> {
-  return await enqueueControl(project, { action: "fresh_next" }, runId);
-}
-
 export async function requestPause(project: string, runId?: string | null): Promise<ControlRequest> {
   return await enqueueControl(project, { action: "pause" }, runId);
 }
@@ -132,11 +123,8 @@ export async function enqueueControl(
 }
 
 export async function readControl(project: string, runId?: string | null): Promise<JsonObject> {
-  const primaryLegacy = await readJson<JsonObject>(controlPath(project), {});
-  const legacy = Object.keys(primaryLegacy).length > 0 ? primaryLegacy : await readJson<JsonObject>(legacyControlPath(project), {});
   const pending = await readPendingControls(project, runId);
   return {
-    legacy,
     queueRoot: controlQueueRoot(project, runId),
     pendingCount: pending.length,
     pending: pending.slice(0, 10).map(({ path: _path, ...item }) => item),
@@ -154,17 +142,10 @@ export async function readPendingControls(project: string, runId?: string | null
     for (const entry of entries) {
       const path = join(pendingDir, entry);
       const data = await readJson<ControlRequest | null>(path, null);
-      if (!data || data.status !== "pending" || typeof data.action !== "string" || typeof data.id !== "string") {
+      if (!data || data.status !== "pending" || !nativeActions.has(data.action) || typeof data.id !== "string") {
         continue;
       }
       result.push({ ...data, path });
-    }
-  }
-  if (sanitizeRunId(runId) === defaultRunId) {
-    const primaryLegacy = await readJson<ControlRequest | null>(controlPath(project), null);
-    const legacy = primaryLegacy ?? (await readJson<ControlRequest | null>(legacyControlPath(project), null));
-    if (legacy?.status === "pending" && typeof legacy.action === "string" && typeof legacy.id === "string") {
-      result.push({ ...legacy, action: legacy.action === "interrupt" ? "steer" : legacy.action, path: controlPath(project) });
     }
   }
   return result;
@@ -201,10 +182,7 @@ export async function markInterruptHandled(project: string, requestId?: string |
       return;
     }
   }
-  const legacy = await readJson<JsonObject>(controlPath(project), {});
-  if (legacy.id === requestId && (legacy.action === "interrupt" || legacy.action === "steer")) {
-    await writeJsonAtomic(controlPath(project), { ...legacy, status: "handled", handledAt: nowIso() });
-  }
+
 }
 
 export async function pendingInterrupt(project: string, runId?: string | null): Promise<ControlRequest | null> {
@@ -212,26 +190,14 @@ export async function pendingInterrupt(project: string, runId?: string | null): 
   if (queued && typeof queued.message === "string" && queued.message.trim()) {
     return queued;
   }
-  const data = await readJson<JsonObject>(controlPath(project), {});
-  const legacyData = Object.keys(data).length > 0 ? data : await readJson<JsonObject>(legacyControlPath(project), {});
-  if (
-    (legacyData.action === "interrupt" || legacyData.action === "steer") &&
-    legacyData.status === "pending" &&
-    typeof legacyData.message === "string" &&
-    legacyData.message.trim()
-  ) {
-    return legacyData as ControlRequest;
-  }
   return null;
 }
 
 export async function clearControl(project: string, runId?: string | null): Promise<boolean> {
-  const removedLegacy = await removeIfExists(controlPath(project));
-  const removedOldLegacy = await removeIfExists(legacyControlPath(project));
   const root = controlQueueRoot(project, runId);
   const existed = await pathExists(root);
   await rm(root, { recursive: true, force: true });
-  return removedLegacy || removedOldLegacy || existed;
+  return existed;
 }
 
 async function findPendingPath(project: string, request: ControlRequest, runId?: string | null): Promise<string> {

@@ -17,11 +17,10 @@ import {
   resumeSelectionMessage,
   renderFrameDiff,
   managedPlainTextAction,
-  shouldCreateFreshRunForManagedMessage,
   shouldTreatRawInputAsPaste,
 } from "../src/tui.js";
 import { controlPath, readPendingControls, requestSteer, markControlHandled } from "../src/control.js";
-import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
+import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
 import { readSupervisorSettings } from "../src/settings.js";
 import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
 import { saveSupervisorRuntime } from "../src/workspace.js";
@@ -41,7 +40,7 @@ test("control queue stores and handles run-scoped steering requests", async () =
   assert.equal((await readPendingControls(project, "run-a")).length, 0);
 });
 
-test("control queue still reads legacy default control.json interrupts", async () => {
+test("obsolete control.json interrupts are left intact and never replayed", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-legacy-control-"));
   await mkdir(join(project, ".supercodex", "runtime"), { recursive: true });
   await writeFile(
@@ -59,9 +58,8 @@ test("control queue still reads legacy default control.json interrupts", async (
   );
 
   const pending = await readPendingControls(project, "default");
-  assert.equal(pending.length, 1);
-  assert.equal(pending[0]!.action, "steer");
-  assert.equal(pending[0]!.message, "legacy message");
+  assert.equal(pending.length, 0);
+  assert.equal(JSON.parse(await readFile(controlPath(project),"utf8")).status,"pending");
 });
 
 test("attach slash commands update next-turn settings and immediately switch auth when idle", async () => {
@@ -331,7 +329,6 @@ test("fresh managed sessions use sanitized unique run IDs", () => {
 test("managed plain input stays on its current native thread until /new", () => {
   for (const activeRunIsResume of [false,true]) {
     assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:true,activeRunIsResume}), "steer");
-    assert.equal(shouldCreateFreshRunForManagedMessage({supervisorRunning:false,activeRunStarted:true,activeRunIsResume}), false);
   }
   assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:false,activeRunIsResume:false}),"initial_message");
   assert.equal(managedPlainTextAction({supervisorRunning:true,activeRunStarted:true,activeRunIsResume:false}),"steer");
@@ -409,4 +406,28 @@ test("terminal frame clips mixed Chinese and ASCII by display cells", () => {
 
   assert.equal(displayCellWidth(frame.lines[0] ?? ""), 40);
   assert.equal(frame.lines[0]?.includes("对齐结果里"), true);
+});
+
+
+test("old scheduler preferences cannot override native session navigation",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-native-settings-"));
+  await mkdir(join(project,".supercodex","runtime"),{recursive:true});
+  await writeFile(join(project,".supercodex","runtime","settings.json"),JSON.stringify({model:"native-model",reasoningEffort:"high",forceFreshNext:true,paused:true,cycle:99}));
+  assert.deepEqual(await readSupervisorSettings(project),{model:"native-model",reasoningEffort:"high"});
+});
+
+
+test("native thread directory follows pagination and does not add stale local threads",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"native-thread-directory-"));
+  await saveSupervisorRuntime(project,{thread_id:"archived-or-absent",status:"running"},"old-run");
+  await saveSupervisorRuntime(project,{thread_id:"native-a",status:"running"},"existing-run");
+  const calls:unknown[]=[];
+  const rows=await listNativeThreadSessions(project,async(method,params)=>{
+    calls.push([method,params]);
+    const row=(id:string,name:string,updatedAt:number,cwd=project)=>({id,name,preview:"User prompt",cwd,updatedAt,path:null,status:{type:"notLoaded"}});
+    return params.cursor?{data:[row("native-b","Castle",1),row("native-a","Terrain",2),row("foreign","Other",3,project+"-other")],nextCursor:null}:{data:[row("native-a","Terrain",2)],nextCursor:"next"};
+  });
+  assert.equal(calls.length,2);
+  assert.deepEqual(rows.map(r=>[r.threadId,r.runId,r.name]),[["native-a","existing-run","Terrain"],["native-b","codex-native-b","Castle"]]);
+  assert.equal(rows[0]?.status,"notLoaded");
 });

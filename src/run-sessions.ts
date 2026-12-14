@@ -24,6 +24,7 @@ export interface RunSessionSummary {
   nativePath?: string | null;
   originator?: string | null;
   preview?: string | null;
+  name?: string | null;
 }
 
 export interface RunSessionsPayload {
@@ -34,6 +35,12 @@ export interface RunSessionsPayload {
 
 export async function listRunSessions(projectInput: string,codexHome=defaultCodexHome()): Promise<RunSessionSummary[]> {
   const project = resolve(projectInput);
+  const supercodexSessions=await listLocalRuns(project);
+  const codexSessions=await listCodexSessionsForProject(project,codexHome);
+  return mergeRunSessions(supercodexSessions,codexSessions).sort(compareRunSessions);
+}
+
+async function listLocalRuns(project:string):Promise<RunSessionSummary[]>{
   const runIds = new Set<string>([defaultRunId]);
   const runsDir = join(project, ".supercodex", "runtime", "runs");
   try {
@@ -46,12 +53,42 @@ export async function listRunSessions(projectInput: string,codexHome=defaultCode
     // Missing runs directory is normal for a default-only project.
   }
 
-  const supercodexSessions = (await Promise.all([...runIds].map((runId) => readRunSession(project, runId))))
-    .filter((session) => session.hasSession || session.hasRuntime || Boolean(session.threadId))
-    .sort(compareRunSessions);
-  const codexSessions = await listCodexSessionsForProject(project,codexHome);
-  return mergeRunSessions(supercodexSessions, codexSessions)
-    .sort(compareRunSessions);
+  return (await Promise.all([...runIds].map(runId=>readRunSession(project,runId))))
+    .filter(session=>session.hasSession||session.hasRuntime||Boolean(session.threadId)).sort(compareRunSessions);
+}
+
+/** Use the native thread index as the session directory. Local records supply
+ * existing SuperCodex run IDs, not additional threads omitted by Codex. */
+export async function listNativeThreadSessions(projectInput:string,request:(method:string,params:JsonObject)=>Promise<JsonObject>):Promise<RunSessionSummary[]>{
+  const project=resolve(projectInput);
+  const local=await listLocalRuns(project);
+  const rows=new Map<string,RunSessionSummary>();
+  let cursor:string|undefined;
+  const seen=new Set<string>();
+  do{
+    const response=await request("thread/list",{cwd:project,archived:false,sortKey:"updated_at",limit:100,...(cursor?{cursor}:{})});
+    if(!Array.isArray(response.data))throw Error("Codex did not return a thread list.");
+    for(const item of response.data){
+      if(!isObject(item)||typeof item.id!=="string"||!item.id||typeof item.cwd!=="string"||!sameProjectPath(item.cwd,project))continue;
+      if(rows.has(item.id))continue;
+      const existing=local.find(row=>row.threadId===item.id||row.sessionId===item.id);
+      const runId=existing?.runId??sanitizeRunId("codex-"+item.id);
+      const time=typeof item.updatedAt==="number"&&Number.isFinite(item.updatedAt)?item.updatedAt*1000:0;
+      const date=time>0&&time<=8640000000000000?new Date(time).toISOString():null;
+      rows.set(item.id,{
+        runId,root:existing?.root??supervisorDataRoot(project,runId),
+        hasSession:existing?.hasSession??false,hasRuntime:existing?.hasRuntime??false,
+        threadId:item.id,sessionId:item.id,turnId:null,
+        status:isObject(item.status)?firstString(item.status.type):firstString(item.status),
+        classification:null,updatedAt:date,mtimeMs:time,
+        source:"codex",cwd:item.cwd,nativePath:firstString(item.path,existing?.nativePath),
+        name:sessionPreview(firstString(item.name)),preview:sessionPreview(firstString(item.preview,existing?.preview))
+      });
+    }
+    cursor=typeof response.nextCursor==="string"&&response.nextCursor?response.nextCursor:undefined;
+    if(cursor){if(seen.has(cursor))throw Error("Codex repeated a thread-list cursor.");seen.add(cursor);}
+  }while(cursor);
+  return [...rows.values()].sort(compareRunSessions);
 }
 
 export async function prepareRunSessionForResume(projectInput: string, session: RunSessionSummary): Promise<RunSessionSummary> {
@@ -67,6 +104,8 @@ export async function prepareRunSessionForResume(projectInput: string, session: 
     session_id: session.sessionId ?? session.threadId,
     turn_id: session.turnId,
     importedFrom: "codex-session",
+    title:session.name??null,
+    preview:session.preview??null,
     nativeSessionPath: session.nativePath ?? null,
     updatedAt: nowIso(),
   });
@@ -163,7 +202,8 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
     cwd: project,
     nativePath: firstString(session.nativeSessionPath, runtime.nativeSessionPath),
     originator: firstString(session.originator),
-    preview: sessionPreview(firstString(goal.objective, session.title, session.name, session.preview)),
+    name:sessionPreview(firstString(session.title,session.name)),
+    preview: sessionPreview(firstString(goal.objective,session.preview,session.title,session.name)),
   };
 }
 
@@ -335,6 +375,7 @@ function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions
     if (threadId && seenThreadIds.has(threadId)) {
       const existing = result.find(item => (item.threadId ?? item.sessionId) === threadId);
       if (existing && !existing.preview && session.preview) existing.preview = session.preview;
+      if (existing && !existing.name && session.name) existing.name=session.name;
       if (existing && !existing.nativePath && session.nativePath) existing.nativePath=session.nativePath;
       return;
     }

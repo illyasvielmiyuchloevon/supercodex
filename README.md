@@ -37,6 +37,10 @@ The default interface contains the conversation, composer, a compact model/accou
 
 Type `/` for commands, Enter to send, Shift/Alt/Ctrl+Enter or Ctrl+J for newline, Esc to stop the current turn or close an overlay. Native approvals and questions take priority. Expand tool output and diffs for inline/split review, context folding and bounded previews. Markdown supports inline styles, lexical highlighting, line numbers and wrapped tables. F3 and `/events` expose detailed events on demand.
 
+## Session management
+
+The header's New and Sessions controls use the same paths as /new and F5. The directory prefers Codex's paginated `thread/list` for the current project. Opening a saved conversation uses `thread/read`, not `thread/resume`. Use `/rename <name>` to call `thread/name/set` and update the title after success. Local history files remain a fallback if native reads fail. Sending a message continues the native thread; old local pause/fresh-next settings and control.json are no longer replayed.
+
 ## Managed OpenTUI
 
 | Command | Behavior |

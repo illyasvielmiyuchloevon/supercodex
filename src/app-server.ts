@@ -302,8 +302,11 @@ export class AppServerClient {
  * Metadata-only connection for the empty workspace. Never start/resume a
  * thread, send a turn, set a goal, or write Codex configuration.
  */
-export async function queryNativeModelCatalog(project:string,options:AppServerOptions,manager?:CodexAuthManager|null,signal?:AbortSignal):Promise<NativeModel[]>{
-  const dir=await mkdtemp(join(tmpdir(),"supercodex-model-catalog-"));
+export interface NativeMetadataClient {
+  request(method:string,params?:unknown,timeoutMs?:number):Promise<JsonObject>;
+}
+export async function withNativeMetadata<T>(project:string,options:AppServerOptions,manager:CodexAuthManager|null|undefined,read:(client:NativeMetadataClient)=>Promise<T>,signal?:AbortSignal):Promise<T>{
+  const dir=await mkdtemp(join(tmpdir(),"supercodex-native-metadata-"));
   let release:(()=>Promise<void>)|null=null;
   let client:AppServerClient|undefined;
   let shutdown:Promise<void>|undefined;
@@ -318,11 +321,15 @@ export async function queryNativeModelCatalog(project:string,options:AppServerOp
     signal?.addEventListener("abort",abort,{once:true});
     await client.start(signal);
     signal?.throwIfAborted();
-    return await loadNativeModels(client);
+    return await read(client);
   }finally{
     signal?.removeEventListener("abort",abort);
     try{await stop();}finally{await release?.();await rm(dir,{recursive:true,force:true}).catch(()=>undefined);}
   }
+}
+
+export function queryNativeModelCatalog(project:string,options:AppServerOptions,manager?:CodexAuthManager|null,signal?:AbortSignal):Promise<NativeModel[]>{
+  return withNativeMetadata(project,options,manager,loadNativeModels,signal);
 }
 
 export class AppServerRunner {
@@ -964,14 +971,8 @@ export class AppServerRunner {
           }
           continue;
         }
-        if (observed.action === "fresh_next") {
-          await patchSupervisorSettings(input.project, { forceFreshNext: true }, input.runId);
-          await markControlHandled(input.project, pending, input.runId);
-          continue;
-        }
         if (observed.action === "pause" || observed.action === "resume") {
           if (input.nativeGoal) await input.client.request("thread/goal/set", { threadId: input.threadId, status: observed.action === "pause" ? "paused" : "active", origin: "user" });
-          await patchSupervisorSettings(input.project, { paused: observed.action === "pause" }, input.runId);
           await markControlHandled(input.project, pending, input.runId);
           continue;
         }

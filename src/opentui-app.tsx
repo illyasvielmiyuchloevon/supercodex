@@ -8,7 +8,7 @@ import { createCliRenderer, type CliRendererConfig, type KeyEvent, type Textarea
 import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
-import { defaultAppServerOptions, queryNativeModelCatalog, type AppServerOptions } from "./app-server.js";
+import { defaultAppServerOptions, queryNativeModelCatalog, withNativeMetadata, type AppServerOptions } from "./app-server.js";
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
@@ -39,7 +39,7 @@ import {
   sanitizeRunId,
 } from "./settings.js";
 import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
-import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload, type RunSessionSummary } from "./run-sessions.js";
+import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
 import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { loadNativeSessionState, loadSupervisorRuntime, saveSupervisorSession, saveSupervisorRuntime } from "./workspace.js";
@@ -189,11 +189,15 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   const toggleSidebar = () => {
     if (dimensions().width >= 58 && dimensions().height >= 18) setSidebarPreference(sidebarWidth() === 0);
   };
+  const showNavigation=()=>Boolean(props.onNewSession&&props.onShowSessions)&&dimensions().width>=72&&!currentInteraction();
   const titleRow = createMemo(() => {
     const right = currentInteraction() ? t("Waiting for input") : (activity().running ? activityGlyph(activityTick())+" " : "")+t(activity().label);
     const project = props.project.replaceAll("\\","/").replace(/\/+$/,"").split("/").at(-1) || "project";
-    const left = "SuperCodex v"+SUPERCODEX_VERSION+" · "+project+(props.mode==="attach"?" ("+t("attach")+")":"");
-    return fitWorkbenchPair(shortenByCellWidth(left,Math.max(1,dimensions().width-displayCellWidth(right)-4)),right,dimensions().width);
+    const title=typeof props.status.threadTitle==="string"&&props.status.threadTitle?" · "+props.status.threadTitle:"";
+    const left = "SuperCodex v"+SUPERCODEX_VERSION+" · "+project+title+(props.mode==="attach"?" ("+t("attach")+")":"");
+    const navigation=showNavigation()?displayCellWidth(t("New")+t("Sessions"))+9:0;
+    const width=Math.max(1,dimensions().width-navigation);
+    return fitWorkbenchPair(shortenByCellWidth(left,Math.max(1,width-displayCellWidth(right)-4)),right,width);
   });
 
   createEffect(() => {
@@ -251,7 +255,10 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
         <MaybeThrow message={props.forceError} />
         <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} height={1} flexShrink={0} backgroundColor={theme().panelRaised}>
           <text fg={theme().primary} wrapMode="none" flexShrink={0}><b>{titleRow().left}</b></text>
-          <text fg={currentInteraction()?theme().warning:activityFg(activity().kind, theme())} wrapMode="none" flexShrink={0}>{titleRow().right}</text>
+          <box flexDirection="row" gap={2} flexShrink={0}>
+            {showNavigation()&&<><text fg={theme().primary} wrapMode="none" onMouseUp={()=>props.onNewSession?.()}>+ {t("New")}</text><text fg={theme().primary} wrapMode="none" onMouseUp={()=>void props.onShowSessions?.()}>{t("Sessions")}</text></>}
+            <text fg={currentInteraction()?theme().warning:activityFg(activity().kind, theme())} wrapMode="none" flexShrink={0}>{titleRow().right}</text>
+          </box>
         </box>
         <box flexDirection="row" flexGrow={1} minHeight={3}>
           <box flexGrow={1} paddingLeft={2} paddingRight={2} paddingBottom={1}>
@@ -1569,7 +1576,7 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     await captureInteractionRequest(project,{id:8,method:"item/commandExecution/requestApproval",params:{command:"old approval",threadId:"saved-native-thread",turnId:"stale-turn"}},"saved-run");
     setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
       appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
-      onPromptReady={input=>prompt=input} catalogLoader={async()=>fixtureCatalog()}
+      onPromptReady={input=>prompt=input} catalogLoader={async()=>fixtureCatalog()} metadataReader={async()=>{throw Error("local history fixture");}}
       sessionRunner={async input=>{launches++;const state=await loadNativeSessionState(project,input.runId);continuedThread=String(state.session.thread_id??"");newPending=(await readPendingControls(project,input.runId)).map(c=>String(c.message??""));return 0;}}/>,{width:120,height:36});
     const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
     const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
@@ -1683,6 +1690,56 @@ export async function smokeNativeModelSelectors():Promise<{home:string;models:st
   }
 }
 
+/** Exercise native history browsing and rename through the real stdio adapter. */
+export async function smokeNativeThreadWorkspace():Promise<{list:string;history:string;renamed:string;home:string;methods:string[];launches:number}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-native-history-"));
+  const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  const trace=join(project,"methods.txt");
+  const fixture=fileURLToPath(new URL("../tests/fixtures/native-app-server"+(import.meta.url.endsWith(".tsx")?".ts":".js"),import.meta.url));
+  const appServerOptions={...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--catalog-only",trace,"--history-catalog"],streamConsole:false,startupTimeoutSeconds:5};
+  let prompt:TextareaRenderable|undefined;
+  let launches=0;
+  let setup:Awaited<ReturnType<typeof testRender>>|undefined;
+  const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
+  const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
+    const start=Date.now();let frame="";
+    while(Date.now()-start<6000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
+    throw Error("Native history fixture timeout: "+label+"\n"+frame);
+  };
+  const enter=async(command:string)=>{
+    if(!prompt)throw Error("Missing workspace composer");
+    prompt.setText(command);prompt.gotoBufferEnd();prompt.focus();await render();setup!.mockInput.pressEnter();
+    await new Promise(r=>setTimeout(r,20));await render();
+  };
+  try{
+    await saveTuiLanguage(project,"en");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={appServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
+    await wait(f=>f.includes("New session")&&f.includes("mock"),"startup");
+    await enter("/sessions");
+    const list=await wait(f=>f.includes("Resume Sessions")&&f.includes("Terrain work")&&f.includes("Castle design"),"native directory");
+    if(list.includes("Other project"))throw Error("Unrelated project in directory");
+    setup.mockInput.pressEnter();
+    const history=await wait(f=>f.includes("Saved session")&&f.includes("Native saved request")&&f.includes("Native saved response"),"native thread/read");
+    await enter("/rename Terrain review");
+    const renamed=await wait(f=>f.includes("Terrain review")&&f.includes("Session renamed"),"native rename");
+    await enter("/new");
+    const home=await wait(f=>f.includes("New session")&&!f.includes("Native saved response"),"new draft");
+    await enter("/sessions");
+    await wait(f=>f.includes("Terrain review")&&f.includes("Castle design"),"updated native directory");
+    const methods=(await readFile(trace,"utf8")).trim().split(/\r?\n/);
+    if(launches!==0||methods.some(m=>!["initialize","initialized","model/list","thread/list","thread/read","thread/name/set"].includes(m))||
+       methods.filter(m=>m==="thread/list").length!==4||methods.filter(m=>m==="thread/read").length!==1||
+       methods.filter(m=>m==="thread/name/set").length!==1)throw Error("Unexpected history RPCs: "+methods.join(","));
+    return {list,history,renamed,home,methods,launches};
+  }finally{
+    setup?.renderer.destroy();
+    await new Promise(r=>setTimeout(r,30));
+    await rm(project,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
 function OpenTuiRuntime(props: {
   project: string;
   initialRunId: string;
@@ -1694,9 +1751,13 @@ function OpenTuiRuntime(props: {
   catalogLoader?:(signal?:AbortSignal)=>Promise<NativeModel[]>;
   onPromptReady?:(input:TextareaRenderable)=>void;
   sessionRunner?:(input:Parameters<typeof startSupervisor>[0])=>Promise<number>;
+  metadataReader?:(method:string,params:JsonObject)=>Promise<JsonObject>;
 }) {
   const renderer = useRenderer();
   let transcript = new TuiTranscriptSource();
+  let nativeHistoryLoaded=false;
+  let sessionChoices:RunSessionSummary[]=[];
+  const [threadTitle,setThreadTitle]=createSignal<string|null>(null);
   const [runId, setRunId] = createSignal(props.mode === "managed" ? createFreshRunId() : props.initialRunId);
   const [activeRunStarted, setActiveRunStarted] = createSignal(props.mode !== "managed");
   const [activeRunIsResume, setActiveRunIsResume] = createSignal(false);
@@ -1790,7 +1851,9 @@ function OpenTuiRuntime(props: {
     const nativeSessionPath = firstString(session.nativeSessionPath, runtime.nativeSessionPath);
     const eventLogPath = firstString(runtime.eventLogPath, session.lastEventLog);
     const stderrPath = firstString(runtime.stderrPath, session.lastStderrLog);
-    await source.sync({ nativeSessionPath, eventLogPath, stderrPath });
+    // A native history snapshot already contains the saved turns.
+    if(!nativeHistoryLoaded)await source.sync({nativeSessionPath,eventLogPath,stderrPath});
+    else if(!activeRunIsResume())await source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)});
     const pending = owned?await readPendingInteractions(props.project,run):[];
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
@@ -1829,6 +1892,7 @@ function OpenTuiRuntime(props: {
       runtimeStatus: !owned?(activeRunIsResume()?"history":"idle"):runtime.status ?? (activeRunStarted() ? "starting" : "idle"),
       supervisorActive: Boolean(supervisorTask()),
       threadId: session.thread_id??runtime.thread_id??null,
+      threadTitle:threadTitle(),
       turnId: owned?runtime.turn_id??null:null,
       settings,
       tuiConfig: currentTuiConfig,
@@ -1918,8 +1982,9 @@ function OpenTuiRuntime(props: {
     await copySupervisorSessionPreferences(props.project,previous,next);
     await saveSupervisorSession(props.project,{thread_id:thread,session_id:thread,
       nativeSessionPath:firstString(session.nativeSessionPath,runtime.nativeSessionPath),
-      lastEventLog:firstString(runtime.eventLogPath,session.lastEventLog),
-      lastStderrLog:firstString(runtime.stderrPath,session.lastStderrLog),
+      lastEventLog:nativeHistoryLoaded?null:firstString(runtime.eventLogPath,session.lastEventLog),
+      lastStderrLog:nativeHistoryLoaded?null:firstString(runtime.stderrPath,session.lastStderrLog),
+      title:threadTitle(),
       goal_status:session.goal_status??runtime.goal_status??null,goal_objective:session.goal_objective,
       importedFrom:"history"},next);
     setRunId(next);setActiveRunIsResume(false);setActiveRunStarted(true);
@@ -1946,20 +2011,11 @@ function OpenTuiRuntime(props: {
     if(props.mode==="managed")await bindHistoryForExecution();
     appendUser(transcript, publishTranscript, value);
     if (props.mode === "managed") {
-      let action = managedPlainTextAction({
+      const action = managedPlainTextAction({
         supervisorRunning: Boolean(supervisorTask()),
         activeRunStarted: activeRunStarted(),
         activeRunIsResume: activeRunIsResume(),
       });
-      if (action === "new_message") {
-        const previousRunId = runId();
-        const nextRunId = createFreshRunId();
-        setRunId(nextRunId);
-        await copySupervisorSessionPreferences(props.project, previousRunId, nextRunId);
-        transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
-        appendUser(transcript, publishTranscript, value);
-        action = "initial_message";
-      }
       if (action === "initial_message") {
         setActiveRunStarted(true);
         setSupervisorTask(launchSession({
@@ -2032,23 +2088,63 @@ function OpenTuiRuntime(props: {
     await enqueueInput(()=>submitCommand(`/${suggestion.name}`));
   };
 
+  // Reuse the current connection when running, or the same metadata-only
+  // transport as model/list when browsing a saved thread.
+  const requestMetadata=async(method:string,params:JsonObject):Promise<JsonObject>=>{
+    if(props.metadataReader)return props.metadataReader(method,params);
+    if(supervisorTask()||props.mode==="attach"){
+      const owner=runId();
+      const request=await requestNativeRpc(props.project,method,params,owner);
+      shownRpcResults.add(request.id);
+      const deadline=Date.now()+16000;
+      while(!disposed&&Date.now()<deadline){
+        const result=(await readNativeRpcResults(props.project,owner)).find(r=>r.id===request.id);
+        if(result){if(result.error)throw Error(result.error);if(!isObject(result.result))throw Error("Invalid native response");return result.result;}
+        await new Promise(r=>setTimeout(r,50));
+      }
+      throw Error("Codex did not respond to "+method);
+    }
+    await catalog.cancel();
+    return withNativeMetadata(props.project,props.appServerOptions,props.authManager,client=>client.request(method,params,15000));
+  };
+  const listSessions=async():Promise<RunSessionSummary[]>=>{
+    try{
+      if(!props.metadataReader&&!supervisorTask()&&props.mode==="managed"){
+        await catalog.cancel();
+        sessionChoices=await withNativeMetadata(props.project,props.appServerOptions,props.authManager,
+          client=>listNativeThreadSessions(props.project,(method,params)=>client.request(method,params,15000)));
+      }else sessionChoices=await listNativeThreadSessions(props.project,requestMetadata);
+    }catch{
+      sessionChoices=await listRunSessions(props.project,props.authManager.codexHome);
+    }
+    return sessionChoices;
+  };
   const resumeSavedRun = async (selectedRunId: string) => {
     closePicker();
     if (props.mode !== "managed") {
       appendLocal(transcript, publishTranscript, "Attach mode can inspect sessions, but only managed TUI can resume one.");
       return;
     }
-    if (!await closeCurrentSession()) return;
-    const selected = resolveRunSessionSelector(await listRunSessions(props.project,props.authManager.codexHome), selectedRunId);
-    if(!selected){showToast(t("Session not found"),"warning");return;}
+    const selected=resolveRunSessionSelector(sessionChoices,selectedRunId)??resolveRunSessionSelector(await listSessions(),selectedRunId);
+    if(!selected||!selected.threadId){showToast(t("Session not found"),"warning");return;}
+    if(selected.runId===runId()&&supervisorTask())return;
+    if(!await closeCurrentSession())return;
     const prepared = await prepareRunSessionForResume(props.project, selected);
+    let history:JsonObject|null=null;
+    try{
+      const response=await requestMetadata("thread/read",{threadId:selected.threadId,includeTurns:true});
+      if(isObject(response.thread)&&response.thread.id===selected.threadId&&Array.isArray(response.thread.turns))history=response.thread;
+    }catch{/* Use the saved local history if native reading fails. */}
     const nextRunId = prepared.runId;
     setRunId(nextRunId);
     setActiveRunStarted(true);
     setActiveRunIsResume(true);
     transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
 
-    await transcript.sync({ nativeSessionPath: prepared.nativePath });
+    nativeHistoryLoaded=Boolean(history);
+    setThreadTitle(firstString(history?.name,prepared.name,prepared.preview));
+    if(history)transcript.loadThreadHistory(history);
+    else await transcript.sync({nativeSessionPath:prepared.nativePath});
     publishTranscript();
     await refresh();
   };
@@ -2076,6 +2172,7 @@ function OpenTuiRuntime(props: {
     setRunId(nextRunId);
     setActiveRunStarted(false);
     setActiveRunIsResume(false);
+    nativeHistoryLoaded=false;setThreadTitle(null);
     await copySupervisorSessionPreferences(props.project, previousRunId, nextRunId);
     transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
 
@@ -2115,6 +2212,7 @@ function OpenTuiRuntime(props: {
     setRunId(nextRunId);
     setActiveRunStarted(true);
     setActiveRunIsResume(false);
+    nativeHistoryLoaded=false;setThreadTitle(null);
     transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
     appendUser(transcript, publishTranscript, value);
     setSupervisorTask(launchSession({
@@ -2269,6 +2367,15 @@ function OpenTuiRuntime(props: {
       return;
     }
     if(!commandAvailable(parsed.command,ctx))throw Error(t("Command is not available in this session."));
+    if(parsed.command==="rename"&&parsed.arg){
+      const threadId=firstString(status().threadId);
+      if(!threadId)throw Error(t("Open a saved session first."));
+      await requestMetadata("thread/name/set",{threadId,name:parsed.arg});
+      setThreadTitle(parsed.arg);
+      setStatus(old=>({...old,threadTitle:parsed.arg}));
+      sessionChoices=[];
+      showToast(t("Session renamed"),"success");return;
+    }
     if(parsed.command==="auth"&&parsed.arg)await catalog.cancel();
     const settingsRun=runId();
     await handleOpenTuiCommand({
@@ -2288,6 +2395,7 @@ function OpenTuiRuntime(props: {
       startFreshSession,
       startGoalSession,
       showResumePicker,
+      listSessions,
       showModelPicker,
       showReasoningPicker,
       showAuthPicker,
@@ -2343,6 +2451,7 @@ function OpenTuiRuntime(props: {
       onSettingCommand={command=>void enqueueInput(()=>submitCommand(command)).catch(error=>showToast(formatError(error),"error"))}
       onError={error=>showToast(formatError(error),"error")}
       onShowSessions={()=>enqueueInput(()=>submitCommand("/sessions")).catch(error=>showToast(formatError(error),"error"))}
+      onNewSession={props.mode==="managed"?()=>void enqueueInput(()=>submitCommand("/new")).catch(error=>showToast(formatError(error),"error")):undefined}
       onShowAgents={()=>enqueueInput(()=>submitCommand("/agents")).catch(error=>showToast(formatError(error),"error"))}
       onInspectAgent={id=>enqueueInput(()=>submitCommand("/agent "+id)).catch(error=>showToast(formatError(error),"error"))}
       onSubmit={value=>enqueueInput(()=>submit(value))}
@@ -2377,6 +2486,7 @@ async function handleOpenTuiCommand(input: {
   startFreshSession: (prompt?: string) => void | Promise<void>;
   startGoalSession: (prompt?: string) => void | Promise<void>;
   showResumePicker?: (sessions: RunSessionSummary[]) => void;
+  listSessions?:()=>Promise<RunSessionSummary[]>;
   showModelPicker?: () => void;
   showReasoningPicker?: () => void;
   showAuthPicker?: (accounts: string[], active: string | null) => void;
@@ -2388,6 +2498,7 @@ async function handleOpenTuiCommand(input: {
   nativeModels?: NativeModel[];
   notify?:(message:string,variant?:AgentToastRecord["variant"])=>void;
 }): Promise<void> {
+  const readSessions=()=>input.listSessions?input.listSessions():listRunSessions(input.project,input.authManager.codexHome);
   const parsed = parseSlashCommand(input.commandLine);
   const t=(source:string)=>tr(input.locale??"en",source);
   const feedback=(message:string,variant:AgentToastRecord["variant"]="success")=>input.notify?input.notify(message,variant):appendLocal(input.transcript,input.publishTranscript,message);
@@ -2408,10 +2519,10 @@ async function handleOpenTuiCommand(input: {
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.status, null, 2));
       return;
     case "runs":
-      appendLocal(input.transcript, input.publishTranscript, JSON.stringify(await runSessionsPayload(input.project,input.authManager.codexHome), null, 2));
+      appendLocal(input.transcript,input.publishTranscript,formatRunSessions(await readSessions()));
       return;
     case "sessions": {
-      const sessions=filterSavedSessions(await listRunSessions(input.project,input.authManager.codexHome),parsed.arg);
+      const sessions=filterSavedSessions(await readSessions(),parsed.arg);
       if(input.showResumePicker)input.showResumePicker(sessions);
       else appendLocal(input.transcript,input.publishTranscript,formatRunSessions(sessions));
       return;
@@ -2435,7 +2546,7 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "Attach mode cannot start a SuperCodex run. Use supercodex tui for managed mode.");
         return;
       }
-      if(!parsed.arg&&input.showResumePicker)input.showResumePicker(await listRunSessions(input.project,input.authManager.codexHome));
+      if(!parsed.arg&&input.showResumePicker)input.showResumePicker(await readSessions());
       else await input.resumeSavedRun(parsed.arg||"default");
       return;
     }
@@ -2601,7 +2712,7 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "[supercodex] native resume requested.");
         return;
       }
-      const sessions = await listRunSessions(input.project,input.authManager.codexHome);
+      const sessions = await readSessions();
       if (!parsed.arg) {
         if (input.showResumePicker) {
           input.showResumePicker(sessions);
@@ -2662,17 +2773,16 @@ function languagePicker(current:TuiLanguage):AgentPickerRecord{
 function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string): AgentPickerRecord {
   return {
     id: "resume-sessions",
-    title: "Slash commands > /resume",
+    title: "Sessions",
     subtitle: "Resume Sessions · select to load, type to search",
     searchable:true,
     currentId: currentRunId,
     options: sessions.map((session) => ({
       id: session.runId,
-      label: brief(session.preview || session.runId,48),
+      label: brief(session.name||session.preview||session.runId,48),
       preview: session.preview??session.runId,
-      description: `${session.source??"supercodex"} · ${session.classification??session.status??"unknown"} · ${formatSessionUpdated(session.updatedAt,session.mtimeMs)}`,
-      footer: session.runId,
-      searchText:[session.runId,session.threadId,session.sessionId,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
+      description:formatSessionUpdated(session.updatedAt,session.mtimeMs),
+      searchText:[session.runId,session.threadId,session.sessionId,session.name,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
     })),
     emptyMessage: "No saved Codex/SuperCodex sessions were found for this project.",
     footerText: "Type filter · Up/Down select · Enter load · Esc close",
@@ -3051,9 +3161,11 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
   }
   const selectors=await smokeNativeModelSelectors();
   if(selectors.methods.join(",")!=="initialize,initialized,model/list"||selectors.launches!==0||selectors.saved.model!=="fixture-beta"||selectors.saved.reasoningEffort!=="max")throw Error("OpenTUI compiled native selector regression");
+  const history=await smokeNativeThreadWorkspace();
+  if(history.launches!==0||!history.history.includes("Native saved response"))throw Error("OpenTUI compiled native history regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

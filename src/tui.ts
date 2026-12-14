@@ -33,7 +33,7 @@ import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolve
 import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
 import { canonicalSlashCommandName, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { managedPlainTextAction, shouldCreateFreshRunForManagedMessage } from "./managed-input.js";
+import { managedPlainTextAction } from "./managed-input.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
 import { isTextareaNewlineKey } from "./opentui/textarea-keybindings.js";
 import type { JsonObject } from "./types.js";
@@ -205,20 +205,11 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           continue;
         }
         if (line.trim() && !line.trim().startsWith("/")) {
-          let action = managedPlainTextAction({
+          const action = managedPlainTextAction({
             supervisorRunning: Boolean(supervisorPromise),
             activeRunStarted,
             activeRunIsResume,
           });
-          if (action === "new_message") {
-            activeRunId = createFreshRunId();
-            activeRunStarted = false;
-            activeRunIsResume = false;
-            currentEventLog = null;
-            currentStderrLog = null;
-            tail = new LogTail();
-            action = "initial_message";
-          }
           if (action === "initial_message") {
             activeRunStarted = true;
             const started = await startManagedSupervisor({
@@ -384,7 +375,7 @@ export function createFreshRunId(): string {
   return sanitizeRunId(`session-${stamp}-${randomUUID().slice(0, 8)}`);
 }
 
-export { managedPlainTextAction, shouldCreateFreshRunForManagedMessage } from "./managed-input.js";
+export { managedPlainTextAction } from "./managed-input.js";
 
 export async function handleAttachInput(
   projectInput: string,

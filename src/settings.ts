@@ -12,8 +12,6 @@ export interface SupervisorRuntimeSettings extends JsonObject {
   sandbox?: CodexSandboxMode | null;
   approvalPolicy?: CodexApprovalPolicy | null;
   pendingAuthName?: string | null;
-  forceFreshNext?: boolean;
-  paused?: boolean;
   updatedAt?: string;
 }
 
@@ -25,8 +23,6 @@ export interface SupervisorSettingsPatch {
   sandbox?: CodexSandboxMode | null;
   approvalPolicy?: CodexApprovalPolicy | null;
   pendingAuthName?: string | null;
-  forceFreshNext?: boolean;
-  paused?: boolean;
 }
 
 export type CodexPermissionPatch = Pick<SupervisorSettingsPatch, "sandbox" | "approvalPolicy">;
@@ -94,15 +90,6 @@ export async function copySupervisorSessionPreferences(
     sandbox: current.sandbox ?? null,
     approvalPolicy: current.approvalPolicy ?? null,
   }, toRunId);
-}
-
-export async function consumeForceFreshNext(project: string, runId?: string | null): Promise<boolean> {
-  const current = await readSupervisorSettings(project, runId);
-  if (!current.forceFreshNext) {
-    return false;
-  }
-  await patchSupervisorSettings(project, { forceFreshNext: false }, runId);
-  return true;
 }
 
 export async function consumePendingAuthName(project: string, runId?: string | null): Promise<string | null> {
@@ -315,20 +302,14 @@ function normalizeSettings(input: SupervisorRuntimeSettings): SupervisorRuntimeS
   } else if (input.pendingAuthName === null) {
     next.pendingAuthName = null;
   }
-  if (typeof input.forceFreshNext === "boolean") {
-    next.forceFreshNext = input.forceFreshNext;
-  }
-  if (typeof input.paused === "boolean") {
-    next.paused = input.paused;
-  }
   if (typeof input.updatedAt === "string") {
     next.updatedAt = input.updatedAt;
   }
-  for (const [key, value] of Object.entries(input)) {
-    if (!(key in next)) {
-      next[key] = value;
-    }
-  }
+  if (typeof input.nonPersistentEffort === "string") next.nonPersistentEffort = parseReasoningEffort(input.nonPersistentEffort);
+  else if(input.nonPersistentEffort===null) next.nonPersistentEffort=null;
+  if(typeof input.autoRoute==="boolean")next.autoRoute=input.autoRoute;
+  // Only native next-turn preferences and account routing belong in this file.
+  // Old scheduler keys are intentionally not carried forward.
   return next;
 }
 
