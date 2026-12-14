@@ -2,18 +2,11 @@ import { randomUUID } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
-import {
-  parseReasoningEffort,
-  supercodexDataRoot,
-  type SessionSettingsPatch,
-} from "./settings.js";
-import type { JsonObject, ReasoningEffort } from "./types.js";
+import { supercodexDataRoot } from "./settings.js";
+import type { JsonObject } from "./types.js";
 
-// Kept only as a path for migration diagnostics, never a live input queue.
-const legacyControlFile = "control.json";
-const nativeActions=new Set(["auth_use","interrupt","pause","resume","set_settings","steer","rpc","close_session"]);
-
-export type ControlAction = "auth_use" | "interrupt" | "pause" | "resume" | "set_settings" | "steer" | "rpc" | "close_session";
+export type ControlAction = "interrupt" | "pause" | "resume" | "steer" | "rpc" | "close_session";
+const nativeActions = new Set<ControlAction>(["interrupt", "pause", "resume", "steer", "rpc", "close_session"]);
 export type ControlStatus = "handled" | "observed" | "pending";
 
 export interface ControlRequest extends JsonObject {
@@ -21,18 +14,11 @@ export interface ControlRequest extends JsonObject {
   action: ControlAction;
   status: ControlStatus;
   message?: string;
-  settings?: SessionSettingsPatch;
-  authName?: string;
   rpcMethod?: string;
   rpcParams?: JsonObject;
-  runId?: string;
   createdAt: string;
   observedAt: string | null;
   handledAt: string | null;
-}
-
-export function controlPath(project: string): string {
-  return join(supercodexDataRoot(project), legacyControlFile);
 }
 
 export function controlQueueRoot(project: string, runId?: string | null): string {
@@ -58,40 +44,13 @@ export async function requestNativeRpc(project: string, method: string, params: 
 export async function requestSteer(project: string, message: string, runId?: string | null): Promise<ControlRequest> {
   const cleaned = message.trim();
   if (!cleaned) {
-    throw new Error("Intervention message must not be empty.");
+    throw new Error("User message must not be empty.");
   }
   return await enqueueControl(project, { action: "steer", message: cleaned }, runId);
 }
 
-export async function requestInterrupt(project: string, message: string, runId?: string | null): Promise<ControlRequest> {
-  return await requestSteer(project, message, runId);
-}
-
-export async function requestTurnInterrupt(project: string, message = "", runId?: string | null): Promise<ControlRequest> {
-  return await enqueueControl(project, { action: "interrupt", message: message.trim() || undefined }, runId);
-}
-
-export async function requestSettings(
-  project: string,
-  settings: { model?: string | null; reasoningEffort?: string | ReasoningEffort | null },
-  runId?: string | null,
-): Promise<ControlRequest> {
-  const patch: SessionSettingsPatch = {};
-  if ("model" in settings) {
-    patch.model = typeof settings.model === "string" ? settings.model.trim() || null : null;
-  }
-  if ("reasoningEffort" in settings) {
-    patch.reasoningEffort = typeof settings.reasoningEffort === "string" ? parseReasoningEffort(settings.reasoningEffort) : null;
-  }
-  return await enqueueControl(project, { action: "set_settings", settings: patch }, runId);
-}
-
-export async function requestAuthUse(project: string, authName: string, runId?: string | null): Promise<ControlRequest> {
-  const cleaned = authName.trim();
-  if (!cleaned) {
-    throw new Error("Auth account name must not be empty.");
-  }
-  return await enqueueControl(project, { action: "auth_use", authName: cleaned }, runId);
+export async function requestTurnInterrupt(project: string, runId?: string | null): Promise<ControlRequest> {
+  return await enqueueControl(project, { action: "interrupt" }, runId);
 }
 
 export async function requestPause(project: string, runId?: string | null): Promise<ControlRequest> {
@@ -170,27 +129,6 @@ export async function markControlHandled(project: string, request: ControlReques
   await writeJsonAtomic(handledPath, handled);
   await rename(pendingPath, `${pendingPath}.handled.tmp`).catch(() => undefined);
   await rm(`${pendingPath}.handled.tmp`, { force: true }).catch(() => undefined);
-}
-
-export async function markInterruptHandled(project: string, requestId?: string | null, runId?: string | null): Promise<void> {
-  if (!requestId) {
-    return;
-  }
-  for (const request of await readPendingControls(project, runId)) {
-    if (request.id === requestId && (request.action === "steer" || request.action === "interrupt")) {
-      await markControlHandled(project, request, runId);
-      return;
-    }
-  }
-
-}
-
-export async function pendingInterrupt(project: string, runId?: string | null): Promise<ControlRequest | null> {
-  const queued = (await readPendingControls(project, runId)).find((request) => request.action === "steer" || request.action === "interrupt");
-  if (queued && typeof queued.message === "string" && queued.message.trim()) {
-    return queued;
-  }
-  return null;
 }
 
 export async function clearControl(project: string, runId?: string | null): Promise<boolean> {

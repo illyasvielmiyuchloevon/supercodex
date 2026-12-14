@@ -26,8 +26,6 @@ export interface CodexRunResult {
   stderr?: string;
   durationSeconds: number;
   command: string[];
-  operatorMessage?: string | null;
-  controlId?: string | null;
 }
 
 export function isRunOk(result: CodexRunResult): boolean {

@@ -426,7 +426,11 @@ export async function handleAttachInput(
       }
       return false;
     case "interrupt": {
-      const request = await requestTurnInterrupt(project, arg, runId);
+      if (arg) {
+        console.log("Usage: /interrupt — send a separate message to continue.");
+        return false;
+      }
+      const request = await requestTurnInterrupt(project, runId);
       console.log(`[supercodex] interrupt queued ${request.id}`);
       return false;
     }

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { CodexAuthManager, defaultCodexHome, defaultSupercodexHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
 import { defaultAppServerOptions, resolveCodexInvocation, applySessionSettings, type AppServerOptions } from "./app-server.js";
-import { clearControl, readControl, requestInterrupt } from "./control.js";
+import { clearControl, readControl, requestSteer } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
 import { NativeSession, type NativeSessionConfig, shouldResumeStoredThread, resumableThreadId } from "./native-session.js";
 import { ensureSupercodexGitignore, loadNativeSessionState } from "./workspace.js";
@@ -204,7 +204,7 @@ async function cmdInterrupt(args: ParsedArgs): Promise<number> {
     return 0;
   }
   const message = stringFlag(args, "message", "") || (await readInterruptPrompt(project));
-  const payload = await requestInterrupt(project, message, stringFlag(args, "run-id", "default"));
+  const payload = await requestSteer(project, message, stringFlag(args, "run-id", "default"));
   console.log(JSON.stringify({ project, interrupt: payload }, null, 2));
   return 0;
 }
@@ -368,7 +368,7 @@ async function readInterruptPrompt(project: string): Promise<string> {
   console.log("|                     supercodex interrupt                       |");
   console.log("+----------------------------------------------------------------------+");
   console.log(`Project: ${project}`);
-  console.log("Type the intervention prompt. Submit an empty line to finish.");
+  console.log("Type the user message to steer or continue Codex. Submit an empty line to finish.");
   const lines: string[] = [];
   while (true) {
     const line = await rl.question("> ");

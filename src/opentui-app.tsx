@@ -2513,7 +2513,7 @@ function OpenTuiRuntime(props: {
       if (optionId !== "stop") {
         return;
       }
-      const request = await requestTurnInterrupt(props.project, "", runId());
+      const request = await requestTurnInterrupt(props.project, runId());
 
       showToast(t("Stop requested for the active Codex turn."), "warning");
       await refresh();
@@ -2925,7 +2925,8 @@ async function handleOpenTuiCommand(input: {
       return;
     case "interrupt": {
       if(!live)throw Error(t("Command is not available in this session."));
-      const request = await requestTurnInterrupt(input.project, parsed.arg, input.runId);
+      if (parsed.arg) throw Error("Usage: /interrupt — send a separate message to continue.");
+      const request = await requestTurnInterrupt(input.project, input.runId);
       appendLocal(input.transcript, input.publishTranscript, `[supercodex] interrupt queued ${request.id}`);
       return;
     }

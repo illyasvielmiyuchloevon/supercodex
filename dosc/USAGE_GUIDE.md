@@ -24,7 +24,7 @@ For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requi
 | /interactions | Show outstanding native requests. |
 | /answer <text-or-json> | Reply to Codex's question or MCP elicitation. |
 | /approve, /deny, /cancel | Respond to an applicable native approval request. |
-| /interrupt, /pause, /resume current | Control execution or the native goal. |
+| /interrupt, /pause, /resume current | Interrupt the current native turn, pause or resume the native goal. Send a separate message to continue. |
 | /status, /runs | Inspect status and saved sessions. |
 | /settings | Open the interactive settings hub. |
 
@@ -63,7 +63,7 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores session IDs, native goal status, operator controls and interaction records. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external development or acceptance loop. Account routing is a transport recovery feature, not an agent workflow. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
+`.supercodex/runtime` stores the native Codex `thread_id`, goal status, user control requests and interaction records. Historical `session_id` aliases are normalized only when reading records; new records use `thread_id` alone. Old queued settings and account-switch controls are ignored; session preferences are stored directly. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external development or acceptance loop. Account routing is a transport recovery feature, not an agent workflow. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
 
 `supercodex init` creates runtime storage only. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach.
 

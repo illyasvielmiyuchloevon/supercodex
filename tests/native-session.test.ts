@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { NativeSession, defaultNativeSessionConfig, resumableThreadId, type Runner } from "../src/native-session.js";
 import { saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
-import { requestSteer, readPendingControls } from "../src/control.js";
+import { requestSteer, readPendingControls, controlPendingDir } from "../src/control.js";
 import type { CodexRunResult } from "../src/types.js";
 
 function result(threadId:string, overrides:Partial<CodexRunResult>={}):CodexRunResult {
@@ -110,5 +110,22 @@ test("queued first message and continuation use the same native session path", a
   assert.equal(calls[1]?.prompt, "Continue the native thread");
   assert.equal(calls[1]?.threadId, "thread");
   assert.equal(calls.length, 2);
+  assert.deepEqual(await readPendingControls(root), []);
+});
+
+
+test("a persisted interrupt from an older frontend is never replayed as a user prompt", async () => {
+  const root = await project();
+  const dir = controlPendingDir(root);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "old-stop.json"), JSON.stringify({
+    id: "old-stop", action: "interrupt", status: "pending",
+    message: "obsolete injected prompt", createdAt: "2026-04-30T00:00:00.000Z"
+  }));
+  const { calls, runner } = recorder(result("native-thread"));
+  await requestSteer(root, "actual user message");
+  assert.equal(await new NativeSession(defaultNativeSessionConfig(root), runner).run(), 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.prompt, "actual user message");
   assert.deepEqual(await readPendingControls(root), []);
 });

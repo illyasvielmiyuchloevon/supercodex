@@ -18,7 +18,7 @@ import {
   renderFrameDiff,
   shouldTreatRawInputAsPaste,
 } from "../src/tui.js";
-import { controlPath, readPendingControls, requestSteer, markControlHandled } from "../src/control.js";
+import { controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlHandled } from "../src/control.js";
 import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
 import { readSessionSettings } from "../src/settings.js";
 import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
@@ -43,7 +43,7 @@ test("obsolete control.json interrupts are left intact and never replayed", asyn
   const project = await mkdtemp(join(tmpdir(), "supercodex-legacy-control-"));
   await mkdir(join(project, ".supercodex", "runtime"), { recursive: true });
   await writeFile(
-    controlPath(project),
+    join(project, ".supercodex", "runtime", "control.json"),
     JSON.stringify({
       id: "legacy-1",
       action: "interrupt",
@@ -58,7 +58,7 @@ test("obsolete control.json interrupts are left intact and never replayed", asyn
 
   const pending = await readPendingControls(project, "default");
   assert.equal(pending.length, 0);
-  assert.equal(JSON.parse(await readFile(controlPath(project),"utf8")).status,"pending");
+  assert.equal(JSON.parse(await readFile(join(project, ".supercodex", "runtime", "control.json"),"utf8")).status,"pending");
 });
 
 test("attach slash commands update next-turn settings and immediately switch auth when idle", async () => {
@@ -421,4 +421,22 @@ test("native thread directory follows pagination and does not add stale local th
   assert.equal(calls.length,2);
   assert.deepEqual(rows.map(r=>[r.threadId,r.runId,r.name]),[["native-a","existing-run","Terrain"],["native-b","codex-native-b","Castle"]]);
   assert.equal(rows[0]?.status,"notLoaded");
+});
+
+
+test("obsolete setting and auth control entries are ignored without altering files", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-obsolete-controls-"));
+  const dir = controlPendingDir(project);
+  await mkdir(dir, { recursive: true });
+  for (const action of ["set_settings", "auth_use"]) {
+    const data = { id: action, action, status: "pending", settings: { model: "obsolete" }, authName: "obsolete", createdAt: "2026-04-30T00:00:00.000Z" };
+    await writeFile(join(dir, action + ".json"), JSON.stringify(data));
+  }
+  const stop = await requestTurnInterrupt(project);
+  const pending = await readPendingControls(project);
+  assert.deepEqual(pending.map(request => request.id), [stop.id]);
+  assert.equal(pending[0]?.message, undefined);
+  for (const action of ["set_settings", "auth_use"]) {
+    assert.equal(JSON.parse(await readFile(join(dir, action + ".json"), "utf8")).status, "pending");
+  }
 });

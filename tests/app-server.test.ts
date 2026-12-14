@@ -94,7 +94,6 @@ test("waitForTurnCompletion accepts a completion event observed before waiter re
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<unknown>;
   }).waitForTurnCompletion.bind(runner);
 
@@ -125,7 +124,6 @@ test("waitForTurnCompletion accepts a completion event observed before waiter re
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: completion,
-    setOperator() {},
   });
   assert.equal(result, completion);
 });
@@ -147,7 +145,6 @@ test("waitForTurnCompletion returns stderr diagnostics when app-server exits mid
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-wait-"));
@@ -178,7 +175,6 @@ test("waitForTurnCompletion returns stderr diagnostics when app-server exits mid
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
-    setOperator() {},
   });
   assert.equal(classifyAppServerFailure(result), "unauthorized");
 });
@@ -200,7 +196,6 @@ test("waitForTurnCompletion fast-fails usage-limit compaction loops and interrup
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
 
@@ -235,7 +230,6 @@ test("waitForTurnCompletion fast-fails usage-limit compaction loops and interrup
     threadId: "thread-usage",
     turnId: "turn-usage",
     initialCompletion: null,
-    setOperator() {},
   });
 
   const turn = result.turn as { status?: string; error?: { message?: string } };
@@ -261,7 +255,6 @@ test("waitForTurnCompletion can interrupt an explicitly configured idle turn", a
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-idle-"));
@@ -294,7 +287,6 @@ test("waitForTurnCompletion can interrupt an explicitly configured idle turn", a
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
-    setOperator() {},
   });
 
   assert.deepEqual(requests, ["turn/interrupt"]);
@@ -319,7 +311,6 @@ test("waitForTurnCompletion forwards active steering text directly to Codex app-
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-steer-"));
@@ -361,7 +352,6 @@ test("waitForTurnCompletion forwards active steering text directly to Codex app-
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
-    setOperator() {},
   });
 
   assert.equal((result.turn as { status?: string }).status, "completed");
@@ -454,7 +444,7 @@ test("native lifecycle consumes two completed turns before reporting goal comple
   }};
   const lifecycle=runner as unknown as {runGoalLifecycle(input:Record<string,unknown>):Promise<{goalStatus:string}>};
   const result=await lifecycle.runGoalLifecycle({client,project:"unused",threadId:"thr",objective:"Build all",resume:false,journal,
-    saveRunning:async(id:string)=>{started.push(id);},setOperator:()=>undefined});
+    saveRunning:async(id:string)=>{started.push(id);}});
   assert.deepEqual(started,["t1","t2"]);
   assert.equal(result.goalStatus,"complete");
   assert.ok(!calls.includes("turn/start"));

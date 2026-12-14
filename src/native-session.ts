@@ -10,10 +10,8 @@ import {
 } from "./workspace.js";
 import {
   consumePendingAuthName,
-  patchSessionSettings,
   readSessionSettings,
   sanitizeRunId,
-  type SessionSettings,
 } from "./settings.js";
 import type { CodexRunResult } from "./types.js";
 import { runWithAccountRouting } from "./account-router.js";
@@ -190,30 +188,19 @@ export class NativeSession {
   }
 
   private async handleQueuedControlsBeforeTurn(project: string, runId: string): Promise<string | null> {
-    let operatorMessage: string | null = null;
+    const messages: string[] = [];
     for (const pending of await readPendingControls(project, runId)) {
-      if ((pending.action === "steer" || pending.action === "interrupt") && typeof pending.message === "string" && pending.message.trim()) {
-        operatorMessage = joinOperatorMessages(operatorMessage, pending.message.trim());
+      if (pending.action === "steer" && typeof pending.message === "string" && pending.message.trim()) {
+        messages.push(pending.message.trim());
         await markControlHandled(project, pending, runId);
         continue;
       }
-      if (pending.action === "set_settings" && typeof pending.settings === "object" && pending.settings !== null) {
-        await patchSessionSettings(project, pending.settings as SessionSettings, runId);
-        await markControlHandled(project, pending, runId);
-        continue;
-      }
-      if (pending.action === "auth_use" && typeof pending.authName === "string" && pending.authName.trim()) {
-        await patchSessionSettings(project, { pendingAuthName: pending.authName.trim() }, runId);
-        await markControlHandled(project, pending, runId);
-        continue;
-      }
-      if (pending.action === "pause" || pending.action === "resume") {
-        // A persisted pause/resume control is not a new user action. Native goal
-        // changes are sent only by the live connection.
+      if (pending.action === "pause" || pending.action === "resume" || pending.action === "interrupt") {
+        // Live execution controls never become a new user message on reconnect.
         await markControlHandled(project, pending, runId);
       }
     }
-    return operatorMessage;
+    return messages.join("\n\n") || null;
   }
 
 }
@@ -228,14 +215,4 @@ export function resumableThreadId(sessionState: Record<string, unknown>): string
 
 export function shouldResumeStoredThread(sessionState: Record<string, unknown>): boolean {
   return Boolean(resumableThreadId(sessionState));
-}
-
-function joinOperatorMessages(left: string | null, right: string | null): string | null {
-  if (!left) {
-    return right;
-  }
-  if (!right) {
-    return left;
-  }
-  return `${left}\n\n${right}`;
 }

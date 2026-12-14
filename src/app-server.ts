@@ -381,8 +381,6 @@ export class AppServerRunner {
     let activeTurnId: string | null = null;
     let classification = "failed";
     let returnCode = 1;
-    let operatorMessage: string | null = null;
-    let controlId: string | null = null;
     let goalStatus: NativeGoalStatus | undefined;
     let rateLimitResetAt: number | null = null;
     let requestedAuthName: string | undefined;
@@ -529,15 +527,11 @@ export class AppServerRunner {
             startedAt: nowIso(),
           }, input.runId);
         };
-        const setOperator = (message: string | null, id: string | null) => {
-          operatorMessage = message;
-          controlId = id;
-        };
         if (goalObjective !== null) {
           const result = await this.runGoalLifecycle({
             client, project, runId: input.runId, threadId: activeThreadId,
             objective: goalObjective, resume: current.resume,
-            reactivateGoal: current.reactivateGoal, journal: goalTurns, saveRunning, setOperator, liveRequests, rpcTasks, completedTurns: seen,
+            reactivateGoal: current.reactivateGoal, journal: goalTurns, saveRunning, liveRequests, rpcTasks, completedTurns: seen,
           });
           completion = result.completion;
           goalStatus = result.goalStatus;
@@ -577,7 +571,7 @@ export class AppServerRunner {
               client, project, runId: input.runId, threadId: targetThread, turnId: targetTurn,
               initialCompletion: goalTurns.completion(targetThread, targetTurn),
               readCompletion: () => goalTurns.completion(targetThread, targetTurn),
-              nativeGoal: existingGoal?.status === "active", setOperator, liveRequests, rpcTasks,
+              nativeGoal: existingGoal?.status === "active", liveRequests, rpcTasks,
             });
             const finished = isPlainObject(completion.turn) ? completion.turn.status : null;
             if (finished === "completed" && !input.clarify) {
@@ -586,7 +580,7 @@ export class AppServerRunner {
                 const result = await this.runGoalLifecycle({
                   client, project, runId: input.runId, threadId: targetThread,
                   objective: nativeGoal.objective, resume: true, journal: goalTurns,
-                  saveRunning, setOperator, completedTurns: seen, liveRequests, rpcTasks,
+                  saveRunning, completedTurns: seen, liveRequests, rpcTasks,
                 });
                 completion = result.completion;
                 goalStatus = result.goalStatus;
@@ -685,8 +679,6 @@ export class AppServerRunner {
       turnId: activeTurnId,
       durationSeconds: (performance.now() - started) / 1000,
       command,
-      operatorMessage,
-      controlId,
     };
   }
 
@@ -728,7 +720,6 @@ export class AppServerRunner {
     liveRequests?: Set<string>;
     rpcTasks?: Set<Promise<void>>;
     saveRunning: (turnId: string) => Promise<void>;
-    setOperator: (message: string | null, id: string | null) => void;
   }): Promise<{ completion: JsonObject; goalStatus: NativeGoalStatus }> {
     const { client, threadId, objective, journal } = input;
     const started = performance.now();
@@ -753,7 +744,7 @@ export class AppServerRunner {
           client, project: input.project, runId: input.runId, threadId, turnId,
           initialCompletion: journal.completion(threadId, turnId),
           readCompletion: () => journal.completion(threadId, turnId),
-          nativeGoal: true, setOperator: input.setOperator, liveRequests: input.liveRequests, rpcTasks: input.rpcTasks,
+          nativeGoal: true, liveRequests: input.liveRequests, rpcTasks: input.rpcTasks,
         });
         const turn = isPlainObject(completion.turn) ? completion.turn : {};
         if (turn.status !== "completed") {
@@ -790,7 +781,6 @@ export class AppServerRunner {
         if (observed.action === "interrupt" || observed.action === "pause") {
           await client.request("thread/goal/set", { threadId, status: "paused", origin: "user" });
           await markControlHandled(input.project, pending, input.runId);
-          input.setOperator(typeof observed.message === "string" ? observed.message : null, observed.id);
           return { goalStatus: "paused", completion: { turn: { status: "interrupted" } } };
         }
         // Leave steering and other controls queued for the next active turn.
@@ -850,12 +840,6 @@ export class AppServerRunner {
           if(goal?.status==="active")await client.request("thread/goal/set",{threadId,status:"paused",origin:"user"});
           await markControlHandled(project,pending,runId);continue;
         }
-        if (pending.action === "set_settings" && isPlainObject(pending.settings)) {
-          await patchSessionSettings(project,pending.settings,runId);
-        }
-        if (pending.action === "auth_use" && pending.authName) {
-          await patchSessionSettings(project,{pendingAuthName:pending.authName},runId);
-        }
         await markControlHandled(project,pending,runId);
       }
       const settings = await readSessionSettings(project,runId);
@@ -905,7 +889,6 @@ export class AppServerRunner {
     nativeGoal?: boolean;
     liveRequests?: Set<string>;
     rpcTasks?: Set<Promise<void>>;
-    setOperator: (message: string | null, id: string | null) => void;
   }): Promise<JsonObject> {
     const started = performance.now();
     let nextHeartbeat = started + 30_000;
@@ -961,27 +944,10 @@ export class AppServerRunner {
           continue;
         }
         if (observed.action === "close_session" || observed.action === "interrupt") {
-          input.setOperator(typeof observed.message === "string" ? observed.message : null, observed.id);
           if (input.nativeGoal) await input.client.request("thread/goal/set", { threadId: input.threadId, status: "paused", origin: "user" });
           await input.client.request("turn/interrupt", { threadId: input.threadId, turnId: input.turnId }).catch(() => ({}));
           await markControlHandled(input.project, pending, input.runId);
           return { turn: { id: input.turnId, status: "interrupted" }, closeSession: observed.action === "close_session" };
-        }
-        if (observed.action === "set_settings" && isPlainObject(observed.settings)) {
-          await patchSessionSettings(input.project, observed.settings, input.runId);
-          await markControlHandled(input.project, pending, input.runId);
-          if (this.options.streamConsole) {
-            console.log("[supercodex] settings updated; they will apply on the next Codex turn.");
-          }
-          continue;
-        }
-        if (observed.action === "auth_use" && typeof observed.authName === "string" && observed.authName.trim()) {
-          await patchSessionSettings(input.project, { pendingAuthName: observed.authName.trim() }, input.runId);
-          await markControlHandled(input.project, pending, input.runId);
-          if (this.options.streamConsole) {
-            console.log(`[supercodex] auth switch queued for next Codex turn: ${observed.authName.trim()}`);
-          }
-          continue;
         }
         if (observed.action === "pause" || observed.action === "resume") {
           if (input.nativeGoal) await input.client.request("thread/goal/set", { threadId: input.threadId, status: observed.action === "pause" ? "paused" : "active", origin: "user" });

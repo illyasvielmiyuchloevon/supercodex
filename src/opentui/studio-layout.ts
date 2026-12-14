@@ -155,7 +155,7 @@ export function observedToolState(message:TuiMessage):"running"|"success"|"faile
 export function filterSavedSessions(sessions:RunSessionSummary[],query:string):RunSessionSummary[] {
   const words=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return sessions.filter(s=>{
-    const hay=[s.runId,s.threadId,s.sessionId,s.classification,s.status,s.updatedAt,s.source,s.cwd,s.originator,s.name,s.preview].filter(Boolean).join(" ").toLowerCase();
+    const hay=[s.runId,s.threadId,s.classification,s.status,s.updatedAt,s.source,s.cwd,s.originator,s.name,s.preview].filter(Boolean).join(" ").toLowerCase();
     return words.every(word=>hay.includes(word));
   });
 }
