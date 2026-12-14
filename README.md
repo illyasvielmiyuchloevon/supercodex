@@ -3,6 +3,13 @@
 SuperCodex is an OpenTUI/TypeScript orchestration frontend for the installed OpenAI Codex CLI. Codex owns goals, continuation, tools, planning, testing, review, repair and completion. SuperCodex does not impose an external development or acceptance loop.
 
 
+
+## Refined Studio workspace
+
+Studio is the default theme (automatic light/dark; explicit existing themes and custom colors still work). F7 opens the Activity Inspector: arrows select observed native activity, PgUp/PgDn scroll details, F filters, D switches diff layout, C toggles unchanged context, Esc closes. Wide terminals show activity and details together; narrow terminals use Enter for details and Tab to return. Native approvals and questions take priority.
+
+Structured messages support inline emphasis, code and visible link targets, basic multilingual lexical syntax coloring and code line numbers, and balanced wrapping tables. F3 preserves the raw transcript. Diff review groups files/hunks, uses separate line-number gutters and semantic surfaces, and supports manual layout/context controls with a narrow-width fallback. Large patches and outputs remain bounded previews. Session search supports paste and committed Unicode input, with a selected summary preview. The renderer does not claim full CommonMark or full language-semantic analysis.
+
 ## Native TUI studio
 
 - **F2** toggles details, **F3** toggles structured cards/raw transcript, and **F4** expands/folds tool cards (click individual cards to toggle).
