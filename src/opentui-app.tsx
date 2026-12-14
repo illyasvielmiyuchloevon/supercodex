@@ -698,7 +698,7 @@ export async function smokeLocalizedSwitch():Promise<{zh:string;ja:string;choice
     return <AgentSupervisorOpenTuiView project="C:/work/locale" runId="locale-switch" mode="managed"
       transcript={["Original output 日本語 / English / 中文"]} status={{runtimeStatus:"connected"}}
       tuiConfig={{locale:locale(),language:locale()}} interactions={[]}
-      picker={languagePicker(locale())} pickerSelection={0} onPickerChoice={id=>{chosen=id;}}/>;
+      picker={languagePicker(locale())} onPickerChoice={id=>{chosen=id;}}/>;
   };
   const setup=await testRender(()=><Fixture/>,{width:110,height:34});
   try{
