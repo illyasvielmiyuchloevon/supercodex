@@ -173,6 +173,7 @@ export class TuiMessageProjection {
     if (method === "item/mcpToolCall/progress") {
       const id=typeof params.itemId==="string"?params.itemId:"mcp-progress";
       const item=this.byId.get(this.normalizeId(id))??this.createMessage(id,"tool","MCP");
+      if(item.status==="completed")return;
       item.status="started";
       const text=typeof params.message==="string"?params.message:"Working";
       this.upsertStatus(item,text,"mcp-progress");
@@ -201,7 +202,8 @@ export class TuiMessageProjection {
       this.lastAssistantId = message.id;
       const text = typeof item.text === "string" ? item.text : "";
       if (text) {
-        this.appendOrMergeText(message, text);
+        if(phase==="completed")this.replaceTextParts(message,text);
+        else this.appendOrMergeText(message,text);
       }
       return;
     }
@@ -224,7 +226,7 @@ export class TuiMessageProjection {
       }
       if (phase === "completed") {
         const exit = item.exitCode === null || item.exitCode === undefined ? "unknown" : String(item.exitCode);
-        this.appendStatus(message, `completed exit=${exit}`);
+        this.upsertStatus(message, `completed exit=${exit}`, "command-completion");
       }
       return;
     }
@@ -255,7 +257,8 @@ export class TuiMessageProjection {
     const delta = typeof params.delta === "string" ? params.delta : "";
     if (!delta) return;
     const id = typeof params.itemId === "string" ? params.itemId : this.lastAssistantId;
-    const message = id ? this.byId.get(id) ?? this.createMessage(id, "assistant", "assistant") : this.createMessage("assistant", "assistant", "assistant");
+    const message = id ? this.byId.get(this.normalizeId(id)) ?? this.createMessage(id, "assistant", "assistant") : this.createMessage("assistant", "assistant", "assistant");
+    if(message.status==="completed"&&typeof params.itemId==="string")return;
     this.lastAssistantId = message.id;
     this.appendPart(message, "text", delta, { inline: true });
   }
@@ -265,10 +268,11 @@ export class TuiMessageProjection {
     if (!delta) return;
     const idFromParams = typeof params.itemId === "string" ? params.itemId : null;
     const fallbackId = kind === "command" ? this.lastCommandId : this.lastFileChangeId;
-    const message =
-      (idFromParams ? this.byId.get(idFromParams) : null) ??
-      (fallbackId ? this.byId.get(fallbackId) : null) ??
-      this.createMessage(kind, kind === "command" ? "command" : "file", kind === "command" ? "command output" : "file change");
+    const title = kind === "command" ? "command" : "file change";
+    // An explicit native item ID must never fall back to another tool.
+    const message = idFromParams
+      ? this.byId.get(this.normalizeId(idFromParams)) ?? this.createMessage(idFromParams, kind, title)
+      : (fallbackId ? this.byId.get(fallbackId) : null) ?? this.createMessage(kind, kind, title);
     if (kind === "command") this.lastCommandId = message.id;
     if (kind === "file") this.lastFileChangeId = message.id;
     const counter = this.outputCounters.get(message.id) ?? { chars: 0, lines: 0, kind };
@@ -310,7 +314,7 @@ export class TuiMessageProjection {
 
   private ensureItemMessage(item: JsonObject, role: TuiMessageRole, title: string): TuiMessage {
     const id = typeof item.id === "string" ? item.id : `${role}-${this.sequence + 1}`;
-    const existing = this.byId.get(id);
+    const existing = this.byId.get(this.normalizeId(id));
     if (existing) {
       existing.metadata = {...existing.metadata, ...item};
       return existing;
