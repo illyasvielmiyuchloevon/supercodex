@@ -164,7 +164,7 @@ export class TuiTranscriptSource {
     cursor.fragment=lines.pop()??"";
     for(const raw of lines){
       const line=raw.endsWith("\r")?raw.slice(0,-1):raw;
-      if(kind==="event")this.appendEventLine(line);
+      if(kind==="event")this.appendEventLine(line,path);
       else if(kind==="native")this.appendNativeSessionLine(path,line);
       else if(line&&!shouldSuppressCodexStderr(line)){
         this.projection.appendStderr(line);
@@ -292,14 +292,18 @@ export class TuiTranscriptSource {
     status?: string;
     metadata?: JsonObject;
   }): void {
-    this.projection.appendExternalPart(input);
+    const message=this.projection.appendExternalPart(input);
+    if(input.role==="assistant"&&message){
+      this.appendAssistantEntry(message);
+      return;
+    }
     this.closeOpenLine();
     for (const line of splitTextLines(input.text)) {
       this.appendText(`${nativeTranscriptPrefix(input.role)}${line ? ` ${line}` : ""}\n`, { inline: false });
     }
   }
 
-  private appendEventLine(line: string): void {
+  private appendEventLine(line: string,source?:string): void {
     if (!line.trim()) {
       return;
     }
@@ -312,14 +316,8 @@ export class TuiTranscriptSource {
       return;
     }
 
-    const assistant=this.projection.consumeEvent(message);
-    // Both live deltas and the final snapshot refer to one mutable item. The
-    // compact view anchors it once and renders its current text at snapshot.
-    if(assistant&&!this.assistantEntries.has(assistant)){
-      this.assistantEntries.add(assistant);
-      this.closeOpenLine();
-      this.pushEntry(assistant);
-    }
+    const assistant=this.projection.consumeEvent(message,source);
+    if(assistant)this.appendAssistantEntry(assistant);
     const method = typeof message.method === "string" ? message.method : "";
     if (isBulkOutputMethod(method)||method==="item/agentMessage/delta") {
       return;
@@ -329,6 +327,15 @@ export class TuiTranscriptSource {
     if (summary) {
       this.appendText(summary.text, { inline: Boolean(summary.inline) });
     }
+  }
+
+  // Both live deltas and the final snapshot refer to one mutable item. The
+  // compact view anchors it once and renders its current text at snapshot.
+  private appendAssistantEntry(message:TuiMessage):void{
+    if(this.assistantEntries.has(message))return;
+    this.assistantEntries.add(message);
+    this.closeOpenLine();
+    this.pushEntry(message);
   }
 
   private appendText(text: string, options: { inline: boolean }): void {
