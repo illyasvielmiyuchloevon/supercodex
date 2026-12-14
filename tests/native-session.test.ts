@@ -129,3 +129,26 @@ test("a persisted interrupt from an older frontend is never replayed as a user p
   assert.equal(calls[0]?.prompt, "actual user message");
   assert.deepEqual(await readPendingControls(root), []);
 });
+
+
+test("real session records do not duplicate App Server diagnostic fields", async () => {
+  const root = await project();
+  const { runner } = recorder(result("native-thread"));
+  await new NativeSession({...defaultNativeSessionConfig(root), initialPrompt: "Check code"}, runner).run();
+  const stored = JSON.parse(await readFile(join(root, ".supercodex", "runtime", "session.json"), "utf8"));
+  assert.equal(stored.thread_id, "native-thread");
+  assert.equal(stored.lastEventLog, "events");
+  assert.equal(stored.lastStderrLog, "stderr");
+  for (const key of ["lastReturnCode", "lastPromptLog", "lastCommand"]) assert.equal(stored[key], undefined);
+});
+
+test("dry-run retains diagnostics without creating an App Server runtime record", async () => {
+  const root = await project();
+  await new NativeSession({...defaultNativeSessionConfig(root), initialPrompt: "Inspect", dryRun: true}).run();
+  const stored = JSON.parse(await readFile(join(root, ".supercodex", "runtime", "session.json"), "utf8"));
+  assert.equal(stored.dryRun, true);
+  assert.equal(stored.lastReturnCode, 0);
+  assert.match(stored.lastCommand, /app-server/);
+  assert.equal(await readFile(stored.lastPromptLog, "utf8"), "Inspect");
+  await assert.rejects(readFile(join(root, ".supercodex", "runtime", "runtime.json"), "utf8"), {code: "ENOENT"});
+});

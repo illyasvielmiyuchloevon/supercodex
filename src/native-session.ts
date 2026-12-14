@@ -128,8 +128,6 @@ export class NativeSession {
       return 0;
     }
     await this.applyPendingAuth(project, runId);
-    const settings = await readSessionSettings(project, runId);
-    const options = applySessionSettings(this.config.appServerOptions, settings);
     const manager = this.config.dryRun ? null : this.config.authManager ?? null;
     const backend = manager && (await manager.listAccounts()).length > 0 ? manager : null;
     const release = backend ? await backend.acquireRoutingLease() : null;
@@ -140,9 +138,10 @@ export class NativeSession {
         reactivateGoal: resumeOnly ? "user" : undefined,
         clarify: prompt.startsWith("/clarify "),
         keepAlive: Boolean(this.config.keepAlive) && !prompt.startsWith("/clarify "),
-      }, async attempt => this.createRunner(options).run({
-        ...attempt, project, runId,
-      }), async () => (await readSessionSettings(project, runId)).autoRoute !== false,
+      }, async attempt => {
+        const options = applySessionSettings(this.config.appServerOptions, await readSessionSettings(project, runId));
+        return this.createRunner(options).run({ ...attempt, project, runId });
+      }, async () => (await readSessionSettings(project, runId)).autoRoute !== false,
       async (from,to) => {
         await recordProgress(project,"account-route","Account route: " + from + " -> " + to + "; reconnecting native thread");
         if (this.config.sessionConsole) console.log("[supercodex] account route: " + from + " -> " + to);
@@ -155,11 +154,15 @@ export class NativeSession {
       goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : saved.goal_objective,
       goal_status: result.goalStatus ?? null,
       lastClassification: result.classification,
-      lastReturnCode: result.returnCode,
       lastEventLog: result.eventLogPath,
       lastStderrLog: result.stderrPath,
-      lastPromptLog: result.promptPath,
-      lastCommand: result.command.join(" "),
+      // Real executions already record these diagnostics in runtime.json.
+      // Dry runs have no App Server runtime record.
+      ...(this.config.dryRun ? {
+        lastReturnCode: result.returnCode,
+        lastPromptLog: result.promptPath,
+        lastCommand: result.command.join(" "),
+      } : {}),
       dryRun: this.config.dryRun || undefined,
     }, runId);
     await recordProgress(project, "native-result", "Codex: " + result.classification);

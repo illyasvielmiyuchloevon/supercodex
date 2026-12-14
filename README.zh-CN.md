@@ -105,6 +105,6 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 验证
 
-`npm test` 包含协议、跨 turn、会话恢复、多问题回答与 OpenTUI 测试；实际认证 Codex 集成还需使用目标版本实机验证。
+`npm test` 包含协议、跨 turn、会话恢复、多问题回答与 OpenTUI 测试，并验证编译后的实际前端组件。测试场景和冒烟测试入口位于 `tests/`，不随 npm 包发布；实际认证 Codex 集成还需使用目标版本实机验证。
 
 [English README](README.md)
