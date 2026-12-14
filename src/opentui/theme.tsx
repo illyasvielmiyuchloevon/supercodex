@@ -16,6 +16,8 @@ export interface AgentTuiTheme {
   text: RGBA;
   muted: RGBA;
   selectedText: RGBA;
+  diffAdded?: RGBA;
+  diffRemoved?: RGBA;
 }
 
 type Palette = Record<AgentTuiColorName, string>;
@@ -68,7 +70,20 @@ const supercodexDark: Palette = {
   selectedText: "#111827",
 };
 
+// A neutral, high-contrast workspace palette, with restrained blue accents.
+const studioDark: Palette = {
+  background:"#101318", panel:"#171c23", panelRaised:"#202730", panelSelected:"#2a3544",
+  border:"#414c5b", borderActive:"#8eb7f5", primary:"#a0c5ff", success:"#82d6a2",
+  warning:"#edc180", error:"#f195a2", text:"#e6ebf2", muted:"#a1acba", selectedText:"#101318",
+};
+const studioLight: Palette = {
+  background:"#fcfcfd", panel:"#f2f4f7", panelRaised:"#e8edf4", panelSelected:"#dbe8f9",
+  border:"#a9b5c4", borderActive:"#245fa8", primary:"#245fa8", success:"#22683f",
+  warning:"#8a500d", error:"#ae263a", text:"#202c3c", muted:"#526174", selectedText:"#fcfcfd",
+};
+
 const builtinThemes: Record<string, Record<AgentTuiResolvedMode, Palette>> = {
+  studio: {dark:studioDark,light:studioLight},
   opencode: {
     dark: opencodeDark,
     light: opencodeLight,
@@ -112,6 +127,8 @@ export function themeForStatus(status: JsonObject, config: AgentTuiConfig = {}):
     text: rgba(palette.text),
     muted: rgba(palette.muted),
     selectedText: rgba(palette.selectedText),
+    diffAdded: rgba(mode==="light"?"#e6f4e9":"#15291f"),
+    diffRemoved: rgba(mode==="light"?"#fbe7e9":"#301e25"),
   };
 }
 
