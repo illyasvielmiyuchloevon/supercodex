@@ -25,7 +25,7 @@ export function MessageList(props: { messages: TuiMessage[]; theme: AgentTuiThem
   );
 }
 
-export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme; contentWidth: number; expanded:boolean; onToggle:()=>void }) {
+export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme; contentWidth: number; expanded:boolean; onToggle:()=>void; diffMode?:"auto"|"inline"|"side-by-side"; hideDiffContext?:boolean; onDiffModeChange?:(mode:"auto"|"inline"|"side-by-side")=>void; onDiffContextChange?:(hidden:boolean)=>void }) {
   const colors = () => roleColors(props.message.role, props.theme);
   const partWidth = () => Math.max(2, Math.floor(props.contentWidth) - 3);
   const tool = () => ["tool","command","file"].includes(props.message.role);
@@ -68,7 +68,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
       <Show when={tool()&&caption()}><text fg={props.theme.muted} wrapMode="none">{shortenByCellWidth(caption(),partWidth())}</text></Show>
       <For each={visibleParts()}>{(part) => <MessagePart part={part} role={props.message.role} theme={props.theme} contentWidth={partWidth()} />}</For>
       <Show when={tool() && props.expanded && patch()}>
-        <NativeDiffView diff={patch()} width={partWidth()} theme={props.theme}/>
+        <NativeDiffView diff={patch()} width={partWidth()} theme={props.theme} preferredMode={props.diffMode} hideContext={props.hideDiffContext} onModeChange={props.onDiffModeChange} onContextChange={props.onDiffContextChange}/>
       </Show>
       <Show when={tool() && !props.expanded && (hiddenCount()>0 || patch())}>
         <text fg={props.theme.muted} wrapMode="none" onMouseUp={props.onToggle}>
