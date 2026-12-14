@@ -13,7 +13,8 @@ import { pickerPanelLayout,workspaceInputLayout } from "../src/opentui/input-lay
 import { smokeDockedSelectors } from "./opentui-fixtures";
 import { fitFooterItems, compactSessionFields } from "../src/opentui/footer";
 import { hasNativeSidebarContent } from "../src/opentui/status-sidebar";
-import { pushToast, removeToastById, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair } from "../src/opentui-app";
+import { pushToast, removeToastById, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, stopConfirmationPicker } from "../src/opentui-app";
+import { localizePicker } from "../src/opentui/localize-picker";
 import { smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, smokeRenderOpenTuiWorkbench, smokeRenderOpenTuiStudio, smokeOperateActivityInspector } from "./opentui-fixtures";
 import { displayCellWidth } from "../src/display-width";
 import { SUPERCODEX_VERSION } from "../src/version";
@@ -537,3 +538,13 @@ test("all selectors dock above the composer across real resize, long drafts and 
   console.log("DOCKED_SELECTOR_FRAME_BEGIN\n"+result.sample+"\nDOCKED_SELECTOR_FRAME_END");
   console.log("COMPACT_SELECTOR_FRAME_BEGIN\n"+result.compact+"\nCOMPACT_SELECTOR_FRAME_END");
 },60000);
+
+test("native stop confirmation localizes built-in labels without changing option IDs",()=>{
+  const original=stopConfirmationPicker();
+  const zh=localizePicker(original,"zh-CN");
+  const ja=localizePicker(original,"ja");
+  expect(zh.options.map(o=>o.id)).toEqual(["stop","cancel"]);
+  expect(zh.options.map(o=>o.label)).toEqual(["停止","继续运行"]);
+  expect(zh.options[0]?.description).toBe("中断当前 Codex 轮次");
+  expect(ja.options.map(o=>o.label)).toEqual(["停止","実行を続ける"]);
+});
