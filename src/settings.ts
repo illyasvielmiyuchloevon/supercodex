@@ -4,7 +4,7 @@ import type { CodexApprovalPolicy, CodexSandboxMode, JsonObject, ReasoningEffort
 
 export const defaultRunId = "default";
 
-export interface SupervisorRuntimeSettings extends JsonObject {
+export interface SessionSettings extends JsonObject {
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
   nonPersistentEffort?: ReasoningEffort | null;
@@ -15,7 +15,7 @@ export interface SupervisorRuntimeSettings extends JsonObject {
   updatedAt?: string;
 }
 
-export interface SupervisorSettingsPatch {
+export interface SessionSettingsPatch {
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
   nonPersistentEffort?: ReasoningEffort | null;
@@ -25,7 +25,7 @@ export interface SupervisorSettingsPatch {
   pendingAuthName?: string | null;
 }
 
-export type CodexPermissionPatch = Pick<SupervisorSettingsPatch, "sandbox" | "approvalPolicy">;
+export type CodexPermissionPatch = Pick<SessionSettingsPatch, "sandbox" | "approvalPolicy">;
 
 export function sanitizeRunId(value?: string | null): string {
   const cleaned = (value ?? defaultRunId).trim().replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
@@ -38,51 +38,40 @@ export function supercodexDataRoot(projectInput: string, runId?: string | null):
   return cleanRunId === defaultRunId ? join(project, ".supercodex", "runtime") : join(project, ".supercodex", "runtime", "runs", cleanRunId);
 }
 
-export function supervisorDataRoot(projectInput: string, runId?: string | null): string {
-  return supercodexDataRoot(projectInput, runId);
-}
-
 export function settingsPath(project: string, runId?: string | null): string {
-  return join(supervisorDataRoot(project, runId), "settings.json");
+  return join(supercodexDataRoot(project, runId), "settings.json");
 }
 
-export async function readSupervisorSettings(project: string, runId?: string | null): Promise<SupervisorRuntimeSettings> {
-  const data = await readJson<SupervisorRuntimeSettings>(settingsPath(project, runId), {});
+export async function readSessionSettings(project: string, runId?: string | null): Promise<SessionSettings> {
+  const data = await readJson<SessionSettings>(settingsPath(project, runId), {});
   return normalizeSettings(data);
 }
 
-export async function patchSupervisorSettings(
+export async function patchSessionSettings(
   project: string,
-  patch: SupervisorSettingsPatch,
+  patch: SessionSettingsPatch,
   runId?: string | null,
-): Promise<SupervisorRuntimeSettings> {
-  const current = await readSupervisorSettings(project, runId);
+): Promise<SessionSettings> {
+  const current = await readSessionSettings(project, runId);
   const next = normalizeSettings({ ...current, ...patch, updatedAt: nowIso() });
   await writeJsonAtomic(settingsPath(project, runId), next);
   return next;
 }
 
-export async function copySupervisorSessionPreferences(
+export async function copySessionPreferences(
   project: string,
   fromRunId?: string | null,
   toRunId?: string | null,
-): Promise<SupervisorRuntimeSettings> {
-  const current = await readSupervisorSettings(project, fromRunId);
-  return await patchSupervisorSettings(project, {
-    model: current.model ?? null,
-    reasoningEffort: current.reasoningEffort ?? null,
-    nonPersistentEffort: current.nonPersistentEffort ?? null,
-    autoRoute: current.autoRoute,
-    sandbox: current.sandbox ?? null,
-    approvalPolicy: current.approvalPolicy ?? null,
-  }, toRunId);
+): Promise<SessionSettings> {
+  const current = await readSessionSettings(project, fromRunId);
+  return await patchSessionSettings(project, workspacePreferences(current), toRunId);
 }
 
 export async function consumePendingAuthName(project: string, runId?: string | null): Promise<string | null> {
-  const current = await readSupervisorSettings(project, runId);
+  const current = await readSessionSettings(project, runId);
   const pending = typeof current.pendingAuthName === "string" && current.pendingAuthName.trim() ? current.pendingAuthName.trim() : null;
   if (pending) {
-    await patchSupervisorSettings(project, { pendingAuthName: null }, runId);
+    await patchSessionSettings(project, { pendingAuthName: null }, runId);
   }
   return pending;
 }
@@ -93,7 +82,7 @@ export function parseReasoningEffort(value: string): ReasoningEffort {
   throw new Error("Invalid native reasoning effort.");
 }
 
-export function persistentEffortPatch(current: SupervisorRuntimeSettings, enabled: boolean, inherited?: string | null): SupervisorSettingsPatch {
+export function persistentEffortPatch(current: SessionSettings, enabled: boolean, inherited?: string | null): SessionSettingsPatch {
   const effort = current.reasoningEffort ?? inherited ?? null;
   if (enabled) return {
     reasoningEffort: "persistent",
@@ -261,8 +250,8 @@ function stripCommandToken(value: string): string {
   return trimmed;
 }
 
-function normalizeSettings(input: SupervisorRuntimeSettings): SupervisorRuntimeSettings {
-  const next: SupervisorRuntimeSettings = {};
+function normalizeSettings(input: SessionSettings): SessionSettings {
+  const next: SessionSettings = {};
   if (typeof input.model === "string") {
     next.model = input.model.trim() || null;
   } else if (input.model === null) {
@@ -300,15 +289,15 @@ function normalizeSettings(input: SupervisorRuntimeSettings): SupervisorRuntimeS
 }
 
 /** Only preferences for a new draft, never execution flags or pending controls. */
-function workspacePreferences(input:SupervisorRuntimeSettings):SupervisorSettingsPatch{
-  return {model:input.model,reasoningEffort:input.reasoningEffort,nonPersistentEffort:input.nonPersistentEffort,autoRoute:input.autoRoute,sandbox:input.sandbox,approvalPolicy:input.approvalPolicy};
+function workspacePreferences(input:SessionSettings):SessionSettingsPatch{
+  const {model,reasoningEffort,nonPersistentEffort,autoRoute,sandbox,approvalPolicy}=input;
+  return Object.fromEntries(Object.entries({model,reasoningEffort,nonPersistentEffort,autoRoute,sandbox,approvalPolicy}).filter(([,value])=>value!==undefined)) as SessionSettingsPatch;
 }
-export async function saveWorkspacePreferences(project:string,input:SupervisorRuntimeSettings):Promise<void>{
+export async function saveWorkspacePreferences(project:string,input:SessionSettings):Promise<void>{
   await writeJsonAtomic(join(resolve(project),".supercodex","workspace-preferences.json"),workspacePreferences(input));
 }
 export async function initializeWorkspaceDraft(project:string,runId:string):Promise<void>{
-  const preferences=await readJson<SupervisorRuntimeSettings>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
+  const preferences=await readJson<SessionSettings>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
   const patch=workspacePreferences(preferences);
-  const defined=Object.fromEntries(Object.entries(patch).filter(([,v])=>v!==undefined)) as SupervisorSettingsPatch;
-  if(Object.keys(defined).length)await patchSupervisorSettings(project,defined,runId);
+  if(Object.keys(patch).length)await patchSessionSettings(project,patch,runId);
 }

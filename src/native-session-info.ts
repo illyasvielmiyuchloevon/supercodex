@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "./fs-utils.js";
-import { supervisorDataRoot } from "./settings.js";
+import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 const obj=(v:unknown):v is JsonObject=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 export interface NativeAgentInfo {id:string;parent:string|null;name:string;role:string|null;model:string|null;effort:string|null;status:string;message?:string}
@@ -69,6 +69,6 @@ export class NativeSessionProjection {
     return false;
   }
 }
-const path=(project:string,runId?:string|null)=>join(supervisorDataRoot(project,runId),"native-session-info.json");
+const path=(project:string,runId?:string|null)=>join(supercodexDataRoot(project,runId),"native-session-info.json");
 export async function readNativeSessionInfo(project:string,runId?:string|null):Promise<NativeSessionInfo>{return readJson(path(project,runId),{agents:[]});}
 export async function saveNativeSessionInfo(project:string,runId:string|null|undefined,info:NativeSessionInfo):Promise<void>{await writeJsonAtomic(path(project,runId),info);}

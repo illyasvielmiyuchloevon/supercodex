@@ -25,7 +25,7 @@ export class CodexAuthManager {
   readonly codexHome: string;
 
   constructor(input: { root?: string; codexHome?: string } = {}) {
-    this.root = resolve(input.root ?? join(defaultSupervisorHome(), "codex-auth"));
+    this.root = resolve(input.root ?? join(defaultSupercodexHome(), "codex-auth"));
     this.codexHome = resolve(input.codexHome ?? defaultCodexHome());
   }
 
@@ -202,7 +202,7 @@ export async function readEffectiveCodexConfig(manager: CodexAuthManager): Promi
   return { model: null, reasoningEffort: null, sandbox: null, approvalPolicy: null, source: "none", path: null };
 }
 
-export function defaultSupervisorHome(): string {
+export function defaultSupercodexHome(): string {
   return process.env.SUPERCODEX_HOME?.trim() || join(process.env.USERPROFILE || process.env.HOME || ".", ".supercodex");
 }
 

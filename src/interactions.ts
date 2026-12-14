@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
-import { supervisorDataRoot } from "./settings.js";
+import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 
 export type InteractionStatus = "handled" | "pending" | "responded";
@@ -55,7 +55,7 @@ export function isInteractionRequest(message: JsonObject): boolean {
 }
 
 export function interactionsRoot(project: string, runId?: string | null): string {
-  return join(supervisorDataRoot(project, runId), "interactions");
+  return join(supercodexDataRoot(project, runId), "interactions");
 }
 
 export function pendingInteractionsDir(project: string, runId?: string | null): string {

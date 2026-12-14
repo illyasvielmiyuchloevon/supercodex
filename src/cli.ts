@@ -4,13 +4,13 @@ import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { CodexAuthManager, defaultCodexHome, defaultSupervisorHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
+import { CodexAuthManager, defaultCodexHome, defaultSupercodexHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
 import { defaultAppServerOptions, resolveCodexInvocation, applySessionSettings, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestInterrupt } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
 import { NativeSession, type NativeSessionConfig, shouldResumeStoredThread, resumableThreadId } from "./native-session.js";
-import { ensureSupercodexGitignore, loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
-import { parseReasoningEffort, readSupervisorSettings, sanitizeRunId } from "./settings.js";
+import { ensureSupercodexGitignore, loadNativeSessionState } from "./workspace.js";
+import { parseReasoningEffort, readSessionSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
 
 interface ParsedArgs {
@@ -76,7 +76,7 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSessionSettings(project, runId));
   const nextThread = resumableThreadId(snapshot.session);
   const nextResume = shouldResumeStoredThread(snapshot.session);
   console.log(
@@ -96,8 +96,8 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
         control: await readControl(project, runId),
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
         runId,
-        runtime: await loadSupervisorRuntime(project, runId),
-        settings: await readSupervisorSettings(project, runId),
+        runtime: snapshot.runtime,
+        settings: await readSessionSettings(project, runId),
         codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
         nextDefaultCommand: `${appServerOptions.codexBin} app-server --listen stdio://`,
         nextDefaultThreadAction: nextResume ? `thread/resume ${nextThread}` : "thread/start",
@@ -115,7 +115,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
   const codexBin = stringFlag(args, "codex-bin", "codex");
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSessionSettings(project, runId));
   const codexInvocation = resolveCodexInvocation(codexBin);
   const bunBin = process.env.SUPERCODEX_BUN_BIN || "bun";
   const codexHelp = spawnSync(codexInvocation.command, [...codexInvocation.argsPrefix, "app-server", "--help"], {
@@ -146,8 +146,8 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
         activeAuthAccount: await authManager.activeAccount(),
         runId,
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
-        runtime: await loadSupervisorRuntime(project, runId),
-        settings: await readSupervisorSettings(project, runId),
+        runtime: snapshot.runtime,
+        settings: await readSessionSettings(project, runId),
         codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
       },
       null,
@@ -283,7 +283,7 @@ async function projectFromArgs(args: ParsedArgs): Promise<string> {
 
 function authManagerFromArgs(args: ParsedArgs): CodexAuthManager {
   return new CodexAuthManager({
-    root: join(resolve(stringFlag(args, "supercodex-home", defaultSupervisorHome())), "codex-auth"),
+    root: join(resolve(stringFlag(args, "supercodex-home", defaultSupercodexHome())), "codex-auth"),
     codexHome: stringFlag(args, "codex-home", defaultCodexHome()),
   });
 }

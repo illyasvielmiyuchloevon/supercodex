@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { NativeSession, defaultNativeSessionConfig, resumableThreadId, type Runner } from "../src/native-session.js";
-import { saveSupervisorSession, saveSupervisorRuntime } from "../src/workspace.js";
+import { saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
 import { requestSteer, readPendingControls } from "../src/control.js";
 import type { CodexRunResult } from "../src/types.js";
 
@@ -35,7 +35,7 @@ test("new goal dispatches once with no generated project governance documents",a
 });
 test("start reconnects a saved native thread without any synthetic prompt",async()=>{
   const root=await project();
-  await saveSupervisorSession(root,{thread_id:"thr",lastClassification:"goal_paused"});
+  await saveSessionRecord(root,{thread_id:"thr",lastClassification:"goal_paused"});
   const {calls,runner}=recorder(result("thr",{goalStatus:"complete"}));
   assert.equal(await new NativeSession(defaultNativeSessionConfig(root),runner).run(),0);
   assert.equal(calls[0]?.threadId,"thr");
@@ -48,7 +48,7 @@ test("stale legacy delivered state does not block or schedule a new message",asy
   await mkdir(join(root,".supercodex"),{recursive:true});
   const state='{"decision":"DELIVERED","cycle":9}';
   await writeFile(join(root,".supercodex","AUTO_DEV_STATE.json"),state);
-  await saveSupervisorSession(root,{thread_id:"thr",lastClassification:"success"});
+  await saveSessionRecord(root,{thread_id:"thr",lastClassification:"success"});
   await requestSteer(root,"Explain the code");
   const {calls,runner}=recorder(result("thr"));
   assert.equal(await new NativeSession(defaultNativeSessionConfig(root),runner).run(),0);
@@ -67,7 +67,7 @@ test("failed or interrupted native turns are not silently retried",async()=>{
 });
 test("clarification is a separate fresh read-only request, not a goal",async()=>{
   const root=await project();
-  await saveSupervisorSession(root,{thread_id:"old"});
+  await saveSessionRecord(root,{thread_id:"old"});
   await requestSteer(root,"/clarify Build a game");
   const {calls,runner}=recorder(result("new"));
   await new NativeSession(defaultNativeSessionConfig(root),runner).run();
@@ -77,7 +77,7 @@ test("clarification is a separate fresh read-only request, not a goal",async()=>
 });
 test("interrupted runtime thread remains resumable",async()=>{
   const root=await project();
-  await saveSupervisorRuntime(root,{status:"running",thread_id:"live"});
+  await saveRuntimeRecord(root,{status:"running",thread_id:"live"});
   const {calls,runner}=recorder(result("live"));
   await new NativeSession(defaultNativeSessionConfig(root),runner).run();
   assert.equal(calls[0]?.threadId,"live");

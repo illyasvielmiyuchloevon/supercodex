@@ -20,9 +20,9 @@ import {
 } from "../src/tui.js";
 import { controlPath, readPendingControls, requestSteer, markControlHandled } from "../src/control.js";
 import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
-import { readSupervisorSettings } from "../src/settings.js";
+import { readSessionSettings } from "../src/settings.js";
 import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
-import { saveSupervisorRuntime } from "../src/workspace.js";
+import { saveRuntimeRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
 import { displayCellWidth } from "../src/display-width.js";
 
@@ -81,7 +81,7 @@ test("attach slash commands update next-turn settings and immediately switch aut
   assert.equal(await handleAttachInput(project, "default", "/reasoning xhigh", authManager), false);
   assert.equal(await handleAttachInput(project, "default", "/auth account-2", authManager), false);
 
-  const settings = await readSupervisorSettings(project, "default");
+  const settings = await readSessionSettings(project, "default");
   assert.equal(settings.model, "gpt-5.5");
   assert.equal(settings.reasoningEffort, "xhigh");
   assert.equal(settings.pendingAuthName, null);
@@ -103,11 +103,11 @@ test("attach slash auth queues next-turn switch while a run is active", async ()
       return join(project, "auth", name);
     },
   } as unknown as CodexAuthManager;
-  await saveSupervisorRuntime(project, { status: "running" }, "default");
+  await saveRuntimeRecord(project, { status: "running" }, "default");
 
   assert.equal(await handleAttachInput(project, "default", "/auth account-2", authManager), false);
 
-  const settings = await readSupervisorSettings(project, "default");
+  const settings = await readSessionSettings(project, "default");
   assert.equal(settings.pendingAuthName, "account-2");
   assert.deepEqual(usedAccounts, []);
 });
@@ -404,14 +404,14 @@ test("old scheduler preferences cannot override native session navigation",async
   const project=await mkdtemp(join(tmpdir(),"supercodex-native-settings-"));
   await mkdir(join(project,".supercodex","runtime"),{recursive:true});
   await writeFile(join(project,".supercodex","runtime","settings.json"),JSON.stringify({model:"native-model",reasoningEffort:"high",forceFreshNext:true,paused:true,cycle:99}));
-  assert.deepEqual(await readSupervisorSettings(project),{model:"native-model",reasoningEffort:"high"});
+  assert.deepEqual(await readSessionSettings(project),{model:"native-model",reasoningEffort:"high"});
 });
 
 
 test("native thread directory follows pagination and does not add stale local threads",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-thread-directory-"));
-  await saveSupervisorRuntime(project,{thread_id:"archived-or-absent",status:"running"},"old-run");
-  await saveSupervisorRuntime(project,{thread_id:"native-a",status:"running"},"existing-run");
+  await saveRuntimeRecord(project,{thread_id:"archived-or-absent",status:"running"},"old-run");
+  await saveRuntimeRecord(project,{thread_id:"native-a",status:"running"},"existing-run");
   const calls:unknown[]=[];
   const rows=await listNativeThreadSessions(project,async(method,params)=>{
     calls.push([method,params]);

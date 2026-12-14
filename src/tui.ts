@@ -20,17 +20,17 @@ import {
   type InteractionRecord,
 } from "./interactions.js";
 import {
-  copySupervisorSessionPreferences,
+  copySessionPreferences,
   parseApprovalPolicy,
   parsePermissionSetting,
   parseReasoningEffort,
   parseSandboxMode,
-  patchSupervisorSettings,
-  readSupervisorSettings,
+  patchSessionSettings,
+  readSessionSettings,
   sanitizeRunId,
 } from "./settings.js";
 import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload } from "./run-sessions.js";
-import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
+import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
 import { canonicalSlashCommandName, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
@@ -84,7 +84,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
 
   const interval = setInterval(() => {
     void (async () => {
-      const runtime = await loadSupervisorRuntime(project, activeRunId);
+      const runtime = await loadRuntimeRecord(project, activeRunId);
       currentEventLog = typeof runtime.eventLogPath === "string" ? runtime.eventLogPath : currentEventLog;
       currentStderrLog = typeof runtime.stderrPath === "string" ? runtime.stderrPath : currentStderrLog;
       if (currentEventLog) {
@@ -135,7 +135,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
-          await copySupervisorSessionPreferences(project, previousRunId, activeRunId);
+          await copySessionPreferences(project, previousRunId, activeRunId);
           console.log(`[supercodex] new session ${activeRunId}.`);
           if (!newRequest.trim()) {
             continue;
@@ -185,7 +185,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           continue;
         }
       }
-      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { supervisorRunning: Boolean(sessionTask) });
+      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { sessionRunning: Boolean(sessionTask) });
       if (shouldExit) {
         return 0;
       }
@@ -294,7 +294,7 @@ export async function handleAttachInput(
   runIdInput: string | null | undefined,
   rawLine: string,
   authManager: CodexAuthManager,
-  options: { supervisorRunning?: boolean } = {},
+  options: { sessionRunning?: boolean } = {},
 ): Promise<boolean> {
   const project = resolve(projectInput);
   const runId = sanitizeRunId(runIdInput);
@@ -364,18 +364,18 @@ export async function handleAttachInput(
       return false;
     case "model":
       if (!arg) {
-        console.log(JSON.stringify(await readSupervisorSettings(project, runId), null, 2));
+        console.log(JSON.stringify(await readSessionSettings(project, runId), null, 2));
         return false;
       }
-      await patchSupervisorSettings(project, { model: arg }, runId);
+      await patchSessionSettings(project, { model: arg }, runId);
       console.log(`[supercodex] model set for next turn: ${arg}`);
       return false;
     case "reasoning":
       if (!arg) {
-        console.log(JSON.stringify(await readSupervisorSettings(project, runId), null, 2));
+        console.log(JSON.stringify(await readSessionSettings(project, runId), null, 2));
         return false;
       }
-      await patchSupervisorSettings(project, { reasoningEffort: parseReasoningEffort(arg) }, runId);
+      await patchSessionSettings(project, { reasoningEffort: parseReasoningEffort(arg) }, runId);
       console.log(`[supercodex] reasoning set for next turn: ${arg}`);
       return false;
     case "auth":
@@ -383,45 +383,45 @@ export async function handleAttachInput(
         console.log(JSON.stringify({ accounts: await authManager.listAccounts(), active: await authManager.activeAccount() }, null, 2));
         return false;
       }
-      if (await shouldApplyAuthImmediately(project, runId, Boolean(options.supervisorRunning))) {
+      if (await shouldApplyAuthImmediately(project, runId, Boolean(options.sessionRunning))) {
         await authManager.useAccount(arg);
-        await patchSupervisorSettings(project, { pendingAuthName: null }, runId);
+        await patchSessionSettings(project, { pendingAuthName: null }, runId);
         console.log(`[supercodex] auth switched immediately: ${await authManager.activeAccount()}`);
         return false;
       }
-      await patchSupervisorSettings(project, { pendingAuthName: arg }, runId);
+      await patchSessionSettings(project, { pendingAuthName: arg }, runId);
       console.log(`[supercodex] auth set for next turn: ${arg}`);
       return false;
     case "permissions":
     case "permission":
     case "perms":
       if (!arg) {
-        console.log(formatPermissionsHelp(await readSupervisorSettings(project, runId)));
+        console.log(formatPermissionsHelp(await readSessionSettings(project, runId)));
         return false;
       }
       {
-        const next = await patchSupervisorSettings(project, parsePermissionSetting(arg), runId);
+        const next = await patchSessionSettings(project, parsePermissionSetting(arg), runId);
         console.log(`[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? "native default"} approval=${next.approvalPolicy ?? "native default"}`);
       }
       return false;
     case "sandbox":
       if (!arg) {
-        console.log(formatPermissionsHelp(await readSupervisorSettings(project, runId)));
+        console.log(formatPermissionsHelp(await readSessionSettings(project, runId)));
         return false;
       }
       {
-        const next = await patchSupervisorSettings(project, { sandbox: parseSandboxMode(arg) }, runId);
+        const next = await patchSessionSettings(project, { sandbox: parseSandboxMode(arg) }, runId);
         console.log(`[supercodex] sandbox set for next turn: ${next.sandbox}`);
       }
       return false;
     case "approval":
     case "ask-for-approval":
       if (!arg) {
-        console.log(formatPermissionsHelp(await readSupervisorSettings(project, runId)));
+        console.log(formatPermissionsHelp(await readSessionSettings(project, runId)));
         return false;
       }
       {
-        const next = await patchSupervisorSettings(project, { approvalPolicy: parseApprovalPolicy(arg) }, runId);
+        const next = await patchSessionSettings(project, { approvalPolicy: parseApprovalPolicy(arg) }, runId);
         console.log(`[supercodex] approval set for next turn: ${next.approvalPolicy}`);
       }
       return false;
@@ -431,13 +431,13 @@ export async function handleAttachInput(
       return false;
     }
     case "pause":
-      if(!options.supervisorRunning) {console.log("No live native session.");return false;}
+      if(!options.sessionRunning) {console.log("No live native session.");return false;}
       await requestPause(project,runId);
       console.log("[supercodex] Native goal pause requested.");
       return false;
     case "resume":
       if (arg === "current" || arg === "--current") {
-        if(!options.supervisorRunning){console.log("No live native session. Send a message to continue.");return false;}
+        if(!options.sessionRunning){console.log("No live native session. Send a message to continue.");return false;}
         await requestResume(project,runId);
         console.log("[supercodex] Native goal resume requested.");
         return false;
@@ -499,8 +499,8 @@ async function printAttachStatus(project: string, runId: string, authManager: Co
     return;
   }
   const snapshot = await loadNativeSessionState(project, runId);
-  const runtime = await loadSupervisorRuntime(project, runId);
-  const settings = await readSupervisorSettings(project, runId);
+  const runtime = snapshot.runtime;
+  const settings = await readSessionSettings(project, runId);
   const effectiveCodexConfig = await readEffectiveCodexConfig(authManager);
   console.log(
     JSON.stringify(
@@ -532,7 +532,7 @@ async function freshIdleStatus(project: string, runId: string, authManager: Code
     runtimeStatus: "idle",
     threadId: null,
     turnId: null,
-    settings: await readSupervisorSettings(project, runId),
+    settings: await readSessionSettings(project, runId),
     effectiveCodexConfig: await readEffectiveCodexConfig(authManager),
     activeAuth: await authManager.activeAccount(),
     auth: {
@@ -597,11 +597,11 @@ function parseSlashCommand(line: string): { command: string; arg: string } {
   return { command: canonicalSlashCommandName(trimmed.slice(0, space)), arg: trimmed.slice(space).trim() };
 }
 
-async function shouldApplyAuthImmediately(project: string, runId: string, supervisorRunning: boolean): Promise<boolean> {
-  if (supervisorRunning) {
+async function shouldApplyAuthImmediately(project: string, runId: string, sessionRunning: boolean): Promise<boolean> {
+  if (sessionRunning) {
     return false;
   }
-  const runtime = await loadSupervisorRuntime(project, runId);
+  const runtime = await loadRuntimeRecord(project, runId);
   return !isActiveRuntimeStatus(runtime.status);
 }
 

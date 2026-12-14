@@ -26,7 +26,7 @@ import {
   type InteractionRecord,
 } from "./interactions.js";
 import {
-  copySupervisorSessionPreferences,
+  copySessionPreferences,
   initializeWorkspaceDraft,
   saveWorkspacePreferences,
   parseApprovalPolicy,
@@ -34,15 +34,15 @@ import {
   parseReasoningEffort,
   persistentEffortPatch,
   parseSandboxMode,
-  patchSupervisorSettings,
-  readSupervisorSettings,
+  patchSessionSettings,
+  readSessionSettings,
   sanitizeRunId,
 } from "./settings.js";
 import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
 import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
 import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { loadNativeSessionState, loadSupervisorRuntime, saveSupervisorSession, saveSupervisorRuntime } from "./workspace.js";
+import { loadNativeSessionState, loadRuntimeRecord, saveSessionRecord, saveRuntimeRecord } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
 import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
@@ -298,7 +298,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
           initialValue={props.inputValue}
           inputId={props.promptInputId}
           onInputReady={props.promptInputReady}
-          supervisorRunning={activity().running}
+          sessionRunning={activity().running}
           commandContext={props.commandContext}
           onPaletteOpen={setPaletteOpen}
           onError={props.onError}
@@ -1112,7 +1112,6 @@ function fakeRunSession(runId: string, threadId: string, classification: string,
     hasSession: true,
     hasRuntime: true,
     threadId,
-    sessionId: threadId,
     turnId: null,
     status: "finished",
     classification,
@@ -1644,8 +1643,8 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     await saveTuiLanguage(project,"en");
     const history=join(project,"history.jsonl");
     await writeFile(history,JSON.stringify({type:"response_item",payload:{type:"message",role:"assistant",content:[{type:"output_text",text:"Saved conversation content"}]}})+"\n","utf8");
-    await saveSupervisorSession(project,{thread_id:"saved-native-thread",nativeSessionPath:history,goal_status:"active"},"saved-run");
-    await saveSupervisorRuntime(project,{status:"running",thread_id:"saved-native-thread",turn_id:"stale-turn"},"saved-run");
+    await saveSessionRecord(project,{thread_id:"saved-native-thread",nativeSessionPath:history,goal_status:"active"},"saved-run");
+    await saveRuntimeRecord(project,{status:"running",thread_id:"saved-native-thread",turn_id:"stale-turn"},"saved-run");
     await requestSteer(project,"OLD pending instruction","saved-run");
     await captureInteractionRequest(project,{id:8,method:"item/commandExecution/requestApproval",params:{command:"old approval",threadId:"saved-native-thread",turnId:"stale-turn"}},"saved-run");
     setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
@@ -1986,7 +1985,7 @@ function OpenTuiRuntime(props: {
   };
   const newTab=async()=>{
     const previous=runId(),next=createFreshRunId();
-    await copySupervisorSessionPreferences(props.project,previous,next);
+    await copySessionPreferences(props.project,previous,next);
     parkCurrent();showTab(next);
     await refresh();return next;
   };
@@ -1999,7 +1998,7 @@ function OpenTuiRuntime(props: {
     await Promise.all(entries.map(async([id,tab])=>{
       const owned=sessionTasks().has(id);
       if(!owned){tab.interactions=[];return;}
-      const [runtime,pending]=await Promise.all([loadSupervisorRuntime(props.project,id),readPendingInteractions(props.project,id)]);
+      const [runtime,pending]=await Promise.all([loadRuntimeRecord(props.project,id),readPendingInteractions(props.project,id)]);
       if(parked.get(id)!==tab||!sessionTasks().has(id))return;
       tab.status={...tab.status,threadId:runtime.thread_id??tab.status.threadId,runtimeStatus:runtime.status??"starting"};
       tab.interactions=pending;
@@ -2060,7 +2059,7 @@ function OpenTuiRuntime(props: {
   const prepareConnection=async()=>{
     if(currentSessionTask()||!sessionTasks().size||!(await props.authManager.listAccounts()).length)return true;
     const others=[...sessionTasks().keys()].filter(id=>id!==runId());
-    const runtimes=await Promise.all(others.map(id=>loadSupervisorRuntime(props.project,id)));
+    const runtimes=await Promise.all(others.map(id=>loadRuntimeRecord(props.project,id)));
     if(runtimes.some(runtime=>runtime.status!=="connected")){
       showToast(t("Shared account connection is busy"),"warning");return false;
     }
@@ -2076,7 +2075,7 @@ function OpenTuiRuntime(props: {
     if(next)showTab(next,parked.get(next));
     else{
       const fresh=createFreshRunId();
-      await copySupervisorSessionPreferences(props.project,id,fresh);
+      await copySessionPreferences(props.project,id,fresh);
       showTab(fresh);
     }
     await refresh();
@@ -2107,7 +2106,7 @@ function OpenTuiRuntime(props: {
     const pending = owned?await readPendingInteractions(props.project,run):[];
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
-    const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
+    const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSessionSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
     if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(currentSessionTask())))return;
     if(!catalog.currentScope()||observedAccount!==account){
       const changed=observedAccount!==undefined&&observedAccount!==account;
@@ -2229,11 +2228,11 @@ function OpenTuiRuntime(props: {
     if(!activeRunIsResume()||currentSessionTask())return;
     const previous=runId();
     const {session,runtime}=await loadNativeSessionState(props.project,previous);
-    const thread=firstString(session.thread_id,runtime.thread_id,session.session_id);
+    const thread=firstString(session.thread_id,runtime.thread_id);
     if(!thread)throw Error(t("Open a saved session first."));
     const next=createFreshRunId();
-    await copySupervisorSessionPreferences(props.project,previous,next);
-    await saveSupervisorSession(props.project,{thread_id:thread,session_id:thread,
+    await copySessionPreferences(props.project,previous,next);
+    await saveSessionRecord(props.project,{thread_id:thread,
       nativeSessionPath:firstString(session.nativeSessionPath,runtime.nativeSessionPath),
       lastEventLog:nativeHistoryLoaded?null:firstString(runtime.eventLogPath,session.lastEventLog),
       lastStderrLog:nativeHistoryLoaded?null:firstString(runtime.stderrPath,session.lastStderrLog),
@@ -2600,7 +2599,7 @@ function OpenTuiRuntime(props: {
       await catalog.cancel();
       if(!currentSessionTask()&&sessionTasks().size){
         const owners=[...sessionTasks().keys()];
-        const runtimes=await Promise.all(owners.map(id=>loadSupervisorRuntime(props.project,id)));
+        const runtimes=await Promise.all(owners.map(id=>loadRuntimeRecord(props.project,id)));
         if(runtimes.some(runtime=>runtime.status!=="connected"))throw Error(t("Shared account connection is busy"));
         await Promise.all(owners.map(closeConnection));
       }
@@ -2635,7 +2634,7 @@ function OpenTuiRuntime(props: {
       notify:(message,variant)=>showToast(message,variant??"success"),
       exitSession,
     });
-    if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSupervisorSettings(props.project,runId()));
+    if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSessionSettings(props.project,runId()));
     await refresh();
 
   };
@@ -2761,7 +2760,7 @@ async function handleOpenTuiCommand(input: {
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.interactions.map(summarizeOpenTuiInteraction), null, 2));
       return;
     case "events": {
-      const runtime=await loadSupervisorRuntime(input.project,input.runId);
+      const runtime=await loadRuntimeRecord(input.project,input.runId);
       if(typeof runtime.eventLogPath!=="string")throw Error(t("No native event log in this session."));
       appendLocal(input.transcript,input.publishTranscript,JSON.stringify(await recentNativeEvents(runtime.eventLogPath,parsed.arg),null,2));
       return;
@@ -2813,7 +2812,7 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       const plan=modelPreference(parsed.arg,input.nativeModels??[],readReasoningFromStatus(input.status));
-      await patchSupervisorSettings(input.project,plan.patch,input.runId);
+      await patchSessionSettings(input.project,plan.patch,input.runId);
       feedback((plan.patch.model===null?t("Model override cleared"):t("Model set for next turn")+": "+plan.patch.model)+(plan.adjustedEffort?" · "+t("Reasoning adjusted")+": "+(plan.patch.reasoningEffort??t("default")):""));
       return;
     case "reasoning":
@@ -2822,14 +2821,14 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       {
-        const settings = await readSupervisorSettings(input.project, input.runId);
+        const settings = await readSessionSettings(input.project, input.runId);
         const plan=effortPreference(parsed.arg,findNativeModel(input.nativeModels??[],readModelFromStatus(input.status)),settings,readReasoningFromStatus(input.status));
-        await patchSupervisorSettings(input.project,plan.patch,input.runId);
+        await patchSessionSettings(input.project,plan.patch,input.runId);
         feedback((plan.patch.reasoningEffort===null?t("Reasoning override cleared"):t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",plan.patch.reasoningEffort??"default")));
       }
       return;
     case "persistent": {
-      const settings = await readSupervisorSettings(input.project, input.runId);
+      const settings = await readSessionSettings(input.project, input.runId);
       const current = settings.reasoningEffort ?? readReasoningFromStatus(input.status);
       if (!parsed.arg || parsed.arg === "status") {
         appendLocal(input.transcript, input.publishTranscript, "Native persistent mode for next turn: " + (current === "persistent" ? "on" : "off"));
@@ -2842,12 +2841,12 @@ async function handleOpenTuiCommand(input: {
       if(parsed.arg==="off"&&model&&(!patch.reasoningEffort||!model.efforts.some(e=>e.id===patch.reasoningEffort))){
         patch.reasoningEffort=model.efforts.find(e=>e.id===model.defaultReasoningEffort&&e.id!=="persistent")?.id??model.efforts.find(e=>e.id!=="persistent")?.id??null;
       }
-      const next=await patchSupervisorSettings(input.project,patch,input.runId);
+      const next=await patchSessionSettings(input.project,patch,input.runId);
       feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",next.reasoningEffort??"default"));
       return;
     }
     case "route": {
-      const settings = await readSupervisorSettings(input.project, input.runId);
+      const settings = await readSessionSettings(input.project, input.runId);
       if (!parsed.arg || parsed.arg === "status") {
         const eligible = await input.authManager.eligibleAccounts();
         const accounts = await input.authManager.listAccounts();
@@ -2855,7 +2854,7 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /route on|off|status");
-      await patchSupervisorSettings(input.project, { autoRoute: parsed.arg === "on" }, input.runId);
+      await patchSessionSettings(input.project, { autoRoute: parsed.arg === "on" }, input.runId);
       feedback(t("Account routing")+": "+t(parsed.arg));
       return;
     }
@@ -2871,11 +2870,11 @@ async function handleOpenTuiCommand(input: {
       }
       if (shouldApplyAuthImmediately(input.currentSessionTask, input.status)) {
         await input.authManager.useAccount(parsed.arg);
-        await patchSupervisorSettings(input.project, { pendingAuthName: null }, input.runId);
+        await patchSessionSettings(input.project, { pendingAuthName: null }, input.runId);
         feedback(t("Account switched")+": "+(await input.authManager.activeAccount()));
         return;
       }
-      await patchSupervisorSettings(input.project, { pendingAuthName: parsed.arg }, input.runId);
+      await patchSessionSettings(input.project, { pendingAuthName: parsed.arg }, input.runId);
       feedback(t("Account queued for next turn")+": "+parsed.arg);
       return;
     }
@@ -2891,7 +2890,7 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       {
-        const next = await patchSupervisorSettings(input.project, parsePermissionSetting(parsed.arg), input.runId);
+        const next = await patchSessionSettings(input.project, parsePermissionSetting(parsed.arg), input.runId);
         feedback(t("Permissions saved for next turn"));
       }
       return;
@@ -2905,7 +2904,7 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       {
-        const next = await patchSupervisorSettings(input.project, { sandbox: parseSandboxMode(parsed.arg) }, input.runId);
+        const next = await patchSessionSettings(input.project, { sandbox: parseSandboxMode(parsed.arg) }, input.runId);
         feedback(t("Sandbox saved for next turn")+": "+next.sandbox);
       }
       return;
@@ -2920,7 +2919,7 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       {
-        const next = await patchSupervisorSettings(input.project, { approvalPolicy: parseApprovalPolicy(parsed.arg) }, input.runId);
+        const next = await patchSessionSettings(input.project, { approvalPolicy: parseApprovalPolicy(parsed.arg) }, input.runId);
         feedback(t("Approval saved for next turn")+": "+next.approvalPolicy);
       }
       return;
@@ -3012,7 +3011,7 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
       label: brief(session.name||session.preview||session.runId,48),
       preview: session.preview??session.runId,
       description:formatSessionUpdated(session.updatedAt,session.mtimeMs),
-      searchText:[session.runId,session.threadId,session.sessionId,session.name,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
+      searchText:[session.runId,session.threadId,session.name,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
     })),...(allowNew?[{id:"__new_tab__",label:"+ "+ "New session",description:"Open a blank tab"}]:[])],
     emptyMessage: "No saved Codex/SuperCodex sessions were found for this project.",
     footerText: "Type filter · Up/Down select · Enter load · Esc close",

@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "./fs-utils.js";
-import { supervisorDataRoot } from "./settings.js";
+import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 import { redactNativeValue } from "./native-events.js";
 
@@ -26,7 +26,7 @@ export interface NativeRpcResult {
   error?: string;
 }
 function resultsDir(project: string, runId?: string | null): string {
-  return join(supervisorDataRoot(project, runId), "rpc-results");
+  return join(supercodexDataRoot(project, runId), "rpc-results");
 }
 export async function saveNativeRpcResult(project: string, runId: string | null | undefined, result: NativeRpcResult): Promise<void> {
   await writeJsonAtomic(join(resultsDir(project, runId), result.id + ".json"), redactNativeValue(result));

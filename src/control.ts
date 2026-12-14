@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
 import {
   parseReasoningEffort,
-  supervisorDataRoot,
-  type SupervisorSettingsPatch,
+  supercodexDataRoot,
+  type SessionSettingsPatch,
 } from "./settings.js";
 import type { JsonObject, ReasoningEffort } from "./types.js";
 
@@ -21,7 +21,7 @@ export interface ControlRequest extends JsonObject {
   action: ControlAction;
   status: ControlStatus;
   message?: string;
-  settings?: SupervisorSettingsPatch;
+  settings?: SessionSettingsPatch;
   authName?: string;
   rpcMethod?: string;
   rpcParams?: JsonObject;
@@ -32,11 +32,11 @@ export interface ControlRequest extends JsonObject {
 }
 
 export function controlPath(project: string): string {
-  return join(supervisorDataRoot(project), legacyControlFile);
+  return join(supercodexDataRoot(project), legacyControlFile);
 }
 
 export function controlQueueRoot(project: string, runId?: string | null): string {
-  return join(supervisorDataRoot(project, runId), "control");
+  return join(supercodexDataRoot(project, runId), "control");
 }
 
 export function controlPendingDir(project: string, runId?: string | null): string {
@@ -76,7 +76,7 @@ export async function requestSettings(
   settings: { model?: string | null; reasoningEffort?: string | ReasoningEffort | null },
   runId?: string | null,
 ): Promise<ControlRequest> {
-  const patch: SupervisorSettingsPatch = {};
+  const patch: SessionSettingsPatch = {};
   if ("model" in settings) {
     patch.model = typeof settings.model === "string" ? settings.model.trim() || null : null;
   }

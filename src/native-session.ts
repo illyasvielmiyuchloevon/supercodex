@@ -4,16 +4,16 @@ import { defaultAppServerOptions, AppServerRunner, applySessionSettings, type Ap
 import { markControlHandled, readPendingControls } from "./control.js";
 import {
   ensureSupercodexGitignore,
-  loadRecoverableSupervisorSession,
+  loadNativeSessionState,
   recordProgress,
-  saveSupervisorSession,
+  saveSessionRecord,
 } from "./workspace.js";
 import {
   consumePendingAuthName,
-  patchSupervisorSettings,
-  readSupervisorSettings,
+  patchSessionSettings,
+  readSessionSettings,
   sanitizeRunId,
-  type SupervisorRuntimeSettings,
+  type SessionSettings,
 } from "./settings.js";
 import type { CodexRunResult } from "./types.js";
 import { runWithAccountRouting } from "./account-router.js";
@@ -119,7 +119,7 @@ export class NativeSession {
     const runId = sanitizeRunId(this.config.runId);
     await ensureSupercodexGitignore(project);
     const pending = await this.handleQueuedControlsBeforeTurn(project, runId);
-    const saved = await loadRecoverableSupervisorSession(project, runId);
+    const { session: saved } = await loadNativeSessionState(project, runId);
     const initialPrompt = this.config.initialPrompt.trim();
     const storedThreadId = resumableThreadId(saved);
     const prompt = pending?.trim() || (this.config.goalMode && initialPrompt ? "/goal " + initialPrompt : initialPrompt);
@@ -130,7 +130,7 @@ export class NativeSession {
       return 0;
     }
     await this.applyPendingAuth(project, runId);
-    const settings = await readSupervisorSettings(project, runId);
+    const settings = await readSessionSettings(project, runId);
     const options = applySessionSettings(this.config.appServerOptions, settings);
     const manager = this.config.dryRun ? null : this.config.authManager ?? null;
     const backend = manager && (await manager.listAccounts()).length > 0 ? manager : null;
@@ -144,15 +144,14 @@ export class NativeSession {
         keepAlive: Boolean(this.config.keepAlive) && !prompt.startsWith("/clarify "),
       }, async attempt => this.createRunner(options).run({
         ...attempt, project, runId,
-      }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,
+      }), async () => (await readSessionSettings(project, runId)).autoRoute !== false,
       async (from,to) => {
         await recordProgress(project,"account-route","Account route: " + from + " -> " + to + "; reconnecting native thread");
         if (this.config.sessionConsole) console.log("[supercodex] account route: " + from + " -> " + to);
       });
     } finally { await release?.(); }
-    await saveSupervisorSession(project, {
+    await saveSessionRecord(project, {
       thread_id: result.threadId ?? threadId ?? null,
-      session_id: result.threadId ?? threadId ?? null,
       nativeSessionPath: result.threadId===threadId?saved.nativeSessionPath:undefined,
       turn_id: result.turnId ?? null,
       goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : saved.goal_objective,
@@ -199,12 +198,12 @@ export class NativeSession {
         continue;
       }
       if (pending.action === "set_settings" && typeof pending.settings === "object" && pending.settings !== null) {
-        await patchSupervisorSettings(project, pending.settings as SupervisorRuntimeSettings, runId);
+        await patchSessionSettings(project, pending.settings as SessionSettings, runId);
         await markControlHandled(project, pending, runId);
         continue;
       }
       if (pending.action === "auth_use" && typeof pending.authName === "string" && pending.authName.trim()) {
-        await patchSupervisorSettings(project, { pendingAuthName: pending.authName.trim() }, runId);
+        await patchSessionSettings(project, { pendingAuthName: pending.authName.trim() }, runId);
         await markControlHandled(project, pending, runId);
         continue;
       }
@@ -223,7 +222,7 @@ export function resumableThreadId(sessionState: Record<string, unknown>): string
   if (sessionState.dryRun) {
     return null;
   }
-  const candidate = typeof sessionState.thread_id === "string" ? sessionState.thread_id : typeof sessionState.session_id === "string" ? sessionState.session_id : null;
+  const candidate = typeof sessionState.thread_id === "string" ? sessionState.thread_id : null;
   return candidate?.trim() ? candidate : null;
 }
 

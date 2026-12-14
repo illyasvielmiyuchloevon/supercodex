@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AppServerClient, AppServerRunner, defaultAppServerOptions, applySessionSettings, GoalTurnJournal, ensureNativeGoal, findNativeGoal, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
 import { requestSteer } from "../src/control.js";
-import { patchSupervisorSettings } from "../src/settings.js";
+import { patchSessionSettings } from "../src/settings.js";
 
 test("classifyAppServerFailure maps structured Codex errors", () => {
   assert.equal(classifyAppServerFailure({ codexErrorInfo: "usageLimitExceeded" }), "usage_limit");
@@ -564,11 +564,11 @@ test("clearing a native permission override never revives a stale explicit optio
   const runner = new AppServerRunner(options) as unknown as {
     nextTurnOverrides(project: string, runId?: string | null, clarify?: boolean): Promise<Record<string, unknown>>;
   };
-  await patchSupervisorSettings(project, { sandbox: null });
+  await patchSessionSettings(project, { sandbox: null });
   const partial = await runner.nextTurnOverrides(project);
   assert.equal(partial.sandboxPolicy, undefined);
   assert.equal(partial.approvalPolicy, "on-request");
-  await patchSupervisorSettings(project, { approvalPolicy: null });
+  await patchSessionSettings(project, { approvalPolicy: null });
   assert.deepEqual(await runner.nextTurnOverrides(project), {});
   assert.deepEqual(await runner.nextTurnOverrides(project, undefined, true), {
     sandboxPolicy: { type: "readOnly", networkAccess: false },

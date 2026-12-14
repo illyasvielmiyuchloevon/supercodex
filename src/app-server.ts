@@ -18,9 +18,9 @@ import {
 } from "./interactions.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
-import { patchSupervisorSettings, readSupervisorSettings, type SupervisorRuntimeSettings } from "./settings.js";
+import { patchSessionSettings, readSessionSettings, type SessionSettings } from "./settings.js";
 import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, ReasoningEffort } from "./types.js";
-import { saveSupervisorRuntime } from "./workspace.js";
+import { saveRuntimeRecord } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
 import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
 import { loadNativeModels, saveNativeModels, type NativeModel } from "./native-models.js";
@@ -56,7 +56,7 @@ export const defaultAppServerOptions: AppServerOptions = {
 };
 
 /** Unset permission fields are inherited independently from Codex. */
-export function applySessionSettings(options: AppServerOptions, settings: SupervisorRuntimeSettings): AppServerOptions {
+export function applySessionSettings(options: AppServerOptions, settings: SessionSettings): AppServerOptions {
   return {
     ...options,
     model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
@@ -407,7 +407,7 @@ export class AppServerRunner {
 
     try {
       await expireInteractionRequests(project, input.runId);
-      await saveSupervisorRuntime(
+      await saveRuntimeRecord(
         project,
         {
           status: "starting",
@@ -492,7 +492,7 @@ export class AppServerRunner {
       nativeInfo.setRoot(activeThreadId);
       await infoWrite;
       await saveNativeSessionInfo(project,input.runId,nativeInfo.snapshot());
-      await saveSupervisorRuntime(
+      await saveRuntimeRecord(
         project,
         {
           status: "thread-started",
@@ -523,7 +523,7 @@ export class AppServerRunner {
         const saveRunning = async (turnId: string) => {
           activeTurnId = turnId;
           seen.add(turnId);
-          await saveSupervisorRuntime(project, {
+          await saveRuntimeRecord(project, {
             status: "running", thread_id: activeThreadId, turn_id: turnId,
             eventLogPath, stderrPath, promptPath, command: formatCommand(command),
             startedAt: nowIso(),
@@ -616,7 +616,7 @@ export class AppServerRunner {
         if (!input.keepAlive || input.clarify || completion.closeSession === true ||
             !["success", "operator_interrupt", "goal_paused", "goal_blocked", "goal_budgetLimited"].includes(classification)) break;
         activeTurnId = null;
-        await saveSupervisorRuntime(project, {
+        await saveRuntimeRecord(project, {
           status: "connected", classification, goal_status: goalStatus,
           thread_id: activeThreadId, turn_id: null, eventLogPath, stderrPath, promptPath,
           command: formatCommand(command),
@@ -648,7 +648,7 @@ export class AppServerRunner {
       }
       returnCode = classification === "session_not_found" ? 2 : 1;
     } finally {
-      await saveSupervisorRuntime(
+      await saveRuntimeRecord(
         project,
         {
           status: "finished",
@@ -806,7 +806,7 @@ export class AppServerRunner {
   }
 
   private async nextTurnOverrides(project: string, runId?: string | null, clarify=false): Promise<JsonObject> {
-    const settings = await readSupervisorSettings(project, runId);
+    const settings = await readSessionSettings(project, runId);
     // null clears SuperCodex's override; omitted fields inherit the native thread.
     const effort = settings.reasoningEffort===null?undefined:settings.reasoningEffort??this.options.reasoningEffort;
     const model = settings.model===null?undefined:settings.model??this.options.model;
@@ -851,16 +851,16 @@ export class AppServerRunner {
           await markControlHandled(project,pending,runId);continue;
         }
         if (pending.action === "set_settings" && isPlainObject(pending.settings)) {
-          await patchSupervisorSettings(project,pending.settings,runId);
+          await patchSessionSettings(project,pending.settings,runId);
         }
         if (pending.action === "auth_use" && pending.authName) {
-          await patchSupervisorSettings(project,{pendingAuthName:pending.authName},runId);
+          await patchSessionSettings(project,{pendingAuthName:pending.authName},runId);
         }
         await markControlHandled(project,pending,runId);
       }
-      const settings = await readSupervisorSettings(project,runId);
+      const settings = await readSessionSettings(project,runId);
       if (settings.pendingAuthName) {
-        await patchSupervisorSettings(project,{pendingAuthName:null},runId);
+        await patchSessionSettings(project,{pendingAuthName:null},runId);
         return {kind:"auth",name:settings.pendingAuthName};
       }
       // A native review, tool invocation or automatic continuation may start
@@ -968,7 +968,7 @@ export class AppServerRunner {
           return { turn: { id: input.turnId, status: "interrupted" }, closeSession: observed.action === "close_session" };
         }
         if (observed.action === "set_settings" && isPlainObject(observed.settings)) {
-          await patchSupervisorSettings(input.project, observed.settings, input.runId);
+          await patchSessionSettings(input.project, observed.settings, input.runId);
           await markControlHandled(input.project, pending, input.runId);
           if (this.options.streamConsole) {
             console.log("[supercodex] settings updated; they will apply on the next Codex turn.");
@@ -976,7 +976,7 @@ export class AppServerRunner {
           continue;
         }
         if (observed.action === "auth_use" && typeof observed.authName === "string" && observed.authName.trim()) {
-          await patchSupervisorSettings(input.project, { pendingAuthName: observed.authName.trim() }, input.runId);
+          await patchSessionSettings(input.project, { pendingAuthName: observed.authName.trim() }, input.runId);
           await markControlHandled(input.project, pending, input.runId);
           if (this.options.streamConsole) {
             console.log(`[supercodex] auth switch queued for next Codex turn: ${observed.authName.trim()}`);

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "./fs-utils.js";
-import { supervisorDataRoot } from "./settings.js";
+import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 
 export interface NativeModel {
@@ -57,7 +57,7 @@ export async function loadNativeModels(client:{request(method:string,params?:unk
   }
   return normalizeNativeModels([...models.values()]);
 }
-function path(project:string,runId?:string|null){return join(supervisorDataRoot(project,runId),"native-models.json");}
+function path(project:string,runId?:string|null){return join(supercodexDataRoot(project,runId),"native-models.json");}
 export interface NativeModelRecord {scope:string;fetchedAt:number;models:NativeModel[]}
 export async function readNativeModelRecord(project:string,runId?:string|null):Promise<NativeModelRecord|null>{
   const value=await readJson<unknown>(path(project,runId),null);
