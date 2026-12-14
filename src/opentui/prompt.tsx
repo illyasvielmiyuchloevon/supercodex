@@ -71,13 +71,15 @@ export function AgentPrompt(props: {
   const [pasteSummaries, setPasteSummaries] = createSignal<PasteSummary[]>([]);
   const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(),value().length,locale(),props.commandContext));
   createEffect(()=>props.onPaletteOpen?.(suggestions().length>0));
-  let submitting=false;
+  // Suppress duplicate dispatch from one physical key event only. The runtime
+  // serializes asynchronous operations; a subsequent user Enter must not vanish.
+  let dispatching=false;
+  const beginDispatch=()=>{if(dispatching)return false;dispatching=true;queueMicrotask(()=>{dispatching=false;});return true;};
 
   createEffect(()=>{props.runId;void refreshPromptState();});
 
   const submit = async () => {
-    if (!input||submitting) return;
-    submitting=true;
+    if (!input||!beginDispatch()) return;
     try{
     const palette = suggestions();
     if (palette.length > 0) {
@@ -85,6 +87,8 @@ export function AgentPrompt(props: {
       return;
     }
     const raw = expandPrompt(input.plainText);
+    if(!raw)return;
+    const submittedRun=props.runId;
     input.clear();
     setValue("");
     setSelection(0);
@@ -92,11 +96,11 @@ export function AgentPrompt(props: {
     const historyUpdate = props.recordHistory === false ? Promise.resolve(null) : appendPromptHistory(props.project, raw, props.runId).catch(() => null);
     await props.onSubmit?.(raw, input);
     const nextHistory = await historyUpdate;
-    if (nextHistory) {
+    if (nextHistory&&submittedRun===props.runId) {
       setHistory(nextHistory);
       setHistoryIndex(nextHistory.length);
     }
-    }catch(error){props.onError?.(error);}finally{submitting=false;}
+    }catch(error){props.onError?.(error);}
   };
 
   const chooseCommand = async (suggestion: SlashCommandSuggestion, shouldSubmit: boolean) => {
@@ -158,7 +162,7 @@ export function AgentPrompt(props: {
       const suggestion = palette[Number(event.name) - 1];
       if (suggestion) {
         event.preventDefault();event.stopPropagation();
-        if(!submitting){submitting=true;try{await chooseCommand(suggestion,true);}catch(error){props.onError?.(error);}finally{submitting=false;}}
+        if(beginDispatch())await chooseCommand(suggestion,true);
       }
       return;
     }

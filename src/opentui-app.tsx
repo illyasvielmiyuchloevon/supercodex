@@ -1925,6 +1925,12 @@ function OpenTuiRuntime(props: {
     } catch (error) { appendLocal(transcript, publishTranscript, formatError(error)); }
   };
 
+  let inputQueue:Promise<void>=Promise.resolve();
+  const enqueueInput=(operation:()=>void|Promise<void>):Promise<void>=>{
+    const job=inputQueue.then(async()=>{if(!disposed)await operation();});
+    inputQueue=job.catch(()=>{});
+    return job;
+  };
   const chooseCommand = async (suggestion: SlashCommandSuggestion, textarea: TextareaRenderable, submit: boolean) => {
     const text = suggestion.insertText ?? `/${suggestion.name}`;
     if (!submit || suggestion.requiresArgument) {
@@ -1941,7 +1947,7 @@ function OpenTuiRuntime(props: {
     }
     textarea.setText("");
     textarea.getLayoutNode().markDirty();
-    await submitCommand(`/${suggestion.name}`);
+    await enqueueInput(()=>submitCommand(`/${suggestion.name}`));
   };
 
   const resumeSavedRun = async (selectedRunId: string) => {
@@ -2258,18 +2264,18 @@ function OpenTuiRuntime(props: {
       structuredByDefault={true}
       home={props.mode==="managed"&&!activeRunStarted()}
       commandContext={commandContext()}
-      onSettingCommand={command=>void submitCommand(command).catch(error=>showToast(formatError(error),"error"))}
+      onSettingCommand={command=>void enqueueInput(()=>submitCommand(command)).catch(error=>showToast(formatError(error),"error"))}
       onError={error=>showToast(formatError(error),"error")}
-      onShowSessions={()=>submitCommand("/sessions").catch(error=>showToast(formatError(error),"error"))}
-      onShowAgents={()=>submitCommand("/agents").catch(error=>showToast(formatError(error),"error"))}
-      onInspectAgent={id=>submitCommand("/agent "+id).catch(error=>showToast(formatError(error),"error"))}
-      onSubmit={submit}
+      onShowSessions={()=>enqueueInput(()=>submitCommand("/sessions")).catch(error=>showToast(formatError(error),"error"))}
+      onShowAgents={()=>enqueueInput(()=>submitCommand("/agents")).catch(error=>showToast(formatError(error),"error"))}
+      onInspectAgent={id=>enqueueInput(()=>submitCommand("/agent "+id)).catch(error=>showToast(formatError(error),"error"))}
+      onSubmit={value=>enqueueInput(()=>submit(value))}
       onCommandChoice={chooseCommand}
       onInteractionChoice={choose}
       onDialogClose={closeDialog}
       onDialogAction={chooseDialogAction}
       onPickerSelection={setPickerSelection}
-      onPickerChoice={id=>choosePickerOption(id).catch(error=>showToast(formatError(error),"error"))}
+      onPickerChoice={id=>enqueueInput(()=>choosePickerOption(id)).catch(error=>showToast(formatError(error),"error"))}
       onPickerClose={closePicker}
       onSelectionCopied={(copied)=>{if(copied)showToast(t("Copied"),"success");}}
       onStopRequest={requestStop}
