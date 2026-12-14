@@ -38,7 +38,12 @@ export async function catalogScope(project:string,options:AppServerOptions,manag
   }));
   // Unknown keychain/provider identity is not safe for cross-process reuse.
   // Project path, effective config files and executable invocation partition snapshots.
-  const identity=auth?credentialIdentity(auth):null;
+  let identity:string|null=null;
+  if(auth)try{
+    const decoded=JSON.parse(auth.toString("utf8"));
+    if(typeof decoded?.OPENAI_API_KEY==="string"&&decoded.OPENAI_API_KEY||typeof decoded?.tokens?.access_token==="string"&&decoded.tokens.access_token||typeof decoded?.tokens?.id_token==="string"&&decoded.tokens.id_token)
+      identity=credentialIdentity(auth);
+  }catch{/* Unknown identity: memory only. */}
   const scopeKey=hash(JSON.stringify({home:normalizePath(home),project:normalizePath(project),bin:options.codexBin,args:options.codexArgsPrefix??[],
     config:configData,identity,env:envKeys.map(hash),base:env.OPENAI_BASE_URL?hash(env.OPENAI_BASE_URL):null}));
   return {key:scopeKey,persistent:Boolean(identity||envKeys.length)};
@@ -70,6 +75,9 @@ export class WorkspaceModelCatalog {
   private generation=0;
   private flight:{controller:AbortController;promise:Promise<void>}|null=null;
   private stopped=false;
+  private suspended=false;
+  private drain:Promise<void>=Promise.resolve();
+  private scopeSync:Promise<void>|null=null;
   constructor(private readonly project:string,
     private readonly resolveScope:()=>Promise<CatalogScope>,
     private readonly query:(signal:AbortSignal)=>Promise<NativeModel[]>,
@@ -77,7 +85,12 @@ export class WorkspaceModelCatalog {
   snapshot():CatalogView{return this.state;}
   currentScope():CatalogScope|null{return this.scope;}
   private update(next:CatalogView){this.state=next;if(!this.stopped)this.publish(next);}
-  async syncScope():Promise<void>{
+  syncScope():Promise<void>{
+    if(this.scopeSync)return this.scopeSync;
+    const task=this.syncScopeNow().finally(()=>{if(this.scopeSync===task)this.scopeSync=null;});
+    this.scopeSync=task;return task;
+  }
+  private async syncScopeNow():Promise<void>{
     if(this.stopped)return;
     const scope=await this.resolveScope();
     if(this.stopped)return;
@@ -92,7 +105,8 @@ export class WorkspaceModelCatalog {
   }
   async refresh(force=false):Promise<void>{
     await this.syncScope();
-    if(this.stopped||!this.scope)return;
+    await this.drain;
+    if(this.stopped||this.suspended||!this.scope)return;
     if(this.flight)return this.flight.promise;
     if(!force&&(this.state.models.length>0||this.state.failed))return;
     const scope=this.scope;
@@ -132,7 +146,10 @@ export class WorkspaceModelCatalog {
     this.flight=null;
     flight?.controller.abort();
     if(this.state.refreshing)this.update({...this.state,refreshing:false});
-    return flight?.promise??Promise.resolve();
+    if(flight)this.drain=Promise.allSettled([this.drain,flight.promise]).then(()=>{});
+    return this.drain;
   }
+  suspend():Promise<void>{this.suspended=true;return this.cancel();}
+  resume():void{this.suspended=false;}
   close():void{this.stopped=true;void this.cancel();}
 }

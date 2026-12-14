@@ -10,7 +10,9 @@ import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, queryNativeModelCatalog, type AppServerOptions } from "./app-server.js";
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
-import { findNativeModel, readNativeModels, type NativeModel } from "./native-models.js";
+import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
+import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
+import { modelPreference, effortPreference } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
 import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
 import { questionView, questionStep, advanceQuestion, nativeQuestions, type QuestionDraft } from "./native-question-flow.js";
@@ -872,7 +874,7 @@ export async function smokeRenderOpenTuiSecondaryCommandPicker(): Promise<string
       tuiConfig={{ theme: "opencode", themeMode: "dark", resolvedMode: "dark" }}
       status={{ mode: "execution", phase: "execution", settings: { model: "gpt-5.5", reasoningEffort: "medium" }, runtimeStatus: "idle" }}
       interactions={[]}
-      picker={reasoningEffortPicker("medium",fixtureCatalog()[0])}
+      picker={reasoningEffortPicker("medium",fixtureCatalog()[0],{...emptyCatalog(),models:fixtureCatalog(),source:"native"})}
       pickerSelection={2}
     />
   ), { width: 96, height: 30 });
@@ -896,7 +898,7 @@ export async function smokeRenderOpenTuiModelPicker(): Promise<string> {
       tuiConfig={{ theme: "opencode", themeMode: "dark", resolvedMode: "dark" }}
       status={{ mode: "execution", phase: "execution", settings: { model: "gpt-5.5" }, runtimeStatus: "idle" }}
       interactions={[]}
-      picker={modelPicker("gpt-5.5",fixtureCatalog())}
+      picker={modelPicker("gpt-5.5",{...emptyCatalog(),models:fixtureCatalog(),source:"native"})}
       pickerSelection={0}
     />
   ), { width: 96, height: 30 });
@@ -1581,7 +1583,7 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     };
     const down=async()=>{setup!.mockInput.pressArrow("down");await render();};
     const choose=async()=>{setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));await render();};
-    const home=await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"initial native catalog");
+    const home=await wait(f=>f.includes("New session")&&f.includes("Model"),"initial offline workspace");
     await enter("/model");
     const model=await wait(f=>f.includes("Slash commands > /model")&&f.includes("gpt-5.4-mini"),"model picker");
     await down();await choose();
@@ -1626,7 +1628,7 @@ function OpenTuiRuntime(props: {
   authManager: CodexAuthManager;
   appServerOptions: AppServerOptions;
   onExit: () => void | Promise<void>;
-  catalogLoader?:()=>Promise<NativeModel[]>;
+  catalogLoader?:(signal?:AbortSignal)=>Promise<NativeModel[]>;
   onPromptReady?:(input:TextareaRenderable)=>void;
   sessionRunner?:(input:Parameters<typeof startSupervisor>[0])=>Promise<number>;
 }) {
@@ -1644,10 +1646,16 @@ function OpenTuiRuntime(props: {
   const locale=()=>selectedLanguage()?resolveTuiLocale(selectedLanguage()!):tuiConfig().locale??"en";
   const t=(source:string)=>tr(locale(),source);
   const [interactions, setInteractions] = createSignal<InteractionRecord[]>([]);
-  const [nativeModels,setNativeModels]=createSignal<NativeModel[]>([]);
-  const [catalogState,setCatalogState]=createSignal<"idle"|"loading"|"ready"|"error">("idle");
-  let catalogProbe:Promise<void>|null=null;
-  let catalogAccount:string|null|undefined;
+  const [catalogView,setCatalogView]=createSignal<CatalogView>(emptyCatalog());
+  const nativeModels=()=>catalogView().models;
+  const catalog=new WorkspaceModelCatalog(props.project,
+    ()=>catalogScope(props.project,props.appServerOptions,props.authManager),
+    signal=>props.catalogLoader?props.catalogLoader(signal):queryNativeModelCatalog(props.project,props.appServerOptions,props.authManager,signal),
+    view=>{
+      setCatalogView(view);
+      setStatus(old=>({...old,catalogDefault:view.models.find(m=>m.isDefault)?.model??null,catalogDefaultEffort:findNativeModel(view.models,firstString(isObject(old.settings)?old.settings.model:null,isObject(old.effectiveCodexConfig)?old.effectiveCodexConfig.model:null))?.defaultReasoningEffort??null,catalogSource:view.source}));
+      refreshCatalogPicker();
+    });
   let disposed=false;
   let draftReady:Promise<void>=Promise.resolve();
   const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
@@ -1657,8 +1665,8 @@ function OpenTuiRuntime(props: {
   const [supervisorTask, setSupervisorTask] = createSignal<Promise<number> | null>(null);
   const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(supervisorTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus)&&status().runtimeStatus!=="connected",goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
   const launchSession=(input:Parameters<typeof startSupervisor>[0])=>{
-    const pending=catalogProbe;
-    return (async()=>{await pending;return (props.sessionRunner??startSupervisor)({...input,clearTask:()=>{}});})().finally(()=>input.clearTask());
+    const pending=catalog.suspend();
+    return (async()=>{await pending;return (props.sessionRunner??startSupervisor)({...input,clearTask:()=>{}});})().finally(()=>{catalog.resume();input.clearTask();});
   };
   const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
@@ -1722,10 +1730,10 @@ function OpenTuiRuntime(props: {
     const pending = owned?await readPendingInteractions(props.project,run):[];
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
-    const [settings,effective,account,models,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModels(props.project,run):Promise.resolve([]),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
+    await catalog.syncScope();
+    const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
     if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(supervisorTask())))return;
-    if(owned&&models.length){setNativeModels(models);setCatalogState("ready");catalogAccount=account;}
-    if(catalogAccount!==undefined&&catalogAccount!==account&&!owned){setNativeModels([]);setCatalogState("idle");catalogAccount=account;}
+    if(owned)catalog.observe(modelRecord);
     setNativeAgents(info.agents ?? []);
     setInteractions(pending);
     for (const question of pending) {
@@ -1754,6 +1762,7 @@ function OpenTuiRuntime(props: {
       tuiConfig: currentTuiConfig,
       effectiveCodexConfig:effective,
       activeAuth:account,
+      catalogSource:catalogView().source,
       catalogDefault:nativeModels().find(m=>m.isDefault)?.model??null,
       catalogDefaultEffort:findNativeModel(nativeModels(),firstString(settings.model,effective.model))?.defaultReasoningEffort??null,
       nativeAgentCount: info.agents?.length ?? 0,
@@ -1776,7 +1785,7 @@ function OpenTuiRuntime(props: {
 
   onMount(() => {
     publishTranscript();
-    draftReady=(async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();if(props.mode==="managed"&&!supervisorTask())void discoverCatalog();})().catch(error=>{showToast(formatError(error),"error");});
+    draftReady=(async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();})().catch(error=>{showToast(formatError(error),"error");});
     let polling=false;
     const timer = setInterval(() => {
       if(polling)return;
@@ -1788,6 +1797,7 @@ function OpenTuiRuntime(props: {
 
   onCleanup(() => {
     disposed=true;
+    catalog.close();
     const timer = pollTimer();
     if (timer) clearInterval(timer);
     for (const toastTimer of toastTimers.values()) {
@@ -2053,33 +2063,30 @@ function OpenTuiRuntime(props: {
     openPicker(resumeSessionsPicker(sessions, runId()));
   };
 
-  const discoverCatalog=():Promise<void>=>{
-    if(catalogProbe)return catalogProbe;
-    if(supervisorTask()||props.mode==="attach"){if(nativeModels().length)setCatalogState("ready");else setCatalogState("error");return Promise.resolve();}
-    if(catalogState()==="ready"&&nativeModels().length)return Promise.resolve();
-    setCatalogState("loading");
-    catalogProbe=(async()=>{
-      try{
-        const account=await props.authManager.activeAccount();
-        const models=await (props.catalogLoader??(()=>queryNativeModelCatalog(props.project,props.appServerOptions,props.authManager)))();
-        if(disposed)return;
-        catalogAccount=account;setNativeModels(models);setCatalogState(models.length?"ready":"error");
-        setStatus(old=>({...old,catalogDefault:models.find(m=>m.isDefault)?.model??null,catalogDefaultEffort:findNativeModel(models,readModelFromStatus(old))?.defaultReasoningEffort??null}));
-      }catch(error){
-        if(!disposed)setCatalogState("error");
-      }
-    })().finally(()=>{catalogProbe=null;});
-    return catalogProbe;
+  const canRefreshCatalog=()=>props.mode==="managed"&&!supervisorTask();
+  const modelRecord=()=>modelPicker(readModelFromStatus(status()),catalogView(),canRefreshCatalog());
+  const effortRecord=()=>reasoningEffortPicker(readReasoningFromStatus(status()),findNativeModel(nativeModels(),readModelFromStatus(status())),catalogView(),canRefreshCatalog());
+  function refreshCatalogPicker(){
+    const current=picker();
+    if(!current||!["codex-model","reasoning-effort"].includes(current.id))return;
+    const selected=current.options[pickerSelection()]?.id;
+    const next=current.id==="codex-model"?modelRecord():effortRecord();
+    const index=next.options.findIndex(o=>o.id===selected);
+    const currentIndex=next.options.findIndex(o=>o.id===next.currentId);
+    setPicker({...next,placement:"bottom"});
+    setPickerSelection(Math.max(0,index>=0?index:currentIndex));
+  }
+  const discoverCatalog=(force=false)=>{
+    if(!canRefreshCatalog())return;
+    void catalog.refresh(force).catch(()=>{});
   };
-  const modelRecord=()=>modelPicker(readModelFromStatus(status()),nativeModels(),catalogState());
-  const effortRecord=()=>reasoningEffortPicker(readReasoningFromStatus(status()),findNativeModel(nativeModels(),readModelFromStatus(status())),catalogState());
   const showModelPicker=()=>{
     openPicker(modelRecord());
-    void discoverCatalog().then(()=>{if(picker()?.id==="codex-model"){const next=modelRecord();setPicker({...next,placement:"bottom"});setPickerSelection(Math.max(0,next.options.findIndex(o=>o.id===next.currentId)));}});
+    discoverCatalog();
   };
   const showReasoningPicker=()=>{
     openPicker(effortRecord());
-    void discoverCatalog().then(()=>{if(picker()?.id==="reasoning-effort"){const next=effortRecord();setPicker({...next,placement:"bottom"});setPickerSelection(Math.max(0,next.options.findIndex(o=>o.id===next.currentId)));}});
+    discoverCatalog();
   };
 
   const showAuthPicker = (accounts: string[], active: string | null) => {
@@ -2112,8 +2119,9 @@ function OpenTuiRuntime(props: {
 
   const choosePickerOption = async (optionId: string) => {
     const current = picker();
-    closePicker();
     if (!current) return;
+    if(optionId==="__refresh_catalog__"){discoverCatalog(true);return;}
+    closePicker();
     if (current.id === "stop-supervisor") {
       if (optionId !== "stop") {
         return;
@@ -2125,6 +2133,9 @@ function OpenTuiRuntime(props: {
       return;
     }
     if(current.id==="tui-language") { await changeLanguage(optionId); return; }
+    if(optionId==="__default_model__"||optionId==="__default_effort__"){
+      await submitCommand(optionId==="__default_model__"?"/model --default":"/reasoning --default");return;
+    }
     if(optionId==="__manual_model__"||optionId==="__manual_effort__"){
       if(promptInput&&!promptInput.isDestroyed){promptInput.setText(optionId==="__manual_model__"?"/model ":"/reasoning ");promptInput.gotoBufferEnd();promptInput.focus();}
       return;
@@ -2193,7 +2204,7 @@ function OpenTuiRuntime(props: {
       return;
     }
     if(!commandAvailable(parsed.command,ctx))throw Error(t("Command is not available in this session."));
-    if(parsed.command==="auth"&&parsed.arg)await catalogProbe;
+    if(parsed.command==="auth"&&parsed.arg)await catalog.cancel();
     const settingsRun=runId();
     await handleOpenTuiCommand({
       commandLine,
@@ -2220,12 +2231,13 @@ function OpenTuiRuntime(props: {
       showApprovalPicker,
       showAgentPicker:()=>openPicker(agentTeamPicker(nativeAgents())),
       nativeModels:nativeModels(),
+      catalogSource:catalogView().source,
       notify:(message,variant)=>showToast(message,variant??"success"),
       exitSession,
     });
     if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSupervisorSettings(props.project,runId()));
     await refresh();
-    if(parsed.command==="auth"&&parsed.arg&&!supervisorTask()){setNativeModels([]);setCatalogState("idle");void discoverCatalog();}
+    if(parsed.command==="auth"&&parsed.arg&&!supervisorTask())await catalog.syncScope();
   };
 
   const requestStop = () => {
@@ -2310,11 +2322,12 @@ async function handleOpenTuiCommand(input: {
   exitSession?: () => Promise<void>;
   showAgentPicker?: () => void;
   nativeModels?: NativeModel[];
+  catalogSource?:CatalogView["source"];
   notify?:(message:string,variant?:AgentToastRecord["variant"])=>void;
 }): Promise<void> {
   const parsed = parseSlashCommand(input.commandLine);
   const t=(source:string)=>tr(input.locale??"en",source);
-  const feedback=(message:string)=>input.notify?input.notify(message,"success"):appendLocal(input.transcript,input.publishTranscript,message);
+  const feedback=(message:string,variant:AgentToastRecord["variant"]="success")=>input.notify?input.notify(message,variant):appendLocal(input.transcript,input.publishTranscript,message);
   const live=Boolean(input.supervisorTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isRuntimeActive(input.status)||input.status.runtimeStatus==="connected");
   const native = nativeSlashCall(parsed.command,parsed.arg,input.project);
   if(native){
@@ -2395,13 +2408,9 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "Use /model <name> or select a model from the OpenTUI picker.");
         return;
       }
-      const model=findNativeModel(input.nativeModels??[],parsed.arg);
-      if(input.nativeModels?.length&&!model)throw Error(t("Model not in native catalog")+": "+parsed.arg);
-      const saved=await readSupervisorSettings(input.project,input.runId);
-      const effort=saved.reasoningEffort??readReasoningFromStatus(input.status);
-      const modelId=model?.model??parsed.arg;
-      await patchSupervisorSettings(input.project,{model:modelId,...(model && effort && !model.efforts.some(e=>e.id===effort)?{reasoningEffort:model.defaultReasoningEffort,nonPersistentEffort:null}:{})},input.runId);
-      feedback(t("Model set for next turn")+": "+modelId);
+      const plan=modelPreference(parsed.arg,input.nativeModels??[],input.catalogSource??"none",readReasoningFromStatus(input.status));
+      await patchSupervisorSettings(input.project,plan.patch,input.runId);
+      feedback(t("Model set for next turn")+": "+(plan.patch.model??t("default"))+(plan.adjustedEffort?" · "+t("Reasoning adjusted")+": "+(plan.patch.reasoningEffort??t("default")):"")+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
       return;
     case "reasoning":
       if (!parsed.arg && input.showReasoningPicker) {
@@ -2409,13 +2418,11 @@ async function handleOpenTuiCommand(input: {
         return;
       }
       {
-        const effort = parseReasoningEffort(parsed.arg);
-        const model=findNativeModel(input.nativeModels??[],readModelFromStatus(input.status));
-        if(model?.efforts.length && !model.efforts.some(e=>e.id===effort)) throw Error("The selected Codex model does not advertise effort "+effort);
         const settings = await readSupervisorSettings(input.project, input.runId);
-        await patchSupervisorSettings(input.project, effort === "persistent" ? persistentEffortPatch(settings, true, readReasoningFromStatus(input.status)) : { reasoningEffort: effort, nonPersistentEffort: null }, input.runId);
+        const plan=effortPreference(parsed.arg,findNativeModel(input.nativeModels??[],readModelFromStatus(input.status)),input.catalogSource??"none",settings,readReasoningFromStatus(input.status));
+        await patchSupervisorSettings(input.project,plan.patch,input.runId);
+        feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",plan.patch.reasoningEffort??"default")+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
       }
-      feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",parsed.arg));
       return;
     case "persistent": {
       const settings = await readSupervisorSettings(input.project, input.runId);
@@ -2426,9 +2433,10 @@ async function handleOpenTuiCommand(input: {
       }
       if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /persistent on|off|status");
       const model=findNativeModel(input.nativeModels??[],readModelFromStatus(input.status));
-      if(parsed.arg==="on" && model?.efforts.length && !model.efforts.some(e=>e.id==="persistent")) throw Error("The selected model does not advertise persistent execution.");
+      if(parsed.arg==="on" && input.catalogSource==="native" && model?.efforts.length && !model.efforts.some(e=>e.id==="persistent")) throw Error("The selected model does not advertise persistent execution.");
       const next = await patchSupervisorSettings(input.project, persistentEffortPatch(settings, parsed.arg === "on", current), input.runId);
-      feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",next.reasoningEffort??"default"));
+      const unverified=parsed.arg==="on"&&(input.catalogSource!=="native"||!model?.efforts.some(e=>e.id==="persistent"));
+      feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",next.reasoningEffort??"default")+(unverified?" · "+t("Verify on use"):""),unverified?"warning":"success");
       return;
     }
     case "route": {
@@ -2615,41 +2623,31 @@ function toggleSettingPicker(id:string,on:boolean):AgentPickerRecord{
   return {id,title:id==="persistent-mode"?"Persistent":"Account routing",currentId:on?"on":"off",
     options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}],placement:"bottom",minWidth:48};
 }
-function modelPicker(current: string | null, catalog?:NativeModel[],state:"idle"|"loading"|"ready"|"error"="ready"): AgentPickerRecord {
-  const options = (catalog??[]).map(model=>({id:model.model,label:model.displayName,description:model.description||model.model}));
+function catalogSubtitle(view:CatalogView,effort=false):string{
+  if(view.source==="cached")return view.refreshing?"Cached catalog · refreshing":view.failed?"Cached catalog · refresh failed":"Cached catalog · verify on use";
+  if(view.source==="native")return view.refreshing?"Refreshing native catalog…":view.failed?"Last native catalog · refresh failed":effort?"Reasoning Effort - select the next Codex turn effort.":"Codex Model - select the model for the next Codex turn.";
+  return view.refreshing?"Loading native model catalog…":view.failed?effort?"Catalog unavailable · use explicit effort":"Catalog unavailable · use explicit model ID":"Local settings · load native catalog";
+}
+function modelPicker(current:string|null,view:CatalogView,canRefresh=true):AgentPickerRecord {
+  const options=view.models.map(model=>({id:model.model,label:model.displayName,description:model.description||model.model}));
   if(current&&!options.some(m=>m.id===current))options.unshift({id:current,label:current,description:"Current configured model"});
-  options.push({id:"__manual_model__",label:"Enter model ID",description:"Use an explicit model ID"});
-  return {
-    id: "codex-model",
-    title: "Slash commands > /model",
-    subtitle: state==="loading"||state==="idle"?"Loading native model catalog…":state==="error"?"Catalog unavailable · use explicit model ID":"Codex Model - select the model for the next Codex turn.",
-    currentId: current,
-    options,
-    emptyMessage:"Native model catalog is not available yet. Try /model <id>.",
-    footerText: "Up/Down select | Enter apply | Esc close",
-    placement: "anchor",
-    minWidth: 56,
-  };
+  options.push({id:"__manual_model__",label:"Enter model ID",description:"Use an explicit model ID"},
+    {id:"__default_model__",label:"Use configured default",description:"Clear model override"});
+  if(canRefresh&&!view.refreshing)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Query model metadata only"});
+  return {id:"codex-model",title:"Slash commands > /model",subtitle:catalogSubtitle(view),
+    currentId:current,options,footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
 }
-
-function reasoningEffortPicker(current: string | null, model?:NativeModel,state?:"idle"|"loading"|"ready"|"error"): AgentPickerRecord {
-  const efforts = model?.efforts.length ? model.efforts.map(e=>e.id) : current?[current]:[];
-  return {
-    id: "reasoning-effort",
-    title: "Slash commands > /reasoning",
-    subtitle: state==="loading"||state==="idle"?"Loading native model catalog…":state==="error"?"Catalog unavailable · use explicit effort":"Reasoning Effort - select the next Codex turn effort.",
-    currentId: current,
-    options: efforts.map((effort) => ({
-      id: effort,
-      label: effort,
-      description: effort === "persistent" ? "native persistent execution (model-dependent)" : effort === "max" ? "maximum reasoning (model-dependent)" : effort === "xhigh" ? "extra high reasoning" : effort === "high" ? "deeper reasoning" : effort === "medium" ? "balanced default" : "faster response",
-    })).concat(!model?.efforts.length?[{id:"__manual_effort__",label:"Enter effort ID",description:"Use an explicit reasoning effort"}]:[]),
-    footerText: "Up/Down select | Enter apply | Esc close",
-    placement: "anchor",
-    minWidth: 56,
-  };
+function reasoningEffortPicker(current:string|null,model:NativeModel|undefined,view:CatalogView,canRefresh=true):AgentPickerRecord {
+  const known=model?.efforts??[];
+  const options=known.length?known.map(e=>({id:e.id,label:e.id,description:e.description||"Native effort"})):
+    ["low","medium","high","xhigh"].map(id=>({id,label:id,description:"Unverified preset"}));
+  if(current&&!options.some(o=>o.id===current))options.unshift({id:current,label:current,description:"Current configured effort"});
+  options.push({id:"__manual_effort__",label:"Enter effort ID",description:"Use an explicit reasoning effort"},
+    {id:"__default_effort__",label:"Use configured default",description:"Clear effort override"});
+  if(canRefresh&&!view.refreshing)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Query model metadata only"});
+  return {id:"reasoning-effort",title:"Slash commands > /reasoning",subtitle:catalogSubtitle(view,true),
+    currentId:current,options,footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
 }
-
 function agentTeamPicker(agents:NativeAgentInfo[]):AgentPickerRecord {
   return {id:"native-agents",title:"Codex Agents",subtitle:"Live native child threads · select to inspect",
     options:agents.map(a=>({id:a.id,label:a.name+" · "+a.status,description:[a.role,a.model,a.effort,a.id].filter(Boolean).join(" · ")})),
