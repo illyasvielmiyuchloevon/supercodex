@@ -13,6 +13,7 @@ import { readSessionSettings, patchSessionSettings } from "../src/settings.js";
 import { parseSlashCommand, shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
 import { loadNativeSessionState, saveRuntimeRecord, saveSessionRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
+import { saveNativeSessionInfo } from "../src/native-session-info.js";
 
 test("control queue stores and handles run-scoped steering requests", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-control-"));
@@ -381,4 +382,35 @@ test("failed control archival does not make an observed request replayable",asyn
   const stored=JSON.parse(await readFile(pending.path,"utf8"));
   assert.equal(stored.status,"observed");
   assert.ok(stored.observedAt);
+});
+
+
+test("local history index retains bounded metadata and actual user previews",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-history-index-"));
+  const home=await mkdtemp(join(tmpdir(),"supercodex-history-home-"));
+  const dir=join(home,"sessions");
+  await mkdir(dir,{recursive:true});
+  const meta=(id:string,extra={})=>({type:"session_meta",payload:{id,cwd:project,originator:"codex",timestamp:"2026-05-01T00:00:00.000Z",...extra}});
+  const msg=(text:string)=>({type:"response_item",payload:{type:"message",role:"user",content:[{text}]}});
+  const lines=[meta("short"),msg("<environment_context>injected</environment_context>"),msg("  Actual   request  ")];
+  await writeFile(join(dir,"short.jsonl"),lines.map(x=>JSON.stringify(x)).join("\n")+"\n");
+  await writeFile(join(dir,"long.jsonl"),[meta("long",{large:"a".repeat(70*1024)}),msg("Outside preview bound")].map(x=>JSON.stringify(x)).join("\n")+"\n");
+  await writeFile(join(dir,"invalid.jsonl"),"null\n");
+  const rows=await listRunSessions(project,home);
+  assert.equal(rows.length,2);
+  assert.equal(rows.find(x=>x.threadId==="short")?.preview,"Actual request");
+  assert.equal(rows.find(x=>x.threadId==="long")?.preview,null);
+});
+
+test("history binding uses the observed native objective and does not revive a cleared goal",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-history-goal-"));
+  await saveSessionRecord(project,{thread_id:"native",goal_objective:"Old goal",goal_status:"active"},"old");
+  await saveNativeSessionInfo(project,"old",{threadId:"native",agents:[],goal:{objective:"New goal",status:"paused"}});
+  const first=await bindSavedThread(project,"old");
+  assert.equal((await loadNativeSessionState(project,first)).session.goal_objective,"New goal");
+  await saveNativeSessionInfo(project,"old",{threadId:"native",agents:[],goal:null});
+  const second=await bindSavedThread(project,"old");
+  const snapshot=await loadNativeSessionState(project,second);
+  assert.equal(snapshot.goalStatus,null);
+  assert.equal(snapshot.session.goal_objective,undefined);
 });

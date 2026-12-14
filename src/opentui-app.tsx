@@ -10,7 +10,7 @@ import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, req
 import { parseNativeRpc, readNativeRpcResult, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
 import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
-import { modelPreference, effortPreference, preferredEffort } from "./model-preferences.js";
+import { modelPreference, effortPreference, preferredEffort, readDisplaySetting } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
 import type { NativeAgentInfo } from "./native-session-info.js";
 import { questionView, questionStep, advanceQuestion, nativeQuestions, type QuestionDraft } from "./native-question-flow.js";
@@ -1140,8 +1140,11 @@ export function OpenTuiRuntime(props: {
   const startSavedRun=async(selectedRunId:string)=>{
     if(props.mode!=="managed"||currentSessionTask())return;
     if(selectedRunId!==runId())return;
-    const saved=await loadNativeSessionState(props.project,runId());
-    if(!saved.session.thread_id&&!saved.runtime.thread_id)throw Error(t("Open a saved session first."));
+    // The history binding reads and validates the saved native thread itself.
+    if(tabKind()!=="history"){
+      const saved=await loadNativeSessionState(props.project,runId());
+      if(!saved.session.thread_id&&!saved.runtime.thread_id)throw Error(t("Open a saved session first."));
+    }
     if(!await prepareConnection())return;
     await bindHistoryForExecution();
     launchSession();
@@ -1870,27 +1873,16 @@ function withCurrentOption(options: string[], current: string | null): string[] 
 }
 
 function readModelFromStatus(status: JsonObject): string | null {
-  const settings = isObject(status.settings) ? status.settings : {};
-  const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.model, effective.model,status.catalogDefault);
+  return readDisplaySetting(status,"model");
 }
-
 function readReasoningFromStatus(status: JsonObject): string | null {
-  const settings = isObject(status.settings) ? status.settings : {};
-  const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.reasoningEffort, effective.reasoningEffort,status.catalogDefaultEffort);
+  return readDisplaySetting(status,"reasoningEffort");
 }
-
 function readSandboxFromStatus(status: JsonObject): string {
-  const settings = isObject(status.settings) ? status.settings : {};
-  const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.sandbox, effective.sandbox) ?? "default";
+  return readDisplaySetting(status,"sandbox") ?? "default";
 }
-
 function readApprovalFromStatus(status: JsonObject): string {
-  const settings = isObject(status.settings) ? status.settings : {};
-  const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.approvalPolicy, effective.approvalPolicy) ?? "default";
+  return readDisplaySetting(status,"approvalPolicy") ?? "default";
 }
 
 function permissionModeIdFromStatus(status: JsonObject): string | undefined {

@@ -10,6 +10,6 @@ SuperCodex is a native Codex CLI orchestration frontend, not a software-delivery
 - Persist only the native-session fields used by the frontend; scope cached observations to their source thread or model catalog identity. Use the actual submitted native command instead of separate execution-mode flags.
 - Keep one native thread identifier and shared status snapshot. Preserve structured RPC arguments and claimed controls. Read request-specific results directly, skip consumed records, and drain connection-owned work before marking a run finished.
 - Keep the English and Chinese README as the user documentation. Remove duplicated or obsolete guidance rather than maintaining parallel manuals.
-- Reuse the same command parser and saved-thread continuation path in both terminal frontends. Browsing history must never reuse a live control channel.
+- Share command parsing, saved-thread continuation and display-setting precedence across terminal views. History browsing stays passive; credential switching uses the existing connection lease.
 - Keep renderer fixtures and test runners under `tests/`; do not ship test scenarios or test-only startup flags in the production frontend.
 - Add regression tests for protocol and UI changes; run npm test when the environment permits. Report actual test results and limitations.

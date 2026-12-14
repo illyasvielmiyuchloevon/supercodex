@@ -12,7 +12,7 @@ function backendFixture(){
   let active="a";
   const limited=new Set<string>();
   const backend: AccountRoutingBackend={
-    listAccounts:async()=>accounts,activeAccount:async()=>active,
+    listAccounts:async()=>accounts,routingActiveAccount:async()=>active,
     markUsageLimited:async account=>{limited.add(account);},
     eligibleAccounts:async()=>accounts.filter(account=>!limited.has(account)),
     activateRoutedAccount:async account=>{active=account;},
@@ -54,4 +54,15 @@ test("eligibility uses actual reset timestamp and skips visited accounts",()=>{
   assert.equal(accountAvailable({resetAt:123},122),false);
   assert.equal(accountAvailable({resetAt:null},999),false);
   assert.equal(selectAccount(["a","b","c"],["a","b","c"],"a",new Set(["b"])),"c");
+});
+
+
+test("routing never attributes a limit to an unverified credential alias",async()=>{
+  const {backend,limited}=backendFixture();
+  backend.routingActiveAccount=async()=>null;
+  let runs=0;
+  const final=await runWithAccountRouting(backend,initial,async()=>{runs++;return result("usage_limit");},async()=>true,async()=>{throw Error("unexpected routing");});
+  assert.equal(runs,1);
+  assert.equal(final.classification,"usage_limit");
+  assert.equal(limited.size,0);
 });

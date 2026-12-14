@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { CodexAuthManager, parseCodexConfigText, readEffectiveCodexConfig } from "../src/auth.js";
@@ -138,4 +138,18 @@ test("account records drop obsolete fields without altering saved credentials or
   assert.deepEqual(JSON.parse(await readFile(manager.statePath,"utf8")),state);
   assert.equal(await readFile(manager.accountAuthPath("a"),"utf8"),a);
   assert.equal(await readFile(manager.accountAuthPath("b"),"utf8"),b);
+});
+
+
+test("routing lease release is idempotent and cannot remove a later lease",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"supercodex-lease-release-"));
+  const manager=new CodexAuthManager({root:join(dir,"accounts"),codexHome:join(dir,"codex")});
+  const first=await manager.acquireRoutingLease();
+  await first();
+  const second=await manager.acquireRoutingLease();
+  try{
+    await first();
+    await assert.rejects(manager.acquireRoutingLease(),/holds the shared Codex account lease/);
+    await access(join(manager.codexHome,".supercodex-account-routing.lock"));
+  }finally{await second();}
 });

@@ -121,25 +121,26 @@ export class NativeSession {
     const runId = sanitizeRunId(this.config.runId);
     await ensureSupercodexGitignore(project);
     const pending = await this.handleQueuedControlsBeforeTurn(project, runId);
-    const { session: saved } = await loadNativeSessionState(project, runId);
+    const { session: saved, nativeInfo } = await loadNativeSessionState(project, runId);
     const storedThreadId = resumableThreadId(saved);
     const prompt = pending?.trim() || this.config.initialPrompt.trim();
     const objective = nativeGoalObjective(prompt);
     const clarify = prompt.startsWith("/clarify ");
     // Keep the existing local thread selection behavior for explicit goals.
     // The app-server, not this cached objective, determines native goal state.
-    const threadId = clarify || (objective !== null && saved.goal_objective !== objective) ? null : storedThreadId;
+    const savedObjective = nativeInfo.goal === null ? null : nativeInfo.goal?.objective ?? saved.goal_objective;
+    const threadId = clarify || (objective !== null && savedObjective !== objective) ? null : storedThreadId;
     const resumeOnly = !prompt && (Boolean(threadId) || Boolean(this.config.keepAlive));
     if (!prompt && !resumeOnly) {
       await recordProgress(project, "idle", "No saved Codex thread or pending input.");
       return 0;
     }
-    await this.applyPendingAuth(project, runId);
     const manager = this.config.dryRun ? null : this.config.authManager ?? null;
     const backend = manager && (await manager.listAccounts()).length > 0 ? manager : null;
     const release = backend ? await backend.acquireRoutingLease() : null;
     let result: CodexRunResult;
     try {
+      if (!this.config.dryRun) await this.applyPendingAuth(project, runId, backend);
       result = await runWithAccountRouting(backend, {
         prompt, threadId, resume: Boolean(threadId), resumeOnly,
         reactivateGoal: resumeOnly ? "user" : undefined,
@@ -184,7 +185,7 @@ export class NativeSession {
     return this.config.dryRun ? new DryRunRunner(options) : new AppServerRunner(options, this.config.authManager);
   }
 
-  private async applyPendingAuth(project: string, runId: string): Promise<void> {
+  private async applyPendingAuth(project: string, runId: string, backend: CodexAuthManager | null): Promise<void> {
     const pendingAuth = await consumePendingAuthName(project, runId);
     if (!pendingAuth) {
       return;
@@ -194,7 +195,9 @@ export class NativeSession {
       await recordProgress(project, "auth-switch-skipped", `Requested auth '${pendingAuth}' but no auth manager is configured.`);
       return;
     }
-    await manager.useAccount(pendingAuth);
+    if (!backend) throw new Error("Account is not registered: " + pendingAuth);
+    // The session already holds the shared credential lease.
+    await backend.activateRoutedAccount(pendingAuth);
     await recordProgress(project, "auth-switch", `Applied requested Codex auth account '${pendingAuth}' before starting the next turn.`);
   }
 

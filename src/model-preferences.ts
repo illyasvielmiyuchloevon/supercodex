@@ -1,5 +1,6 @@
 /** Model and effort choices follow model/list, not an independent entitlement policy. */
 import {findNativeModel,type NativeModel} from "./native-models.js";
+import type {JsonObject} from "./types.js";
 import {parseReasoningEffort,persistentEffortPatch,type SessionSettings,type SessionSettingsPatch} from "./settings.js";
 export interface PreferencePlan {patch:SessionSettingsPatch;adjustedEffort?:boolean}
 export function preferredEffort(model:NativeModel|undefined,effort?:string|null):string|null{
@@ -20,4 +21,16 @@ export function effortPreference(raw:string,model:NativeModel|undefined,settings
   const effort=parseReasoningEffort(raw);
   if(model&&!model.efforts.some(e=>e.id===effort))throw Error("The selected Codex model does not support effort "+effort);
   return {patch:effort==="persistent"?persistentEffortPatch(settings,true,inherited):{reasoningEffort:effort,nonPersistentEffort:null}};
+}
+
+/** The footer and pickers display the same next-turn preference precedence. */
+type DisplaySetting = "model" | "reasoningEffort" | "sandbox" | "approvalPolicy";
+export function readDisplaySetting(status:JsonObject,key:DisplaySetting):string|null{
+  const object=(value:unknown):JsonObject=>value&&typeof value==="object"&&!Array.isArray(value)?value as JsonObject:{};
+  const settings=object(status.settings),effective=object(status.effectiveCodexConfig);
+  const fallback=key==="model"?status.catalogDefault:key==="reasoningEffort"?status.catalogDefaultEffort:null;
+  for(const value of [settings[key],effective[key],fallback]){
+    if(typeof value==="string"&&value.trim())return value;
+  }
+  return null;
 }
