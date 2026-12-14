@@ -23,6 +23,7 @@ export interface RunSessionSummary {
   cwd?: string | null;
   nativePath?: string | null;
   originator?: string | null;
+  preview?: string | null;
 }
 
 export interface RunSessionsPayload {
@@ -147,6 +148,8 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
     newestMtimeMs([root, sessionPath, runtimePath]),
   ]);
   const updatedAt = firstString(session.updatedAt, runtime.updatedAt);
+  const nativeInfo = await readJson<JsonObject>(join(root, "native-session-info.json"), {});
+  const goal = isObject(nativeInfo.goal) ? nativeInfo.goal : {};
   return {
     runId,
     root,
@@ -163,6 +166,7 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
     cwd: project,
     nativePath: firstString(session.nativeSessionPath, runtime.nativeSessionPath),
     originator: firstString(session.originator),
+    preview: sessionPreview(firstString(goal.objective, session.title, session.name, session.preview)),
   };
 }
 
@@ -229,7 +233,37 @@ async function readCodexSessionForProject(project: string, filePath: string): Pr
     cwd: metadata.cwd,
     nativePath: filePath,
     originator: metadata.originator,
+    preview: await readNativeSessionPreview(filePath),
   };
+}
+
+export function sessionPreview(value: string | null | undefined): string | null {
+  if (!value?.trim()) return null;
+  return value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240) || null;
+}
+
+// Read only a bounded prefix and only actual user-authored message content.
+async function readNativeSessionPreview(path: string): Promise<string | null> {
+  try {
+    const handle = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(64 * 1024);
+      const {bytesRead} = await handle.read(buffer, 0, buffer.length, 0);
+      for (const line of buffer.subarray(0, bytesRead).toString("utf8").split(/\r?\n/)) {
+        let record: unknown;
+        try { record = JSON.parse(line); } catch { continue; }
+        if (!isObject(record) || !isObject(record.payload)) continue;
+        const item = record.payload;
+        if (record.type === "event_msg" && item.type === "user_message") return sessionPreview(firstString(item.message));
+        if (record.type === "response_item" && item.type === "message" && item.role === "user") {
+          const text = Array.isArray(item.content) ? item.content.filter(isObject).map(c=>firstString(c.text)??"").join(" ") : firstString(item.content);
+          // Avoid exposing injected environment instructions as user previews.
+          if (text && !/^\s*<(?:environment_context|user_instructions)>/i.test(text)) return sessionPreview(text);
+        }
+      }
+      return null;
+    } finally { await handle.close(); }
+  } catch { return null; }
 }
 
 async function readCodexSessionMetadata(filePath: string): Promise<{ id: string | null; cwd: string | null; timestamp: string | null; originator: string | null; source: string | null } | null> {
@@ -302,6 +336,8 @@ function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions
       return;
     }
     if (threadId && seenThreadIds.has(threadId)) {
+      const existing = result.find(item => (item.threadId ?? item.sessionId) === threadId);
+      if (existing && !existing.preview && session.preview) existing.preview = session.preview;
       return;
     }
     seenRunIds.add(runId);
