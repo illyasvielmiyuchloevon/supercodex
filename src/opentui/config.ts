@@ -97,7 +97,7 @@ export async function readAgentTuiConfig(
   const themeMode = merged.themeMode ?? "auto";
   return {
     ...merged,
-    theme: merged.theme ?? "opencode",
+    theme: merged.theme ?? "studio",
     themeMode,
     resolvedMode: resolveAgentTuiThemeMode(themeMode, env),
     sourceFiles,
