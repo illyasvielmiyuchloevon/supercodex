@@ -4,6 +4,8 @@ import { appendFile, mkdtemp, open, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { TuiTranscriptSource } from "../src/tui-transcript.js";
+import { LogTail } from "../src/log-tail.js";
+import { recentNativeEvents } from "../src/native-events.js";
 
 test("tui transcript source loads the complete existing app-server log before following new output", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-transcript-"));
@@ -304,4 +306,54 @@ test("native history call IDs and final text do not leak between different files
   assert.equal(snapshot.lines.some(l=>l.includes("old answer")),false);
   assert.equal(snapshot.messages.find(m=>m.role==="command")?.parts.find(p=>p.type==="command-output")?.text,"first output");
   assert.equal(snapshot.messages.find(m=>m.role==="tool")?.parts.some(p=>p.text==="second output"),true);
+});
+
+test("live events are not duplicated by polling a native session history at the same time",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-transcript-sources-"));
+  const nativeSessionPath=join(project,"history.jsonl"),eventLogPath=join(project,"events.jsonl");
+  const history=(id:string,text:string)=>jsonLine({type:"response_item",payload:{type:"message",role:"assistant",id,content:[{type:"output_text",text}]}});
+  await writeFile(nativeSessionPath,history("old","saved history"));
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({nativeSessionPath});
+  await appendFile(nativeSessionPath,history("new","live response"));
+  await writeFile(eventLogPath,jsonLine({method:"item/completed",params:{threadId:"t",turnId:"1",item:{id:"new",type:"agentMessage",text:"live response"}}}));
+  await transcript.sync({nativeSessionPath,eventLogPath});
+  assert.deepEqual(transcript.snapshot().messages.map(m=>m.parts[0]?.text),["saved history","live response"]);
+  assert.deepEqual(transcript.snapshot().lines,["[assistant] saved history","[assistant] live response"]);
+  const attached=new TuiTranscriptSource();
+  await attached.sync({nativeSessionPath,eventLogPath});
+  assert.deepEqual(attached.snapshot().messages.map(m=>m.parts[0]?.text),["live response"]);
+});
+
+test("bounded line tail discards only the incomplete first record and preserves exact boundaries",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-bounded-tail-"));
+  const path=join(project,"tail.log");
+  const first=Buffer.from("discard中文🙂\n"),rest=Buffer.from("keep中文\nlast\n");
+  await writeFile(path,Buffer.concat([first,rest]));
+  const lines:string[]=[];
+  const aligned=new LogTail(rest.length);
+  await aligned.poll(path,line=>lines.push(line));
+  assert.deepEqual(lines,["keep中文","last"]);
+  const partial=new LogTail(rest.length+2);
+  const partialLines:string[]=[];
+  await partial.poll(path,line=>partialLines.push(line));
+  assert.deepEqual(partialLines,lines);
+  await appendFile(path,Buffer.from("追加🚀\n"));
+  await partial.poll(path,line=>partialLines.push(line));
+  assert.deepEqual(partialLines,["keep中文","last","追加🚀"]);
+});
+
+test("native event inspection shares complete-record reading and skips malformed records",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-recent-events-"));
+  const path=join(project,"events.jsonl");
+  const first=jsonLine({method:"item/agentMessage/delta",params:{delta:"中文🙂"}});
+  const last=jsonLine({method:"item/agentMessage/delta",params:{delta:"final",access_token:"secret"}});
+  await writeFile(path,first+"null\nnot-json\n"+last+JSON.stringify({method:"item/agentMessage/delta",params:{delta:"not complete"}}));
+  const recent=await recentNativeEvents(path,"item/",2);
+  assert.deepEqual(recent,[{method:"item/agentMessage/delta",params:{delta:"中文🙂"}},{method:"item/agentMessage/delta",params:{delta:"final",access_token:"[redacted]"}}]);
+  const transcript=new TuiTranscriptSource();
+  await transcript.sync({eventLogPath:path});
+  const snapshot=transcript.snapshot();
+  assert.ok(snapshot.lines.join("\n").includes("final"));
+  assert.equal(snapshot.lines.join("\n").includes("not complete"),false);
 });
