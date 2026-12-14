@@ -38,14 +38,18 @@ export async function loadNativeSessionState(projectInput: string, runId?: strin
     loadRuntimeRecord(project, runId),
   ]);
   const session = recoverSession(saved, runtime);
-  const sameThread = !runtime.thread_id || runtime.thread_id === session.thread_id;
-  const nativeInfo = await readNativeSessionInfo(project, runId, session.thread_id ?? runtime.thread_id);
+  // The live runtime can replace the saved thread through recoverSession. A
+  // finished runtime for a different thread cannot supply that thread's logs,
+  // turn ID, diagnostics or goal. Raw runtime records remain available separately.
+  const sameThread = !session.thread_id || !runtime.thread_id || runtime.thread_id === session.thread_id;
+  const threadRuntime = sameThread ? runtime : {};
+  const nativeInfo = await readNativeSessionInfo(project, runId, session.thread_id ?? threadRuntime.thread_id);
   // A native clear event is an explicit absence, not a missing cache entry.
-  const fallback = sameThread && runtime.goal_status !== undefined ? runtime.goal_status : session.goal_status;
+  const fallback = threadRuntime.goal_status !== undefined ? threadRuntime.goal_status : session.goal_status;
   const goalStatus = nativeInfo.goal === null ? null :
     isNativeGoalStatus(nativeInfo.goal?.status) ? nativeInfo.goal.status :
     isNativeGoalStatus(fallback) ? fallback : null;
-  return { session, runtime, nativeInfo, goalStatus, status: runtime.status ?? "idle" };
+  return { session, runtime: threadRuntime, nativeInfo, goalStatus, status: threadRuntime.status ?? "idle" };
 }
 
 export function sessionRecordPath(project: string, runId?: string | null): string {
