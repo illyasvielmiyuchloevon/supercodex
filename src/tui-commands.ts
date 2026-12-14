@@ -125,8 +125,8 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   },
   {
     name: "interrupt",
-    usage: "/interrupt [prompt]",
-    description: "Interrupt current turn. Optional prompt is injected into the next turn.",
+    usage: "/interrupt",
+    description: "Interrupt the current native Codex turn.",
     aliases: ["stop"],
     insertText: "/interrupt ",
   },

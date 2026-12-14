@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { appendLog, nowIso, readJson, readText, writeJsonAtomic, writeTextAtomic } from "./fs-utils.js";
-import { supervisorDataRoot } from "./settings.js";
+import { supercodexDataRoot } from "./settings.js";
 
 export interface PromptHistoryEntry {
   input: string;
@@ -15,11 +15,11 @@ const MAX_PROMPT_HISTORY = 50;
 const MAX_PROMPT_STASH = 50;
 
 export function promptHistoryPath(project: string, runId?: string | null): string {
-  return join(supervisorDataRoot(project, runId), "prompt-history.jsonl");
+  return join(supercodexDataRoot(project, runId), "prompt-history.jsonl");
 }
 
 export function promptStashPath(project: string, runId?: string | null): string {
-  return join(supervisorDataRoot(project, runId), "prompt-stash.json");
+  return join(supercodexDataRoot(project, runId), "prompt-stash.json");
 }
 
 export async function readPromptHistory(project: string, runId?: string | null): Promise<PromptHistoryEntry[]> {

@@ -16,14 +16,13 @@ import {
   parseStartRequest,
   resumeSelectionMessage,
   renderFrameDiff,
-  managedPlainTextAction,
   shouldTreatRawInputAsPaste,
 } from "../src/tui.js";
-import { controlPath, readPendingControls, requestSteer, markControlHandled } from "../src/control.js";
+import { controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlHandled } from "../src/control.js";
 import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
-import { readSupervisorSettings } from "../src/settings.js";
+import { readSessionSettings } from "../src/settings.js";
 import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
-import { saveSupervisorRuntime } from "../src/workspace.js";
+import { saveRuntimeRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
 import { displayCellWidth } from "../src/display-width.js";
 
@@ -44,7 +43,7 @@ test("obsolete control.json interrupts are left intact and never replayed", asyn
   const project = await mkdtemp(join(tmpdir(), "supercodex-legacy-control-"));
   await mkdir(join(project, ".supercodex", "runtime"), { recursive: true });
   await writeFile(
-    controlPath(project),
+    join(project, ".supercodex", "runtime", "control.json"),
     JSON.stringify({
       id: "legacy-1",
       action: "interrupt",
@@ -59,7 +58,7 @@ test("obsolete control.json interrupts are left intact and never replayed", asyn
 
   const pending = await readPendingControls(project, "default");
   assert.equal(pending.length, 0);
-  assert.equal(JSON.parse(await readFile(controlPath(project),"utf8")).status,"pending");
+  assert.equal(JSON.parse(await readFile(join(project, ".supercodex", "runtime", "control.json"),"utf8")).status,"pending");
 });
 
 test("attach slash commands update next-turn settings and immediately switch auth when idle", async () => {
@@ -82,7 +81,7 @@ test("attach slash commands update next-turn settings and immediately switch aut
   assert.equal(await handleAttachInput(project, "default", "/reasoning xhigh", authManager), false);
   assert.equal(await handleAttachInput(project, "default", "/auth account-2", authManager), false);
 
-  const settings = await readSupervisorSettings(project, "default");
+  const settings = await readSessionSettings(project, "default");
   assert.equal(settings.model, "gpt-5.5");
   assert.equal(settings.reasoningEffort, "xhigh");
   assert.equal(settings.pendingAuthName, null);
@@ -104,11 +103,11 @@ test("attach slash auth queues next-turn switch while a run is active", async ()
       return join(project, "auth", name);
     },
   } as unknown as CodexAuthManager;
-  await saveSupervisorRuntime(project, { status: "running" }, "default");
+  await saveRuntimeRecord(project, { status: "running" }, "default");
 
   assert.equal(await handleAttachInput(project, "default", "/auth account-2", authManager), false);
 
-  const settings = await readSupervisorSettings(project, "default");
+  const settings = await readSessionSettings(project, "default");
   assert.equal(settings.pendingAuthName, "account-2");
   assert.deepEqual(usedAccounts, []);
 });
@@ -326,14 +325,6 @@ test("fresh managed sessions use sanitized unique run IDs", () => {
   assert.notEqual(first, second);
 });
 
-test("managed plain input stays on its current native thread until /new", () => {
-  for (const activeRunIsResume of [false,true]) {
-    assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:true,activeRunIsResume}), "steer");
-  }
-  assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:false,activeRunIsResume:false}),"initial_message");
-  assert.equal(managedPlainTextAction({supervisorRunning:true,activeRunStarted:true,activeRunIsResume:false}),"steer");
-});
-
 test("input viewport keeps long pasted text on one rendered row with visible cursor", () => {
   const view = inputViewport("> ", "0123456789abcdefghijklmnopqrstuvwxyz", 36, 12);
   assert.equal(view.line.length <= 12, true);
@@ -413,14 +404,14 @@ test("old scheduler preferences cannot override native session navigation",async
   const project=await mkdtemp(join(tmpdir(),"supercodex-native-settings-"));
   await mkdir(join(project,".supercodex","runtime"),{recursive:true});
   await writeFile(join(project,".supercodex","runtime","settings.json"),JSON.stringify({model:"native-model",reasoningEffort:"high",forceFreshNext:true,paused:true,cycle:99}));
-  assert.deepEqual(await readSupervisorSettings(project),{model:"native-model",reasoningEffort:"high"});
+  assert.deepEqual(await readSessionSettings(project),{model:"native-model",reasoningEffort:"high"});
 });
 
 
 test("native thread directory follows pagination and does not add stale local threads",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-thread-directory-"));
-  await saveSupervisorRuntime(project,{thread_id:"archived-or-absent",status:"running"},"old-run");
-  await saveSupervisorRuntime(project,{thread_id:"native-a",status:"running"},"existing-run");
+  await saveRuntimeRecord(project,{thread_id:"archived-or-absent",status:"running"},"old-run");
+  await saveRuntimeRecord(project,{thread_id:"native-a",status:"running"},"existing-run");
   const calls:unknown[]=[];
   const rows=await listNativeThreadSessions(project,async(method,params)=>{
     calls.push([method,params]);
@@ -430,4 +421,22 @@ test("native thread directory follows pagination and does not add stale local th
   assert.equal(calls.length,2);
   assert.deepEqual(rows.map(r=>[r.threadId,r.runId,r.name]),[["native-a","existing-run","Terrain"],["native-b","codex-native-b","Castle"]]);
   assert.equal(rows[0]?.status,"notLoaded");
+});
+
+
+test("obsolete setting and auth control entries are ignored without altering files", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-obsolete-controls-"));
+  const dir = controlPendingDir(project);
+  await mkdir(dir, { recursive: true });
+  for (const action of ["set_settings", "auth_use"]) {
+    const data = { id: action, action, status: "pending", settings: { model: "obsolete" }, authName: "obsolete", createdAt: "2026-04-30T00:00:00.000Z" };
+    await writeFile(join(dir, action + ".json"), JSON.stringify(data));
+  }
+  const stop = await requestTurnInterrupt(project);
+  const pending = await readPendingControls(project);
+  assert.deepEqual(pending.map(request => request.id), [stop.id]);
+  assert.equal(pending[0]?.message, undefined);
+  for (const action of ["set_settings", "auth_use"]) {
+    assert.equal(JSON.parse(await readFile(join(dir, action + ".json"), "utf8")).status, "pending");
+  }
 });

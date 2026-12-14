@@ -100,7 +100,7 @@ describe("OpenTUI frontend", () => {
     expect(observedToolState({...command,metadata:{status:"awaitingApproval"}})).toBe("waiting");
     expect(observedToolState({...command,metadata:{exitCode:0}})).toBe("success");
     expect(nativeDiff({id:"f",role:"file",title:"patch",parts:[],metadata:{changes:[{path:"a",diff:"@@ -1 +1 @@\n-old\n+new"}]}})).toContain("+new");
-    const base:RunSessionSummary={runId:"one",root:"",hasSession:true,hasRuntime:true,threadId:"abc",sessionId:"abc",turnId:null,status:"done",classification:"success",updatedAt:null,mtimeMs:1,preview:"Fix terrain"};
+    const base:RunSessionSummary={runId:"one",root:"",hasSession:true,hasRuntime:true,threadId:"abc",turnId:null,status:"done",classification:"success",updatedAt:null,mtimeMs:1,preview:"Fix terrain"};
     const sessions=[base,{...base,runId:"two",threadId:"xyz",preview:"修复城市",classification:"failure"}];
     expect(filterSavedSessions(sessions,"terrain success").map(s=>s.runId)).toEqual(["one"]);
     expect(filterSavedSessions(sessions,"城市 failure").map(s=>s.runId)).toEqual(["two"]);

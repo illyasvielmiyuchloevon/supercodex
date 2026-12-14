@@ -1,9 +1,10 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { defaultCodexHome } from "./auth.js";
-import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
-import { defaultRunId, sanitizeRunId, supervisorDataRoot } from "./settings.js";
+import { pathExists, readJson } from "./fs-utils.js";
+import { defaultRunId, sanitizeRunId, supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
+import { loadNativeSessionState, saveSessionRecord, sessionRecordPath, runtimeRecordPath } from "./workspace.js";
 
 export type RunSessionSource = "supercodex" | "codex";
 
@@ -13,7 +14,6 @@ export interface RunSessionSummary {
   hasSession: boolean;
   hasRuntime: boolean;
   threadId: string | null;
-  sessionId: string | null;
   turnId: string | null;
   status: string | null;
   classification: string | null;
@@ -71,14 +71,14 @@ export async function listNativeThreadSessions(projectInput:string,request:(meth
     for(const item of response.data){
       if(!isObject(item)||typeof item.id!=="string"||!item.id||typeof item.cwd!=="string"||!sameProjectPath(item.cwd,project))continue;
       if(rows.has(item.id))continue;
-      const existing=local.find(row=>row.threadId===item.id||row.sessionId===item.id);
+      const existing=local.find(row=>row.threadId===item.id);
       const runId=existing?.runId??sanitizeRunId("codex-"+item.id);
       const time=typeof item.updatedAt==="number"&&Number.isFinite(item.updatedAt)?item.updatedAt*1000:0;
       const date=time>0&&time<=8640000000000000?new Date(time).toISOString():null;
       rows.set(item.id,{
-        runId,root:existing?.root??supervisorDataRoot(project,runId),
+        runId,root:existing?.root??supercodexDataRoot(project,runId),
         hasSession:existing?.hasSession??false,hasRuntime:existing?.hasRuntime??false,
-        threadId:item.id,sessionId:item.id,turnId:null,
+        threadId:item.id,turnId:null,
         status:isObject(item.status)?firstString(item.status.type):firstString(item.status),
         classification:null,updatedAt:date,mtimeMs:time,
         source:"codex",cwd:item.cwd,nativePath:firstString(item.path,existing?.nativePath),
@@ -98,17 +98,15 @@ export async function prepareRunSessionForResume(projectInput: string, session: 
   }
 
   const runId = sanitizeRunId(session.runId);
-  const root = supervisorDataRoot(project, runId);
-  await writeJsonAtomic(join(root, "session.json"), {
+  const root = supercodexDataRoot(project, runId);
+  await saveSessionRecord(project, {
     thread_id: session.threadId,
-    session_id: session.sessionId ?? session.threadId,
     turn_id: session.turnId,
     importedFrom: "codex-session",
     title:session.name??null,
     preview:session.preview??null,
     nativeSessionPath: session.nativePath ?? null,
-    updatedAt: nowIso(),
-  });
+  }, runId);
 
   return {
     ...session,
@@ -140,8 +138,7 @@ export function resolveRunSessionSelector(sessions: RunSessionSummary[], selecto
   return sessions.find((session) =>
     session.runId === trimmed ||
     session.runId === sanitized ||
-    Boolean(session.threadId && session.threadId.startsWith(trimmed)) ||
-    Boolean(session.sessionId && session.sessionId.startsWith(trimmed))
+    Boolean(session.threadId && session.threadId.startsWith(trimmed))
   ) ?? null;
 }
 
@@ -173,12 +170,11 @@ export function formatRunSession(session: RunSessionSummary): string {
 }
 
 async function readRunSession(project: string, runId: string): Promise<RunSessionSummary> {
-  const root = supervisorDataRoot(project, runId);
-  const sessionPath = join(root, "session.json");
-  const runtimePath = join(root, "runtime.json");
-  const [session, runtime, hasSession, hasRuntime, mtimeMs] = await Promise.all([
-    readJson<JsonObject>(sessionPath, {}),
-    readJson<JsonObject>(runtimePath, {}),
+  const root = supercodexDataRoot(project, runId);
+  const sessionPath = sessionRecordPath(project, runId);
+  const runtimePath = runtimeRecordPath(project, runId);
+  const [{session, runtime}, hasSession, hasRuntime, mtimeMs] = await Promise.all([
+    loadNativeSessionState(project, runId),
     pathExists(sessionPath),
     pathExists(runtimePath),
     newestMtimeMs([root, sessionPath, runtimePath]),
@@ -191,8 +187,7 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
     root,
     hasSession,
     hasRuntime,
-    threadId: firstString(session.thread_id, runtime.thread_id, session.session_id),
-    sessionId: firstString(session.session_id, session.thread_id, runtime.thread_id),
+    threadId: firstString(session.thread_id, runtime.thread_id),
     turnId: firstString(session.turn_id, runtime.turn_id),
     status: firstString(runtime.status),
     classification: firstString(session.lastClassification, runtime.classification),
@@ -243,7 +238,7 @@ async function readCodexSessionForProject(project: string, filePath: string): Pr
   }
 
   const runId = sanitizeRunId(`codex-${metadata.id}`);
-  const root = supervisorDataRoot(project, runId);
+  const root = supercodexDataRoot(project, runId);
   const sessionPath = join(root, "session.json");
   const runtimePath = join(root, "runtime.json");
   const [hasSession, hasRuntime, fileMtimeMs, localMtimeMs] = await Promise.all([
@@ -260,7 +255,6 @@ async function readCodexSessionForProject(project: string, filePath: string): Pr
     hasSession,
     hasRuntime,
     threadId: metadata.id,
-    sessionId: metadata.id,
     turnId: null,
     status: metadata.source ?? "codex",
     classification: null,
@@ -368,12 +362,12 @@ function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions
   const seenThreadIds = new Set<string>();
   const add = (session: RunSessionSummary) => {
     const runId = sanitizeRunId(session.runId);
-    const threadId = session.threadId ?? session.sessionId;
+    const threadId = session.threadId;
     if (seenRunIds.has(runId)) {
       return;
     }
     if (threadId && seenThreadIds.has(threadId)) {
-      const existing = result.find(item => (item.threadId ?? item.sessionId) === threadId);
+      const existing = result.find(item => item.threadId === threadId);
       if (existing && !existing.preview && session.preview) existing.preview = session.preview;
       if (existing && !existing.name && session.name) existing.name=session.name;
       if (existing && !existing.nativePath && session.nativePath) existing.nativePath=session.nativePath;

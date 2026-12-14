@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { readText, readJson, writeJsonAtomic } from "../fs-utils.js";
 import { normalizeTuiLanguage, resolveTuiLocale, type TuiLanguage, type TuiLocale } from "../tui-i18n.js";
-import { defaultRunId, sanitizeRunId, supervisorDataRoot } from "../settings.js";
+import { defaultRunId, sanitizeRunId, supercodexDataRoot } from "../settings.js";
 import type { JsonObject } from "../types.js";
 
 export const agentTuiColorKeys = [
@@ -69,7 +69,7 @@ export function agentTuiConfigPaths(projectInput: string, runId?: string | null,
     join(project, ".supercodex", "runtime", "tui.json"),
   ];
   if (cleanRunId !== defaultRunId) {
-    paths.push(join(supervisorDataRoot(project, cleanRunId), "tui.json"));
+    paths.push(join(supercodexDataRoot(project, cleanRunId), "tui.json"));
   }
   const custom = typeof env.SUPERCODEX_TUI_CONFIG === "string" && env.SUPERCODEX_TUI_CONFIG.trim()
     ? resolve(project, env.SUPERCODEX_TUI_CONFIG.trim())

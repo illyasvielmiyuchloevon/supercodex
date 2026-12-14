@@ -40,7 +40,7 @@ export function AgentPrompt(props: {
   initialValue?: string;
   inputId?: string;
   onInputReady?: (textarea: TextareaRenderable) => void;
-  supervisorRunning?: boolean;
+  sessionRunning?: boolean;
   interactionPending?: boolean;
   onSubmit?: (value: string, textarea: TextareaRenderable) => void | Promise<void>;
   recordHistory?: boolean;
@@ -201,7 +201,7 @@ export function AgentPrompt(props: {
       setPasteSummaries([]);
       return;
     }
-    if (event.name === "escape" && props.supervisorRunning) {
+    if (event.name === "escape" && props.sessionRunning) {
       event.preventDefault();
       event.stopPropagation();
       await props.onStopRequest?.();
@@ -395,7 +395,7 @@ export function AgentPrompt(props: {
         />
         <Show when={layout().actionRows>0}>
         <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
-          <text fg={props.theme.muted} wrapMode="none">{props.supervisorRunning&&!props.interactionPending&&!props.picker?t("Esc stop"):" "}</text>
+          <text fg={props.theme.muted} wrapMode="none">{props.sessionRunning&&!props.interactionPending&&!props.picker?t("Esc stop"):" "}</text>
           <text fg={props.picker?props.theme.muted:props.theme.primary} wrapMode="none" onMouseUp={()=>void submit()}>{t("Send")} ↵</text>
         </box>
         </Show>

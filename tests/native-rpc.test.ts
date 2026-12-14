@@ -22,6 +22,6 @@ test("clarification is bounded and does not authorize execution",()=>{
   const prompt=clarificationPrompt("Build a game");
   assert.match(prompt,/at most 10/);
   assert.match(prompt,/without implementing/);
-  assert.match(prompt,/Do not create a PRD, PLAN or goal automatically/);
+  assert.match(prompt,/Do not start implementation or a native goal automatically/);
   assert.match(prompt,/Build a game/);
 });

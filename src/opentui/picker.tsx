@@ -1,8 +1,7 @@
 import { displayCellWidth, padRightCells, shortenByCellWidth, wrapLinesByCellWidth } from "../display-width.js";
 import { tr } from "../tui-i18n.js";
 import { useTuiLocale } from "./i18n-context.js";
-import type { ScrollBoxRenderable } from "@opentui/core";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, Show } from "solid-js";
 import { pickerPanelLayout } from "./input-layout.js";
 import type { AgentTuiTheme } from "./theme";
 
@@ -44,7 +43,7 @@ export function PickerPanel(props: {
   onClose?: () => void;
   formatOption?: (option: AgentPickerOption, index: number, width: number, current: boolean) => string;
 }) {
-  const [scrollRef,setScrollRef]=createSignal<ScrollBoxRenderable>();
+  const [viewportStart, setViewportStart] = createSignal(0);
   const [mouseActive, setMouseActive] = createSignal(false);
   const locale=useTuiLocale();
   const layout=createMemo(()=>pickerPanelLayout({
@@ -54,76 +53,37 @@ export function PickerPanel(props: {
     commandColumns:props.picker.commandColumns,
     preview:props.picker.searchable&&!props.picker.commandColumns&&props.picker.options.some(o=>o.preview&&o.preview!==o.label),
   }));
-  const rowMode=()=>layout().rowHeight===2?"stacked":"columns";
-  const optionHeight=()=>layout().rowHeight;
-  const syntaxHeight=()=>layout().syntaxRows;
-  createEffect(() => {
-    const selected = clamp(props.selection, 0, Math.max(0, props.picker.options.length - 1));
-    const scroll=scrollRef();
-    const viewport=layout().optionRows;
-    if (!scroll || scroll.isDestroyed) return;
-    const row=selected*optionHeight();
-    if (row < scroll.scrollTop) {
-      scroll.scrollTo(row);
-      return;
-    }
-    const viewportHeight = Math.max(1,viewport);
-    if (row+optionHeight() > scroll.scrollTop + viewportHeight) {
-      scroll.scrollTo(row - viewportHeight + optionHeight());
-    }
+  const capacity=()=>Math.max(1,Math.floor(layout().optionRows/layout().rowHeight));
+  const visibleOptions=createMemo(()=>props.picker.options.slice(viewportStart(),viewportStart()+capacity()));
+  // A single bounded list owns the visible rows. Avoid moving rendered Yoga
+  // children between a scrollbox and a second fallback tree during resize.
+  createEffect(()=>{
+    const count=props.picker.options.length, size=capacity();
+    const selected=clamp(props.selection,0,Math.max(0,count-1));
+    setViewportStart(previous=>{
+      const start=clamp(previous,0,Math.max(0,count-size));
+      if(selected<start)return selected;
+      if(selected>=start+size)return selected-size+1;
+      return start;
+    });
   });
+  const syntaxHeight=()=>layout().syntaxRows;
 
   const prefixWidth=()=>props.picker.commandColumns||props.picker.searchable?2:Math.max(6,String(props.picker.options.length).length+4);
   const labelWidth=()=>pickerLabelWidth(props.picker.options,Math.max(1,layout().rowWidth-prefixWidth()));
   const descriptionWidth=()=>Math.max(0,layout().rowWidth-prefixWidth()-labelWidth()-2);
   const description=(option:AgentPickerOption)=>[option.description,option.footer].filter(Boolean).join(" · ");
   const optionPrefix=(index:number,selected:boolean,current:boolean)=> (selected?"> ":current?"* ":"  ")+(props.picker.commandColumns||props.picker.searchable?"":String(index+1).padStart(prefixWidth()-4," ")+". ");
-  const optionRows = () => (
-    <For each={props.picker.options}>
-      {(option, index) => {
-        const selected = () => index() === props.selection;
-        const current = () => option.id === props.picker.currentId;
-        return (
-          <box
-            height={optionHeight()}
-            flexShrink={0}
-            paddingLeft={1}
-            paddingRight={1}
-            backgroundColor={selected() ? optionBackground(option, props.theme) : props.theme.panel}
-            onMouseMove={() => setMouseActive(true)}
-            onMouseOver={() => {
-              if (mouseActive()) props.onSelect?.(index());
-            }}
-            onMouseDown={() => {
-              setMouseActive(true);
-              props.onSelect?.(index());
-            }}
-            onMouseUp={() => void props.onChoose?.(option)}
-          >
-            <Show when={rowMode()==="stacked"} fallback={
-              <Show when={!props.formatOption} fallback={
-                <text fg={optionText(option,props.theme,selected(),current())} wrapMode="none">
-                  {selected()?"> ":"  "}{props.formatOption!(option,index(),Math.max(1,layout().rowWidth-2),current())}
-                </text>
-              }>
-                <box flexDirection="row" height={1}>
-                  <text width={prefixWidth()} flexShrink={0} fg={optionText(option,props.theme,selected(),current())} wrapMode="none">{optionPrefix(index(),selected(),current())}</text>
-                  <text width={labelWidth()} flexShrink={0} fg={optionText(option,props.theme,selected(),current())} wrapMode="none">{truncateAscii(option.label,labelWidth())}</text>
-                  <Show when={descriptionWidth()>0}>
-                    <text width={2} flexShrink={0}>  </text>
-                    <text width={descriptionWidth()} flexShrink={0} fg={selected()&&option.variant==="danger"?props.theme.selectedText:props.theme.muted} wrapMode="none">{truncateAscii(description(option),descriptionWidth())}</text>
-                  </Show>
-                </box>
-              </Show>
-            }>
-              <text fg={optionText(option,props.theme,selected(),current())} wrapMode="none"><b>{truncateAscii(optionPrefix(index(),selected(),current())+option.label,layout().rowWidth)}</b></text>
-              <text fg={selected()&&option.variant==="danger"?props.theme.selectedText:props.theme.muted} wrapMode="none">{truncateAscii(" ".repeat(prefixWidth())+description(option),layout().rowWidth)}</text>
-            </Show>
-          </box>
-        );
-      }}
-    </For>
-  );
+  function optionLines(option:AgentPickerOption,index:number,selected:boolean,current:boolean):string {
+    const prefix=optionPrefix(index,selected,current);
+    if(layout().rowHeight===2){
+      return truncateAscii(prefix+option.label,layout().rowWidth)+"\n"+
+        truncateAscii(" ".repeat(prefixWidth())+description(option),layout().rowWidth);
+    }
+    if(props.formatOption)return (selected?"> ":"  ")+props.formatOption(option,index,Math.max(1,layout().rowWidth-2),current);
+    const label=padRightCells(truncateAscii(option.label,labelWidth()),labelWidth());
+    return prefix+label+(descriptionWidth()>0?"  "+truncateAscii(description(option),descriptionWidth()):"");
+  }
 
   return (
     <Show when={layout().totalRows>0}>
@@ -166,27 +126,30 @@ export function PickerPanel(props: {
           </box>
         }
       >
-        <Show
-          when={props.picker.options.length*optionHeight() > layout().optionRows}
-          fallback={optionRows()}
-        >
-          <scrollbox
-            ref={(ref: ScrollBoxRenderable) => setScrollRef(ref)}
-            id="workspace-picker-options"
-            height={layout().optionRows}
-            flexShrink={0}
-            backgroundColor={props.theme.panel}
-            verticalScrollbarOptions={{
-              visible: true,
-              trackOptions: {
-                backgroundColor: props.theme.panel,
-                foregroundColor: props.theme.border,
-              },
-            }}
-          >
-            {optionRows()}
-          </scrollbox>
-        </Show>
+        <box id="workspace-picker-options" height={layout().optionRows} flexShrink={0}
+          overflow="hidden" backgroundColor={props.theme.panel}
+          onMouseScroll={event=>{
+            const direction=event.scroll?.direction;
+            if(direction!=="up"&&direction!=="down")return;
+            const step=Math.max(1,Math.round(Math.abs(event.scroll?.delta??1)));
+            props.onSelect?.(clamp(props.selection+(direction==="up"?-step:step),0,Math.max(0,props.picker.options.length-1)));
+          }}>
+          <Index each={visibleOptions()}>{(option,slot)=>{
+            const index=()=>viewportStart()+slot;
+            const selected=()=>index()===props.selection;
+            const current=()=>option().id===props.picker.currentId;
+            return <box height={layout().rowHeight} flexShrink={0} paddingLeft={1} paddingRight={1}
+              backgroundColor={selected()?optionBackground(option(),props.theme):props.theme.panel}
+              onMouseMove={()=>setMouseActive(true)}
+              onMouseOver={()=>{if(mouseActive())props.onSelect?.(index());}}
+              onMouseDown={()=>{setMouseActive(true);props.onSelect?.(index());}}
+              onMouseUp={()=>void props.onChoose?.(option())}>
+              <text fg={optionText(option(),props.theme,selected(),current())} wrapMode="none">
+                {optionLines(option(),index(),selected(),current())}
+              </text>
+            </box>;
+          }}</Index>
+        </box>
       </Show>
       <Show when={layout().previewRows>0}>
         <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>

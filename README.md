@@ -45,7 +45,7 @@ Type `/` for commands, Enter to send, Shift/Alt/Ctrl+Enter or Ctrl+J for newline
 Multiple open conversations appear as tabs. Click a tab or press F8 to switch; F5 searches open and saved sessions and can create a blank tab. Switching never interrupts a native turn. Each tab keeps its own draft, transcript, settings and pending requests. Use `/close` to close the current tab and connection, or `/exit` to close all owned connections. Ordinary Codex authentication supports independent simultaneous App Server connections. The existing saved-account router retains its exclusive writable credential lease; other tabs remain browsable/editable and starting another thread releases idle connections without interrupting a running turn.
 
 
-The header's New and Sessions controls use the same paths as /new and F5. The directory prefers Codex's paginated `thread/list` for the current project. Opening a saved conversation uses `thread/read`, not `thread/resume`. Use `/rename <name>` to call `thread/name/set` and update the title after success. Local history files remain a fallback if native reads fail. Sending a message continues the native thread; old local pause/fresh-next settings and control.json are no longer replayed.
+The header's New and Sessions controls use the same paths as /new and F5. The directory prefers Codex's paginated `thread/list` for the current project. Opening a saved conversation uses `thread/read`, not `thread/resume`. Use `/rename <name>` to call `thread/name/set` and update the title after success. Local history files remain a fallback if native reads fail. Sending a message continues the native thread; obsolete local scheduler settings and control files are never replayed.
 
 ## Managed OpenTUI
 
@@ -60,7 +60,7 @@ The header's New and Sessions controls use the same paths as /new and F5. The di
 | /interactions | Show outstanding native requests. |
 | /answer <text-or-json> | Reply to Codex's question or MCP elicitation. |
 | /approve, /deny, /cancel | Respond to an applicable native approval request. |
-| /interrupt, /pause, /resume current | Control execution or the native goal. |
+| /interrupt, /pause, /resume current | Interrupt the current native turn, pause or resume the native goal. Send a separate message to continue. |
 | /status, /runs | Inspect status and saved sessions. |
 | /settings | Open the interactive settings hub. |
 
@@ -99,7 +99,7 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores session IDs, native goal status, operator controls and interaction records. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external development or acceptance loop. Account routing is a transport recovery feature, not an agent workflow. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
+`.supercodex/runtime` stores the native Codex `thread_id`, goal status, user control requests and interaction records. Historical `session_id` aliases are normalized only when reading records; new records use `thread_id` alone. Old queued settings and account-switch controls are ignored; session preferences are stored directly. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external development or acceptance loop. Account routing is a transport recovery feature, not an agent workflow. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
 
 `supercodex init` creates runtime storage only. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach.
 

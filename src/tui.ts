@@ -11,7 +11,7 @@ import { requestSteer, requestTurnInterrupt, requestResume, requestPause } from 
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
-import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
+import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
 import {
   answerInteraction,
   chooseInteraction,
@@ -20,20 +20,19 @@ import {
   type InteractionRecord,
 } from "./interactions.js";
 import {
-  copySupervisorSessionPreferences,
+  copySessionPreferences,
   parseApprovalPolicy,
   parsePermissionSetting,
   parseReasoningEffort,
   parseSandboxMode,
-  patchSupervisorSettings,
-  readSupervisorSettings,
+  patchSessionSettings,
+  readSessionSettings,
   sanitizeRunId,
 } from "./settings.js";
 import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload } from "./run-sessions.js";
-import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
+import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
 import { canonicalSlashCommandName, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { managedPlainTextAction } from "./managed-input.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
 import { isTextareaNewlineKey } from "./opentui/textarea-keybindings.js";
 import type { JsonObject } from "./types.js";
@@ -65,18 +64,27 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   const project = resolve(options.project);
   const resumeRunId = sanitizeRunId(options.runId);
   let activeRunId = options.managed ? createFreshRunId() : resumeRunId;
-  let activeRunStarted = !options.managed;
-  let activeRunIsResume = false;
   let tail = new LogTail();
   let currentEventLog: string | null = null;
   let currentStderrLog: string | null = null;
-  let supervisorPromise: Promise<number> | null = null;
+  let sessionTask: Promise<number> | null = null;
+  const launchSession = (goal?: string) => {
+    const task = startLineSession({
+      project,
+      runId: activeRunId,
+      goal,
+      authManager: options.authManager,
+      appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
+    });
+    sessionTask = task;
+    void task.finally(() => { if (sessionTask === task) sessionTask = null; });
+  };
 
   console.log(`SuperCodex · ${project} · /help`);
 
   const interval = setInterval(() => {
     void (async () => {
-      const runtime = await loadSupervisorRuntime(project, activeRunId);
+      const runtime = await loadRuntimeRecord(project, activeRunId);
       currentEventLog = typeof runtime.eventLogPath === "string" ? runtime.eventLogPath : currentEventLog;
       currentStderrLog = typeof runtime.stderrPath === "string" ? runtime.stderrPath : currentStderrLog;
       if (currentEventLog) {
@@ -101,7 +109,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
       if (options.managed) {
         const goalRequest = parseGoalRequest(line);
         if (goalRequest !== null) {
-          if (supervisorPromise) {
+          if (sessionTask) {
             console.log("[supercodex] run is already active; interrupt or wait before starting a new goal.");
             continue;
           }
@@ -110,70 +118,38 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             continue;
           }
           activeRunId = createFreshRunId();
-          activeRunStarted = true;
-          activeRunIsResume = false;
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
-          const started = await startManagedSupervisor({
-            project,
-            runId: activeRunId,
-            goalOrInstruction: goalRequest,
-            operatorIntervention: false,
-            goalMode: true,
-            authManager: options.authManager,
-            appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-            current: supervisorPromise,
-          });
-          supervisorPromise = started.task;
-          void started.task?.finally(() => {
-            if (supervisorPromise === started.task) {
-              supervisorPromise = null;
-            }
-          });
+          launchSession(goalRequest);
           continue;
         }
         const newRequest = parseNewRequest(line);
         if (newRequest !== null) {
-          if (supervisorPromise) {
+          if (sessionTask) {
             console.log("[supercodex] run is already active; interrupt or wait before starting a new session.");
             continue;
           }
           const previousRunId = activeRunId;
           activeRunId = createFreshRunId();
-          activeRunStarted = false;
-          activeRunIsResume = false;
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
-          await copySupervisorSessionPreferences(project, previousRunId, activeRunId);
+          await copySessionPreferences(project, previousRunId, activeRunId);
           console.log(`[supercodex] new session ${activeRunId}.`);
           if (!newRequest.trim()) {
             continue;
           }
-          activeRunStarted = true;
-          const started = await startManagedSupervisor({
-            project,
-            runId: activeRunId,
-            goalOrInstruction: newRequest,
-            operatorIntervention: true,
-            authManager: options.authManager,
-            appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-            current: supervisorPromise,
-          });
-          supervisorPromise = started.task;
-          void started.task?.finally(() => {
-            if (supervisorPromise === started.task) {
-              supervisorPromise = null;
-            }
-          });
+
+          await requestSteer(project, newRequest.trim(), activeRunId);
+          launchSession();
           continue;
         }
         const resumeRequest = parseResumeRequest(line) ?? parseStartRequest(line);
         if (resumeRequest !== null) {
           const selector = resumeRequest.trim();
           if (selector === "current" || selector === "--current") {
-            if(!supervisorPromise){console.log("No live native session. Send a message to continue.");continue;}
+            if(!sessionTask){console.log("No live native session. Send a message to continue.");continue;}
             await requestResume(project,activeRunId);
             console.log("[supercodex] Native goal resume requested.");
             continue;
@@ -189,14 +165,12 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             console.log(formatRunSessions(sessions));
             continue;
           }
-          if (supervisorPromise) {
+          if (sessionTask) {
             console.log("[supercodex] run is already active; wait for it to stop or interrupt it before switching sessions.");
             continue;
           }
           const prepared = await prepareRunSessionForResume(project, selected);
           activeRunId = prepared.runId;
-          activeRunStarted = true;
-          activeRunIsResume = true;
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
@@ -205,54 +179,13 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           continue;
         }
         if (line.trim() && !line.trim().startsWith("/")) {
-          const action = managedPlainTextAction({
-            supervisorRunning: Boolean(supervisorPromise),
-            activeRunStarted,
-            activeRunIsResume,
-          });
-          if (action === "initial_message") {
-            activeRunStarted = true;
-            const started = await startManagedSupervisor({
-              project,
-              runId: activeRunId,
-              goalOrInstruction: line.trim(),
-              operatorIntervention: true,
-              authManager: options.authManager,
-              appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-              current: supervisorPromise,
-            });
-            supervisorPromise = started.task;
-            void started.task?.finally(() => {
-              if (supervisorPromise === started.task) {
-                supervisorPromise = null;
-              }
-            });
-            continue;
-          }
           const request = await requestSteer(project, line.trim(), activeRunId);
-          activeRunStarted = true;
-          console.log(`[supercodex] queued operator message ${request.id}`);
-          if (!supervisorPromise) {
-            const started = await startManagedSupervisor({
-              project,
-              runId: activeRunId,
-              goalOrInstruction: "",
-              operatorIntervention: true,
-              authManager: options.authManager,
-              appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-              current: supervisorPromise,
-            });
-            supervisorPromise = started.task;
-            void started.task?.finally(() => {
-              if (supervisorPromise === started.task) {
-                supervisorPromise = null;
-              }
-            });
-          }
+          console.log(`[supercodex] queued user message ${request.id}`);
+          if (!sessionTask) launchSession();
           continue;
         }
       }
-      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { supervisorRunning: Boolean(supervisorPromise) });
+      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { sessionRunning: Boolean(sessionTask) });
       if (shouldExit) {
         return 0;
       }
@@ -263,51 +196,31 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   }
 }
 
-async function startManagedSupervisor(input: {
+async function startLineSession(input: {
   project: string;
   runId: string;
-  goalOrInstruction: string;
+  goal?: string;
   authManager: CodexAuthManager;
   appServerOptions: AppServerOptions;
-  current: Promise<number> | null;
-  operatorIntervention?: boolean;
-  goalMode?: boolean;
-  report?: (message: string) => void;
-}): Promise<{ task: Promise<number> | null }> {
-  const report = input.report ?? ((message: string) => console.log(message));
-  if (input.current) {
-    report("[supercodex] run is already active; plain text will steer the active turn.");
-    if (input.goalOrInstruction.trim()) {
-      await requestSteer(input.project, input.goalOrInstruction.trim(), input.runId);
-    }
-    return { task: input.current };
-  }
-  const instruction = input.goalOrInstruction.trim();
-  if (instruction && input.operatorIntervention) {
-    await requestSteer(input.project, instruction, input.runId);
-  }
+}): Promise<number> {
   const config = {
-    ...defaultSupervisorConfig(input.project),
-    goal: input.operatorIntervention ? "" : instruction,
-    goalMode: Boolean(input.goalMode),
+    ...defaultNativeSessionConfig(input.project),
+    initialPrompt: input.goal ?? "",
+    goalMode: Boolean(input.goal),
     runId: input.runId,
     authManager: input.authManager,
-    operatorIntervention: Boolean(input.operatorIntervention),
     appServerOptions: { ...input.appServerOptions, streamConsole: false },
-    supervisorConsole: false,
+    sessionConsole: false,
   };
-  report(input.operatorIntervention ? `[supercodex] starting fresh session ${input.runId}.` : `[supercodex] starting/resuming run ${input.runId}.`);
-  const promise = (async () => {
-    try {
-      const code = await new Supervisor(config).run();
-      report(`[supercodex] run stopped with code=${code}`);
-      return code;
-    } catch (error) {
-      report(`[supercodex] run failed: ${error instanceof Error ? error.message : String(error)}`);
-      return 1;
-    }
-  })();
-  return { task: promise };
+  console.log(`[supercodex] starting/resuming native session ${input.runId}.`);
+  try {
+    const code = await new NativeSession(config).run();
+    console.log(`[supercodex] session stopped with code=${code}`);
+    return code;
+  } catch (error) {
+    console.log(`[supercodex] session failed: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
 }
 
 export function parseStartRequest(rawLine: string): string | null {
@@ -375,14 +288,13 @@ export function createFreshRunId(): string {
   return sanitizeRunId(`session-${stamp}-${randomUUID().slice(0, 8)}`);
 }
 
-export { managedPlainTextAction } from "./managed-input.js";
 
 export async function handleAttachInput(
   projectInput: string,
   runIdInput: string | null | undefined,
   rawLine: string,
   authManager: CodexAuthManager,
-  options: { supervisorRunning?: boolean } = {},
+  options: { sessionRunning?: boolean } = {},
 ): Promise<boolean> {
   const project = resolve(projectInput);
   const runId = sanitizeRunId(runIdInput);
@@ -452,18 +364,18 @@ export async function handleAttachInput(
       return false;
     case "model":
       if (!arg) {
-        console.log(JSON.stringify(await readSupervisorSettings(project, runId), null, 2));
+        console.log(JSON.stringify(await readSessionSettings(project, runId), null, 2));
         return false;
       }
-      await patchSupervisorSettings(project, { model: arg }, runId);
+      await patchSessionSettings(project, { model: arg }, runId);
       console.log(`[supercodex] model set for next turn: ${arg}`);
       return false;
     case "reasoning":
       if (!arg) {
-        console.log(JSON.stringify(await readSupervisorSettings(project, runId), null, 2));
+        console.log(JSON.stringify(await readSessionSettings(project, runId), null, 2));
         return false;
       }
-      await patchSupervisorSettings(project, { reasoningEffort: parseReasoningEffort(arg) }, runId);
+      await patchSessionSettings(project, { reasoningEffort: parseReasoningEffort(arg) }, runId);
       console.log(`[supercodex] reasoning set for next turn: ${arg}`);
       return false;
     case "auth":
@@ -471,61 +383,65 @@ export async function handleAttachInput(
         console.log(JSON.stringify({ accounts: await authManager.listAccounts(), active: await authManager.activeAccount() }, null, 2));
         return false;
       }
-      if (await shouldApplyAuthImmediately(project, runId, Boolean(options.supervisorRunning))) {
+      if (await shouldApplyAuthImmediately(project, runId, Boolean(options.sessionRunning))) {
         await authManager.useAccount(arg);
-        await patchSupervisorSettings(project, { pendingAuthName: null }, runId);
+        await patchSessionSettings(project, { pendingAuthName: null }, runId);
         console.log(`[supercodex] auth switched immediately: ${await authManager.activeAccount()}`);
         return false;
       }
-      await patchSupervisorSettings(project, { pendingAuthName: arg }, runId);
+      await patchSessionSettings(project, { pendingAuthName: arg }, runId);
       console.log(`[supercodex] auth set for next turn: ${arg}`);
       return false;
     case "permissions":
     case "permission":
     case "perms":
       if (!arg) {
-        console.log(formatPermissionsHelp(await readSupervisorSettings(project, runId)));
+        console.log(formatPermissionsHelp(await readSessionSettings(project, runId)));
         return false;
       }
       {
-        const next = await patchSupervisorSettings(project, parsePermissionSetting(arg), runId);
-        console.log(`[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? defaultAppServerOptions.sandbox} approval=${next.approvalPolicy ?? defaultAppServerOptions.approvalPolicy}`);
+        const next = await patchSessionSettings(project, parsePermissionSetting(arg), runId);
+        console.log(`[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? "native default"} approval=${next.approvalPolicy ?? "native default"}`);
       }
       return false;
     case "sandbox":
       if (!arg) {
-        console.log(formatPermissionsHelp(await readSupervisorSettings(project, runId)));
+        console.log(formatPermissionsHelp(await readSessionSettings(project, runId)));
         return false;
       }
       {
-        const next = await patchSupervisorSettings(project, { sandbox: parseSandboxMode(arg) }, runId);
+        const next = await patchSessionSettings(project, { sandbox: parseSandboxMode(arg) }, runId);
         console.log(`[supercodex] sandbox set for next turn: ${next.sandbox}`);
       }
       return false;
     case "approval":
     case "ask-for-approval":
       if (!arg) {
-        console.log(formatPermissionsHelp(await readSupervisorSettings(project, runId)));
+        console.log(formatPermissionsHelp(await readSessionSettings(project, runId)));
         return false;
       }
       {
-        const next = await patchSupervisorSettings(project, { approvalPolicy: parseApprovalPolicy(arg) }, runId);
+        const next = await patchSessionSettings(project, { approvalPolicy: parseApprovalPolicy(arg) }, runId);
         console.log(`[supercodex] approval set for next turn: ${next.approvalPolicy}`);
       }
       return false;
     case "interrupt": {
-      const request = await requestTurnInterrupt(project, arg, runId);
+      if (arg) {
+        console.log("Usage: /interrupt — send a separate message to continue.");
+        return false;
+      }
+      const request = await requestTurnInterrupt(project, runId);
       console.log(`[supercodex] interrupt queued ${request.id}`);
       return false;
     }
     case "pause":
-      if(!options.supervisorRunning) {console.log("No live native session.");return false;}
+      if(!options.sessionRunning) {console.log("No live native session.");return false;}
       await requestPause(project,runId);
       console.log("[supercodex] Native goal pause requested.");
       return false;
     case "resume":
       if (arg === "current" || arg === "--current") {
-        if(!options.supervisorRunning){console.log("No live native session. Send a message to continue.");return false;}
+        if(!options.sessionRunning){console.log("No live native session. Send a message to continue.");return false;}
         await requestResume(project,runId);
         console.log("[supercodex] Native goal resume requested.");
         return false;
@@ -587,8 +503,8 @@ async function printAttachStatus(project: string, runId: string, authManager: Co
     return;
   }
   const snapshot = await loadNativeSessionState(project, runId);
-  const runtime = await loadSupervisorRuntime(project, runId);
-  const settings = await readSupervisorSettings(project, runId);
+  const runtime = snapshot.runtime;
+  const settings = await readSessionSettings(project, runId);
   const effectiveCodexConfig = await readEffectiveCodexConfig(authManager);
   console.log(
     JSON.stringify(
@@ -620,7 +536,7 @@ async function freshIdleStatus(project: string, runId: string, authManager: Code
     runtimeStatus: "idle",
     threadId: null,
     turnId: null,
-    settings: await readSupervisorSettings(project, runId),
+    settings: await readSessionSettings(project, runId),
     effectiveCodexConfig: await readEffectiveCodexConfig(authManager),
     activeAuth: await authManager.activeAccount(),
     auth: {
@@ -632,8 +548,8 @@ async function freshIdleStatus(project: string, runId: string, authManager: Code
 }
 
 function formatPermissionsHelp(settings: { sandbox?: string | null; approvalPolicy?: string | null }): string {
-  const sandbox = settings.sandbox ?? defaultAppServerOptions.sandbox;
-  const approval = settings.approvalPolicy ?? defaultAppServerOptions.approvalPolicy;
+  const sandbox = settings.sandbox ?? "native default";
+  const approval = settings.approvalPolicy ?? "native default";
   return [
     `current permissions: ${formatPermissionModeLabel(settings)}; sandbox=${sandbox} approval=${approval}`,
     "modes: /permissions default | auto-review | full-access",
@@ -645,8 +561,8 @@ function formatPermissionsHelp(settings: { sandbox?: string | null; approvalPoli
 }
 
 function formatPermissionModeLabel(settings: { sandbox?: string | null; approvalPolicy?: string | null }): string {
-  const sandbox = settings.sandbox ?? defaultAppServerOptions.sandbox;
-  const approval = settings.approvalPolicy ?? defaultAppServerOptions.approvalPolicy;
+  const sandbox = settings.sandbox ?? "native default";
+  const approval = settings.approvalPolicy ?? "native default";
   if (!settings.sandbox && !settings.approvalPolicy) {
     return "Default permissions";
   }
@@ -685,11 +601,11 @@ function parseSlashCommand(line: string): { command: string; arg: string } {
   return { command: canonicalSlashCommandName(trimmed.slice(0, space)), arg: trimmed.slice(space).trim() };
 }
 
-async function shouldApplyAuthImmediately(project: string, runId: string, supervisorRunning: boolean): Promise<boolean> {
-  if (supervisorRunning) {
+async function shouldApplyAuthImmediately(project: string, runId: string, sessionRunning: boolean): Promise<boolean> {
+  if (sessionRunning) {
     return false;
   }
-  const runtime = await loadSupervisorRuntime(project, runId);
+  const runtime = await loadRuntimeRecord(project, runId);
   return !isActiveRuntimeStatus(runtime.status);
 }
 

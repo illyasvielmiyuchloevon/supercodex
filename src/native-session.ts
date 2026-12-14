@@ -1,34 +1,31 @@
 import { resolve } from "node:path";
 import { CodexAuthManager } from "./auth.js";
-import { defaultAppServerOptions, AppServerRunner, type AppServerOptions } from "./app-server.js";
+import { defaultAppServerOptions, AppServerRunner, applySessionSettings, type AppServerOptions } from "./app-server.js";
 import { markControlHandled, readPendingControls } from "./control.js";
 import {
-  ensureSupervisorGitignore,
-  loadRecoverableSupervisorSession,
+  ensureSupercodexGitignore,
+  loadNativeSessionState,
   recordProgress,
-  saveSupervisorSession,
+  saveSessionRecord,
 } from "./workspace.js";
 import {
   consumePendingAuthName,
-  patchSupervisorSettings,
-  readSupervisorSettings,
+  readSessionSettings,
   sanitizeRunId,
-  type SupervisorRuntimeSettings,
 } from "./settings.js";
 import type { CodexRunResult } from "./types.js";
 import { runWithAccountRouting } from "./account-router.js";
 
 
-export interface SupervisorConfig {
+export interface NativeSessionConfig {
   project: string;
-  goal: string;
+  initialPrompt: string;
   dryRun: boolean;
   appServerOptions: AppServerOptions;
   authManager?: CodexAuthManager | null;
-  operatorIntervention?: boolean;
   goalMode?: boolean;
   runId?: string | null;
-  supervisorConsole: boolean;
+  sessionConsole: boolean;
   keepAlive?: boolean;
 }
 
@@ -48,17 +45,16 @@ export interface Runner {
   }): Promise<CodexRunResult>;
 }
 
-export function defaultSupervisorConfig(project: string): SupervisorConfig {
+export function defaultNativeSessionConfig(project: string): NativeSessionConfig {
   return {
     project,
-    goal: "",
+    initialPrompt: "",
     dryRun: false,
     appServerOptions: defaultAppServerOptions,
     authManager: null,
-    operatorIntervention: false,
     goalMode: false,
     runId: "default",
-    supervisorConsole: true,
+    sessionConsole: true,
   };
 }
 
@@ -104,11 +100,11 @@ export class DryRunRunner implements Runner {
   }
 }
 
-export class Supervisor {
+export class NativeSession {
   private readonly injectedRunner?: Runner;
 
   constructor(
-    private readonly config: SupervisorConfig,
+    private readonly config: NativeSessionConfig,
     runner?: Runner,
   ) {
     this.injectedRunner = runner;
@@ -119,21 +115,21 @@ export class Supervisor {
   async run(): Promise<number> {
     const project = resolve(this.config.project);
     const runId = sanitizeRunId(this.config.runId);
-    await ensureSupervisorGitignore(project);
+    await ensureSupercodexGitignore(project);
     const pending = await this.handleQueuedControlsBeforeTurn(project, runId);
-    const saved = await loadRecoverableSupervisorSession(project, runId);
-    const goal = this.config.goal.trim();
+    const { session: saved } = await loadNativeSessionState(project, runId);
+    const initialPrompt = this.config.initialPrompt.trim();
     const storedThreadId = resumableThreadId(saved);
-    const prompt = pending?.trim() || (this.config.goalMode && goal ? "/goal " + goal : goal);
-    const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && goal && saved.goal_objective !== goal) ? null : storedThreadId;
+    const prompt = pending?.trim() || (this.config.goalMode && initialPrompt ? "/goal " + initialPrompt : initialPrompt);
+    const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && initialPrompt && saved.goal_objective !== initialPrompt) ? null : storedThreadId;
     const resumeOnly = !prompt && (Boolean(threadId) || Boolean(this.config.keepAlive));
     if (!prompt && !resumeOnly) {
       await recordProgress(project, "idle", "No saved Codex thread or pending input.");
       return 0;
     }
     await this.applyPendingAuth(project, runId);
-    const settings = await readSupervisorSettings(project, runId);
-    const options = this.applySettingsToOptions(this.config.appServerOptions, settings);
+    const settings = await readSessionSettings(project, runId);
+    const options = applySessionSettings(this.config.appServerOptions, settings);
     const manager = this.config.dryRun ? null : this.config.authManager ?? null;
     const backend = manager && (await manager.listAccounts()).length > 0 ? manager : null;
     const release = backend ? await backend.acquireRoutingLease() : null;
@@ -146,18 +142,17 @@ export class Supervisor {
         keepAlive: Boolean(this.config.keepAlive) && !prompt.startsWith("/clarify "),
       }, async attempt => this.createRunner(options).run({
         ...attempt, project, runId,
-      }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,
+      }), async () => (await readSessionSettings(project, runId)).autoRoute !== false,
       async (from,to) => {
         await recordProgress(project,"account-route","Account route: " + from + " -> " + to + "; reconnecting native thread");
-        if (this.config.supervisorConsole) console.log("[supercodex] account route: " + from + " -> " + to);
+        if (this.config.sessionConsole) console.log("[supercodex] account route: " + from + " -> " + to);
       });
     } finally { await release?.(); }
-    await saveSupervisorSession(project, {
+    await saveSessionRecord(project, {
       thread_id: result.threadId ?? threadId ?? null,
-      session_id: result.threadId ?? threadId ?? null,
       nativeSessionPath: result.threadId===threadId?saved.nativeSessionPath:undefined,
       turn_id: result.turnId ?? null,
-      goal_objective: this.config.goalMode && goal ? goal : saved.goal_objective,
+      goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : saved.goal_objective,
       goal_status: result.goalStatus ?? null,
       lastClassification: result.classification,
       lastReturnCode: result.returnCode,
@@ -178,17 +173,6 @@ export class Supervisor {
     return this.config.dryRun ? new DryRunRunner(options) : new AppServerRunner(options, this.config.authManager);
   }
 
-  private applySettingsToOptions(options: AppServerOptions, settings: SupervisorRuntimeSettings): AppServerOptions {
-    return {
-      ...options,
-      model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
-      reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
-      inheritNativePermissions: settings.sandbox || settings.approvalPolicy ? false : options.inheritNativePermissions,
-      sandbox: settings.sandbox ?? options.sandbox,
-      approvalPolicy: settings.approvalPolicy ?? options.approvalPolicy,
-    };
-  }
-
   private async applyPendingAuth(project: string, runId: string): Promise<void> {
     const pendingAuth = await consumePendingAuthName(project, runId);
     if (!pendingAuth) {
@@ -204,30 +188,19 @@ export class Supervisor {
   }
 
   private async handleQueuedControlsBeforeTurn(project: string, runId: string): Promise<string | null> {
-    let operatorMessage: string | null = null;
+    const messages: string[] = [];
     for (const pending of await readPendingControls(project, runId)) {
-      if ((pending.action === "steer" || pending.action === "interrupt") && typeof pending.message === "string" && pending.message.trim()) {
-        operatorMessage = joinOperatorMessages(operatorMessage, pending.message.trim());
+      if (pending.action === "steer" && typeof pending.message === "string" && pending.message.trim()) {
+        messages.push(pending.message.trim());
         await markControlHandled(project, pending, runId);
         continue;
       }
-      if (pending.action === "set_settings" && typeof pending.settings === "object" && pending.settings !== null) {
-        await patchSupervisorSettings(project, pending.settings as SupervisorRuntimeSettings, runId);
-        await markControlHandled(project, pending, runId);
-        continue;
-      }
-      if (pending.action === "auth_use" && typeof pending.authName === "string" && pending.authName.trim()) {
-        await patchSupervisorSettings(project, { pendingAuthName: pending.authName.trim() }, runId);
-        await markControlHandled(project, pending, runId);
-        continue;
-      }
-      if (pending.action === "pause" || pending.action === "resume") {
-        // A persisted pause/resume control is not a new user action. Native goal
-        // changes are sent only by the live connection.
+      if (pending.action === "pause" || pending.action === "resume" || pending.action === "interrupt") {
+        // Live execution controls never become a new user message on reconnect.
         await markControlHandled(project, pending, runId);
       }
     }
-    return operatorMessage;
+    return messages.join("\n\n") || null;
   }
 
 }
@@ -236,20 +209,10 @@ export function resumableThreadId(sessionState: Record<string, unknown>): string
   if (sessionState.dryRun) {
     return null;
   }
-  const candidate = typeof sessionState.thread_id === "string" ? sessionState.thread_id : typeof sessionState.session_id === "string" ? sessionState.session_id : null;
+  const candidate = typeof sessionState.thread_id === "string" ? sessionState.thread_id : null;
   return candidate?.trim() ? candidate : null;
 }
 
 export function shouldResumeStoredThread(sessionState: Record<string, unknown>): boolean {
   return Boolean(resumableThreadId(sessionState));
-}
-
-function joinOperatorMessages(left: string | null, right: string | null): string | null {
-  if (!left) {
-    return right;
-  }
-  if (!right) {
-    return left;
-  }
-  return `${left}\n\n${right}`;
 }

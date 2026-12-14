@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { requestCloseSession, requestSteer } from "../src/control.js";
 import { AppServerRunner, GoalTurnJournal, defaultAppServerOptions } from "../src/app-server.js";
-import { patchSupervisorSettings } from "../src/settings.js";
-import { loadNativeSessionState, saveSupervisorRuntime } from "../src/workspace.js";
+import { patchSessionSettings } from "../src/settings.js";
+import { loadNativeSessionState, saveRuntimeRecord } from "../src/workspace.js";
 test("idle native session accepts subsequent messages and closes explicitly",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-idle-"));
   const runner=new AppServerRunner(defaultAppServerOptions,null) as unknown as {
@@ -20,12 +20,12 @@ test("idle native session accepts subsequent messages and closes explicitly",asy
 });
 test("idle native session uses queued manual account switch at turn boundary",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-idle-"));
-  await patchSupervisorSettings(project,{pendingAuthName:"b"});
+  await patchSessionSettings(project,{pendingAuthName:"b"});
   const runner=new AppServerRunner(defaultAppServerOptions,null) as unknown as {waitForIdleAction(input:Record<string,unknown>):Promise<Record<string,unknown>>};
   assert.deepEqual(await runner.waitForIdleAction({client:{hasExited:()=>false},project,threadId:"t",journal:new GoalTurnJournal(),seen:new Set(),liveRequests:new Set(),rpcTasks:new Set()}),{kind:"auth",name:"b"});
 });
 test("connected runtime retains its native thread ID",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-idle-"));
-  await saveSupervisorRuntime(project,{status:"connected",thread_id:"thread-1"});
+  await saveRuntimeRecord(project,{status:"connected",thread_id:"thread-1"});
   assert.equal((await loadNativeSessionState(project)).session.thread_id,"thread-1");
 });

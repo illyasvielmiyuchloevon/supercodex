@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { Supervisor, defaultSupervisorConfig, resumableThreadId, type Runner } from "../src/supervisor.js";
-import { saveSupervisorSession, saveSupervisorRuntime } from "../src/workspace.js";
-import { requestSteer } from "../src/control.js";
+import { NativeSession, defaultNativeSessionConfig, resumableThreadId, type Runner } from "../src/native-session.js";
+import { saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
+import { requestSteer, readPendingControls, controlPendingDir } from "../src/control.js";
 import type { CodexRunResult } from "../src/types.js";
 
 function result(threadId:string, overrides:Partial<CodexRunResult>={}):CodexRunResult {
@@ -20,7 +20,7 @@ function recorder(response:CodexRunResult) {
 test("new goal dispatches once with no generated project governance documents",async()=>{
   const root=await project();
   const {calls,runner}=recorder(result("thr",{goalStatus:"complete"}));
-  assert.equal(await new Supervisor({...defaultSupervisorConfig(root),goal:"Build all",goalMode:true},runner).run(),0);
+  assert.equal(await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"Build all",goalMode:true},runner).run(),0);
   assert.equal(calls.length,1);
   assert.equal(calls[0]?.prompt,"/goal Build all");
   assert.equal(calls[0]?.resume,false);
@@ -35,9 +35,9 @@ test("new goal dispatches once with no generated project governance documents",a
 });
 test("start reconnects a saved native thread without any synthetic prompt",async()=>{
   const root=await project();
-  await saveSupervisorSession(root,{thread_id:"thr",lastClassification:"goal_paused"});
+  await saveSessionRecord(root,{thread_id:"thr",lastClassification:"goal_paused"});
   const {calls,runner}=recorder(result("thr",{goalStatus:"complete"}));
-  assert.equal(await new Supervisor(defaultSupervisorConfig(root),runner).run(),0);
+  assert.equal(await new NativeSession(defaultNativeSessionConfig(root),runner).run(),0);
   assert.equal(calls[0]?.threadId,"thr");
   assert.equal(calls[0]?.prompt,"");
   assert.equal(calls[0]?.resumeOnly,true);
@@ -48,10 +48,10 @@ test("stale legacy delivered state does not block or schedule a new message",asy
   await mkdir(join(root,".supercodex"),{recursive:true});
   const state='{"decision":"DELIVERED","cycle":9}';
   await writeFile(join(root,".supercodex","AUTO_DEV_STATE.json"),state);
-  await saveSupervisorSession(root,{thread_id:"thr",lastClassification:"success"});
+  await saveSessionRecord(root,{thread_id:"thr",lastClassification:"success"});
   await requestSteer(root,"Explain the code");
   const {calls,runner}=recorder(result("thr"));
-  assert.equal(await new Supervisor(defaultSupervisorConfig(root),runner).run(),0);
+  assert.equal(await new NativeSession(defaultNativeSessionConfig(root),runner).run(),0);
   assert.equal(calls[0]?.prompt,"Explain the code");
   assert.equal(calls[0]?.threadId,"thr");
   assert.equal(await readFile(join(root,".supercodex","AUTO_DEV_STATE.json"),"utf8"),state);
@@ -61,25 +61,25 @@ test("failed or interrupted native turns are not silently retried",async()=>{
     const root=await project();
     const code=classification==="operator_interrupt"?130:1;
     const {calls,runner}=recorder(result("thr",{classification,returnCode:code}));
-    assert.equal(await new Supervisor({...defaultSupervisorConfig(root),goal:"Run once"},runner).run(),code);
+    assert.equal(await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"Run once"},runner).run(),code);
     assert.equal(calls.length,1);
   }
 });
 test("clarification is a separate fresh read-only request, not a goal",async()=>{
   const root=await project();
-  await saveSupervisorSession(root,{thread_id:"old"});
+  await saveSessionRecord(root,{thread_id:"old"});
   await requestSteer(root,"/clarify Build a game");
   const {calls,runner}=recorder(result("new"));
-  await new Supervisor(defaultSupervisorConfig(root),runner).run();
+  await new NativeSession(defaultNativeSessionConfig(root),runner).run();
   assert.equal(calls[0]?.clarify,true);
   assert.equal(calls[0]?.threadId,null);
   assert.equal(calls[0]?.prompt,"/clarify Build a game");
 });
 test("interrupted runtime thread remains resumable",async()=>{
   const root=await project();
-  await saveSupervisorRuntime(root,{status:"running",thread_id:"live"});
+  await saveRuntimeRecord(root,{status:"running",thread_id:"live"});
   const {calls,runner}=recorder(result("live"));
-  await new Supervisor(defaultSupervisorConfig(root),runner).run();
+  await new NativeSession(defaultNativeSessionConfig(root),runner).run();
   assert.equal(calls[0]?.threadId,"live");
   assert.equal(resumableThreadId({thread_id:"t",lastClassification:"goal_blocked"}),"t");
   assert.equal(resumableThreadId({thread_id:"t",dryRun:true}),null);
@@ -91,6 +91,41 @@ test("native sessions preserve user-authored instructions even when legacy files
   const content="# Project instructions\nKeep my instructions intact.";
   await writeFile(join(root,"AGENTS.md"),content);
   const {runner}=recorder(result("thr"));
-  await new Supervisor({...defaultSupervisorConfig(root),goal:"Check project"},runner).run();
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"Check project"},runner).run();
   assert.equal(await readFile(join(root,"AGENTS.md"),"utf8"),content);
+});
+
+
+test("queued first message and continuation use the same native session path", async () => {
+  const root = await project();
+  const { calls, runner } = recorder(result("thread"));
+  const session = new NativeSession(defaultNativeSessionConfig(root), runner);
+  await requestSteer(root, "First user message");
+  assert.equal(await session.run(), 0);
+  assert.equal(calls[0]?.prompt, "First user message");
+  assert.equal(calls[0]?.threadId, null);
+  assert.deepEqual(await readPendingControls(root), []);
+  await requestSteer(root, "Continue the native thread");
+  assert.equal(await session.run(), 0);
+  assert.equal(calls[1]?.prompt, "Continue the native thread");
+  assert.equal(calls[1]?.threadId, "thread");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await readPendingControls(root), []);
+});
+
+
+test("a persisted interrupt from an older frontend is never replayed as a user prompt", async () => {
+  const root = await project();
+  const dir = controlPendingDir(root);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "old-stop.json"), JSON.stringify({
+    id: "old-stop", action: "interrupt", status: "pending",
+    message: "obsolete injected prompt", createdAt: "2026-04-30T00:00:00.000Z"
+  }));
+  const { calls, runner } = recorder(result("native-thread"));
+  await requestSteer(root, "actual user message");
+  assert.equal(await new NativeSession(defaultNativeSessionConfig(root), runner).run(), 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.prompt, "actual user message");
+  assert.deepEqual(await readPendingControls(root), []);
 });

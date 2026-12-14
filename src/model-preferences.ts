@@ -1,7 +1,7 @@
 /** Model and effort choices follow model/list, not an independent entitlement policy. */
 import {findNativeModel,type NativeModel} from "./native-models.js";
-import {parseReasoningEffort,persistentEffortPatch,type SupervisorRuntimeSettings,type SupervisorSettingsPatch} from "./settings.js";
-export interface PreferencePlan {patch:SupervisorSettingsPatch;adjustedEffort?:boolean}
+import {parseReasoningEffort,persistentEffortPatch,type SessionSettings,type SessionSettingsPatch} from "./settings.js";
+export interface PreferencePlan {patch:SessionSettingsPatch;adjustedEffort?:boolean}
 export function preferredEffort(model:NativeModel|undefined,effort?:string|null):string|null{
   if(!model)return effort??null;
   if(effort&&model.efforts.some(e=>e.id===effort))return effort;
@@ -15,7 +15,7 @@ export function modelPreference(raw:string,models:NativeModel[],effort:string|nu
   const next=preferredEffort(model,effort);
   return {patch:{model:model?.model??id,...(model?{reasoningEffort:next,...(next!==effort?{nonPersistentEffort:null}:{})}:{})},adjustedEffort:Boolean(model&&next!==effort)};
 }
-export function effortPreference(raw:string,model:NativeModel|undefined,settings:SupervisorRuntimeSettings,inherited:string|null):PreferencePlan{
+export function effortPreference(raw:string,model:NativeModel|undefined,settings:SessionSettings,inherited:string|null):PreferencePlan{
   if(raw.trim()==="--default")return {patch:{reasoningEffort:null,nonPersistentEffort:null}};
   const effort=parseReasoningEffort(raw);
   if(model&&!model.efforts.some(e=>e.id===effort))throw Error("The selected Codex model does not support effort "+effort);

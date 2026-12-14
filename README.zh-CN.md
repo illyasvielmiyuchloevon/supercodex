@@ -45,7 +45,7 @@ supercodex
 打开多个会话时显示标签栏。点击标签或按 F8 切换，F5 可搜索已打开及历史会话，也可新建空白标签页。切换不停止正在执行的原生线程；各标签保留草稿、消息、模型设置和独立待处理交互。使用 `/close` 关闭当前标签及其连接，`/exit` 关闭本工作台的全部连接。普通 Codex 登录支持多个独立 App Server 连接同时工作；已保存多账号的共享凭据路由沿用现有单连接锁，其他会话可以浏览和编辑草稿，开始另一线程前会释放空闲连接，不中断正在运行的任务。
 
 
-顶部“新建”和“会话”按钮与 /new、F5 使用同一交互路径。历史目录优先调用 Codex 的 `thread/list`，按当前工程查询并分页读取；打开会话通过 `thread/read` 读取保存的消息，不调用 `thread/resume`。在会话中使用 `/rename <名称>` 会直接调用 `thread/name/set`，成功后更新标题。旧服务器或读取失败时仍可浏览本地历史文件。发送新消息才继续原生线程；旧版本地暂停、fresh-next 和 control.json 不再参与调度。
+顶部“新建”和“会话”按钮与 /new、F5 使用同一交互路径。历史目录优先调用 Codex 的 `thread/list`，按当前工程查询并分页读取；打开会话通过 `thread/read` 读取保存的消息，不调用 `thread/resume`。在会话中使用 `/rename <名称>` 会直接调用 `thread/name/set`，成功后更新标题。旧服务器或读取失败时仍可浏览本地历史文件。发送新消息才继续原生线程；废弃的本地调度设置和控制文件不会被重放。
 
 ## OpenTUI 命令
 
@@ -60,7 +60,7 @@ supercodex
 | /interactions | 查看待处理原生交互请求。 |
 | /answer <text-or-json> | 回答 Codex 提问或 MCP elicitation。 |
 | /approve、/deny、/cancel | 响应相应审批请求。 |
-| /interrupt、/pause、/resume current | 控制原生执行。 |
+| /interrupt、/pause、/resume current | 中断当前原生轮次、暂停或恢复原生目标；继续执行时另行发送消息。 |
 | /status、/runs | 查看状态和历史列表。 |
 | /settings | 打开交互式设置中心。 |
 
@@ -100,7 +100,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 升级与运行状态
 
-保留本地 `.supercodex/runtime` 会话、交互和控制信息，以及日志。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
+本地 `.supercodex/runtime` 仅保存原生线程标识 `thread_id`、目标状态、用户控制请求和交互信息，以及日志。历史记录中的 `session_id` 只在读取时转换，新记录不再保存重复标识。会话偏好直接保存，旧的设置和账号切换控制队列不再执行。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
 
 `supercodex init` 只初始化运行目录。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。
 

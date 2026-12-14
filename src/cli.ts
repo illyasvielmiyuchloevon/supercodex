@@ -4,13 +4,13 @@ import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { CodexAuthManager, defaultCodexHome, defaultSupervisorHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
-import { defaultAppServerOptions, resolveCodexInvocation, type AppServerOptions } from "./app-server.js";
-import { clearControl, readControl, requestInterrupt } from "./control.js";
+import { CodexAuthManager, defaultCodexHome, defaultSupercodexHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
+import { defaultAppServerOptions, resolveCodexInvocation, applySessionSettings, type AppServerOptions } from "./app-server.js";
+import { clearControl, readControl, requestSteer } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
-import { Supervisor, type SupervisorConfig, shouldResumeStoredThread, resumableThreadId } from "./supervisor.js";
-import { ensureSupercodexGitignore, loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
-import { parseReasoningEffort, readSupervisorSettings, sanitizeRunId } from "./settings.js";
+import { NativeSession, type NativeSessionConfig, shouldResumeStoredThread, resumableThreadId } from "./native-session.js";
+import { ensureSupercodexGitignore, loadNativeSessionState } from "./workspace.js";
+import { parseReasoningEffort, readSessionSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
 
 interface ParsedArgs {
@@ -76,7 +76,7 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSessionSettings(project, runId));
   const nextThread = resumableThreadId(snapshot.session);
   const nextResume = shouldResumeStoredThread(snapshot.session);
   console.log(
@@ -96,8 +96,8 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
         control: await readControl(project, runId),
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
         runId,
-        runtime: await loadSupervisorRuntime(project, runId),
-        settings: await readSupervisorSettings(project, runId),
+        runtime: snapshot.runtime,
+        settings: await readSessionSettings(project, runId),
         codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
         nextDefaultCommand: `${appServerOptions.codexBin} app-server --listen stdio://`,
         nextDefaultThreadAction: nextResume ? `thread/resume ${nextThread}` : "thread/start",
@@ -115,7 +115,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
   const codexBin = stringFlag(args, "codex-bin", "codex");
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSessionSettings(project, runId));
   const codexInvocation = resolveCodexInvocation(codexBin);
   const bunBin = process.env.SUPERCODEX_BUN_BIN || "bun";
   const codexHelp = spawnSync(codexInvocation.command, [...codexInvocation.argsPrefix, "app-server", "--help"], {
@@ -146,8 +146,8 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
         activeAuthAccount: await authManager.activeAccount(),
         runId,
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
-        runtime: await loadSupervisorRuntime(project, runId),
-        settings: await readSupervisorSettings(project, runId),
+        runtime: snapshot.runtime,
+        settings: await readSessionSettings(project, runId),
         codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
       },
       null,
@@ -162,17 +162,17 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
   const dryRun = booleanFlag(args, "dry-run");
   const clarification = stringFlag(args, "clarify", "").trim();
   const goal = clarification ? "/clarify " + clarification : stringFlag(args, "goal", "");
-  const config: SupervisorConfig = {
+  const config: NativeSessionConfig = {
     project,
-    goal,
+    initialPrompt: goal,
     dryRun,
     appServerOptions: appServerOptionsFromArgs(args),
     authManager: authManagerFromArgs(args),
     goalMode: !clarification && Boolean(goal.trim()),
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
-    supervisorConsole: !booleanFlag(args, "quiet-supercodex"),
+    sessionConsole: !booleanFlag(args, "quiet-supercodex"),
   };
-  return await new Supervisor(config).run();
+  return await new NativeSession(config).run();
 }
 
 async function cmdTui(args: ParsedArgs): Promise<number> {
@@ -204,7 +204,7 @@ async function cmdInterrupt(args: ParsedArgs): Promise<number> {
     return 0;
   }
   const message = stringFlag(args, "message", "") || (await readInterruptPrompt(project));
-  const payload = await requestInterrupt(project, message, stringFlag(args, "run-id", "default"));
+  const payload = await requestSteer(project, message, stringFlag(args, "run-id", "default"));
   console.log(JSON.stringify({ project, interrupt: payload }, null, 2));
   return 0;
 }
@@ -266,9 +266,8 @@ function appServerOptionsFromArgs(args: ParsedArgs): AppServerOptions {
     codexBin: stringFlag(args, "codex-bin", "codex"),
     model: booleanFlag(args, "use-codex-config-model") ? null : stringFlag(args, "model", "") || null,
     reasoningEffort: reasoning ? parseReasoningEffort(reasoning) : null,
-    inheritNativePermissions: !("sandbox" in args.flags || "approval" in args.flags),
-    sandbox: stringFlag(args, "sandbox", defaultAppServerOptions.sandbox) as AppServerOptions["sandbox"],
-    approvalPolicy: stringFlag(args, "approval", "never") as AppServerOptions["approvalPolicy"],
+    sandbox: (stringFlag(args, "sandbox", "") || null) as AppServerOptions["sandbox"],
+    approvalPolicy: (stringFlag(args, "approval", "") || null) as AppServerOptions["approvalPolicy"],
     timeoutSeconds: optionalNumberFlag(args, "timeout-seconds"),
     idleTimeoutSeconds: optionalNumberFlag(args, "idle-timeout-seconds"),
     startupTimeoutSeconds: optionalNumberFlag(args, "startup-timeout-seconds") ?? 180,
@@ -284,7 +283,7 @@ async function projectFromArgs(args: ParsedArgs): Promise<string> {
 
 function authManagerFromArgs(args: ParsedArgs): CodexAuthManager {
   return new CodexAuthManager({
-    root: join(resolve(stringFlag(args, "supercodex-home", defaultSupervisorHome())), "codex-auth"),
+    root: join(resolve(stringFlag(args, "supercodex-home", defaultSupercodexHome())), "codex-auth"),
     codexHome: stringFlag(args, "codex-home", defaultCodexHome()),
   });
 }
@@ -292,8 +291,8 @@ function authManagerFromArgs(args: ParsedArgs): CodexAuthManager {
 async function codexPermissionsSummary(options: AppServerOptions, authManager: CodexAuthManager): Promise<Record<string, unknown>> {
   const effectiveConfig = await readEffectiveCodexConfig(authManager);
   return {
-    appServerThreadSandbox: options.inheritNativePermissions ? null : options.sandbox,
-    appServerThreadApprovalPolicy: options.inheritNativePermissions ? null : options.approvalPolicy,
+    appServerThreadSandbox: options.sandbox,
+    appServerThreadApprovalPolicy: options.approvalPolicy,
     appServerThreadModel: options.model ?? effectiveConfig.model ?? "unset",
     appServerThreadModelSource: options.model ? "cli" : effectiveConfig.source,
     appServerThreadReasoning: options.reasoningEffort ?? effectiveConfig.reasoningEffort ?? "unset",
@@ -302,17 +301,6 @@ async function codexPermissionsSummary(options: AppServerOptions, authManager: C
     codexConfigApprovalPolicy: effectiveConfig.approvalPolicy ?? "unset",
     codexHome: authManager.codexHome,
     codexConfigPath: authManager.codexConfigPath(),
-    inheritNativePermissions: Boolean(options.inheritNativePermissions),
-  };
-}
-
-function applySettingsToAppServerOptions(options: AppServerOptions, settings: Awaited<ReturnType<typeof readSupervisorSettings>>): AppServerOptions {
-  return {
-    ...options,
-    model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
-    reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
-    sandbox: settings.sandbox ?? options.sandbox,
-    approvalPolicy: settings.approvalPolicy ?? options.approvalPolicy,
   };
 }
 
@@ -380,7 +368,7 @@ async function readInterruptPrompt(project: string): Promise<string> {
   console.log("|                     supercodex interrupt                       |");
   console.log("+----------------------------------------------------------------------+");
   console.log(`Project: ${project}`);
-  console.log("Type the intervention prompt. Submit an empty line to finish.");
+  console.log("Type the user message to steer or continue Codex. Submit an empty line to finish.");
   const lines: string[] = [];
   while (true) {
     const line = await rl.question("> ");

@@ -8,7 +8,7 @@ import {AppServerRunner,defaultAppServerOptions,queryNativeModelCatalog} from ".
 import {requestCloseSession,requestNativeRpc,requestSteer} from "../src/control.js";
 import {readPendingInteractions,answerInteraction} from "../src/interactions.js";
 import {readNativeRpcResults} from "../src/native-rpc.js";
-import {loadSupervisorRuntime} from "../src/workspace.js";
+import {loadRuntimeRecord} from "../src/workspace.js";
 import {credentialIdentity} from "../src/auth.js";
 async function until<T>(read:()=>Promise<T|undefined>,timeout=12_000):Promise<T>{
   const start=Date.now();
@@ -24,7 +24,7 @@ test("real stdio host: native goal, two continuation turns, question response, i
     const pending=await until(async()=> (await readPendingInteractions(root))[0]);
     assert.equal(pending.method,"item/tool/requestUserInput");
     await answerInteraction(root,JSON.stringify({lang:"Rust",scope:"CLI"}),pending.id);
-    await until(async()=>{const runtime=await loadSupervisorRuntime(root);return runtime.status==="connected"?runtime:undefined;});
+    await until(async()=>{const runtime=await loadRuntimeRecord(root);return runtime.status==="connected"?runtime:undefined;});
     const first=await requestNativeRpc(root,"test/ping",undefined);
     const one=await until(async()=>(await readNativeRpcResults(root)).find(r=>r.id===first.id));
     assert.equal((one.result as Record<string,unknown>).turnCount,2);
@@ -32,7 +32,7 @@ test("real stdio host: native goal, two continuation turns, question response, i
     // A connected snapshot can still describe the previous turn. Wait for the
     // actual third completion notification before issuing the next idle RPC.
     await until(async()=>{
-      const runtime=await loadSupervisorRuntime(root);
+      const runtime=await loadRuntimeRecord(root);
       if(runtime.status!=="connected"||runtime.goal_status!=="complete"||typeof runtime.eventLogPath!=="string")return undefined;
       const log=await readFile(runtime.eventLogPath,"utf8").catch(()=>"");
       const done=log.split(/\r?\n/).some(line=>{try{const event=JSON.parse(line);return event.method==="turn/completed"&&event.params?.turn?.id==="turn-3";}catch{return false;}});

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AppServerClient, AppServerRunner, GoalTurnJournal, ensureNativeGoal, findNativeGoal, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
+import { AppServerClient, AppServerRunner, defaultAppServerOptions, applySessionSettings, GoalTurnJournal, ensureNativeGoal, findNativeGoal, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
 import { requestSteer } from "../src/control.js";
+import { patchSessionSettings } from "../src/settings.js";
 
 test("classifyAppServerFailure maps structured Codex errors", () => {
   assert.equal(classifyAppServerFailure({ codexErrorInfo: "usageLimitExceeded" }), "usage_limit");
@@ -93,7 +94,6 @@ test("waitForTurnCompletion accepts a completion event observed before waiter re
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<unknown>;
   }).waitForTurnCompletion.bind(runner);
 
@@ -124,7 +124,6 @@ test("waitForTurnCompletion accepts a completion event observed before waiter re
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: completion,
-    setOperator() {},
   });
   assert.equal(result, completion);
 });
@@ -146,7 +145,6 @@ test("waitForTurnCompletion returns stderr diagnostics when app-server exits mid
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-wait-"));
@@ -177,7 +175,6 @@ test("waitForTurnCompletion returns stderr diagnostics when app-server exits mid
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
-    setOperator() {},
   });
   assert.equal(classifyAppServerFailure(result), "unauthorized");
 });
@@ -199,7 +196,6 @@ test("waitForTurnCompletion fast-fails usage-limit compaction loops and interrup
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
 
@@ -234,7 +230,6 @@ test("waitForTurnCompletion fast-fails usage-limit compaction loops and interrup
     threadId: "thread-usage",
     turnId: "turn-usage",
     initialCompletion: null,
-    setOperator() {},
   });
 
   const turn = result.turn as { status?: string; error?: { message?: string } };
@@ -260,7 +255,6 @@ test("waitForTurnCompletion can interrupt an explicitly configured idle turn", a
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-idle-"));
@@ -293,7 +287,6 @@ test("waitForTurnCompletion can interrupt an explicitly configured idle turn", a
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
-    setOperator() {},
   });
 
   assert.deepEqual(requests, ["turn/interrupt"]);
@@ -318,7 +311,6 @@ test("waitForTurnCompletion forwards active steering text directly to Codex app-
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
-      setOperator(message: string | null, id: string | null): void;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-steer-"));
@@ -360,7 +352,6 @@ test("waitForTurnCompletion forwards active steering text directly to Codex app-
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
-    setOperator() {},
   });
 
   assert.equal((result.turn as { status?: string }).status, "completed");
@@ -453,7 +444,7 @@ test("native lifecycle consumes two completed turns before reporting goal comple
   }};
   const lifecycle=runner as unknown as {runGoalLifecycle(input:Record<string,unknown>):Promise<{goalStatus:string}>};
   const result=await lifecycle.runGoalLifecycle({client,project:"unused",threadId:"thr",objective:"Build all",resume:false,journal,
-    saveRunning:async(id:string)=>{started.push(id);},setOperator:()=>undefined});
+    saveRunning:async(id:string)=>{started.push(id);}});
   assert.deepEqual(started,["t1","t2"]);
   assert.equal(result.goalStatus,"complete");
   assert.ok(!calls.includes("turn/start"));
@@ -536,4 +527,44 @@ test("AppServerClient routes app-server server requests instead of dropping unkn
     method: "item/fileChange/requestApproval",
     params: { threadId: "thread-1", turnId: "turn-1", itemId: "item-1", reason: "need write access" },
   });
+});
+
+
+test("native permission overrides are independent at thread start and resume", () => {
+  for (const [settings, expected] of [
+    [{ sandbox: "workspace-write" as const }, { sandbox: "workspace-write", approvalPolicy: undefined }],
+    [{ approvalPolicy: "on-request" as const }, { sandbox: undefined, approvalPolicy: "on-request" }],
+    [{ sandbox: "danger-full-access" as const, approvalPolicy: "never" as const }, { sandbox: "danger-full-access", approvalPolicy: "never" }],
+  ] as const) {
+    const options = applySessionSettings(defaultAppServerOptions, settings);
+    const runner = new AppServerRunner(options) as unknown as {
+      threadStartParams(project: string): Record<string, unknown>;
+      threadResumeParams(threadId: string, project: string): Record<string, unknown>;
+    };
+    for (const params of [runner.threadStartParams("."), runner.threadResumeParams("thread", ".")]) {
+      assert.equal(params.sandbox, expected.sandbox);
+      assert.equal(params.approvalPolicy, expected.approvalPolicy);
+    }
+  }
+});
+
+test("clearing a native permission override never revives a stale explicit option", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-native-permissions-"));
+  const options = { ...defaultAppServerOptions, sandbox: "workspace-write" as const, approvalPolicy: "on-request" as const };
+  const runner = new AppServerRunner(options) as unknown as {
+    nextTurnOverrides(project: string, runId?: string | null, clarify?: boolean): Promise<Record<string, unknown>>;
+  };
+  await patchSessionSettings(project, { sandbox: null });
+  const partial = await runner.nextTurnOverrides(project);
+  assert.equal(partial.sandboxPolicy, undefined);
+  assert.equal(partial.approvalPolicy, "on-request");
+  await patchSessionSettings(project, { approvalPolicy: null });
+  assert.deepEqual(await runner.nextTurnOverrides(project), {});
+  assert.deepEqual(await runner.nextTurnOverrides(project, undefined, true), {
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+    approvalPolicy: "never",
+  });
+  const inherited = applySessionSettings(options, { sandbox: null, approvalPolicy: null });
+  assert.equal(inherited.sandbox, null);
+  assert.equal(inherited.approvalPolicy, null);
 });

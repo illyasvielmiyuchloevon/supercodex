@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ensureSupercodexGitignore, loadNativeSessionState, saveSupervisorSession, saveSupervisorRuntime } from "../src/workspace.js";
-import { readSupervisorSettings, patchSupervisorSettings } from "../src/settings.js";
+import { ensureSupercodexGitignore, loadNativeSessionState, saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
+import { readSessionSettings, patchSessionSettings, copySessionPreferences } from "../src/settings.js";
 
 test("native status ignores legacy PRD, PLAN and delivery state without deleting them",async()=>{
   const root=await mkdtemp(join(tmpdir(),"supercodex-workspace-"));
@@ -20,11 +20,11 @@ test("native status ignores legacy PRD, PLAN and delivery state without deleting
 });
 test("native goal state is run scoped",async()=>{
   const root=await mkdtemp(join(tmpdir(),"supercodex-workspace-"));
-  await saveSupervisorSession(root,{thread_id:"a",goal_status:"complete"},"a");
-  await saveSupervisorSession(root,{thread_id:"b",goal_status:"paused"},"b");
+  await saveSessionRecord(root,{thread_id:"a",goal_status:"complete"},"a");
+  await saveSessionRecord(root,{thread_id:"b",goal_status:"paused"},"b");
   assert.equal((await loadNativeSessionState(root,"a")).goalStatus,"complete");
   assert.equal((await loadNativeSessionState(root,"b")).goalStatus,"paused");
-  await saveSupervisorRuntime(root,{status:"running",thread_id:"c",goal_status:"active"},"b");
+  await saveRuntimeRecord(root,{status:"running",thread_id:"c",goal_status:"active"},"b");
   assert.equal((await loadNativeSessionState(root,"b")).session.thread_id,"c");
 });
 test("runtime gitignore is idempotent",async()=>{
@@ -47,7 +47,7 @@ test("legacy scheduler metadata is excluded from recovered and newly written nat
   assert.equal(recovered.session.task_id,undefined);
   assert.equal(recovered.session.cycle,undefined);
   assert.equal(JSON.parse(await readFile(join(dir,"session.json"),"utf8")).stage_id,"stage-1");
-  await saveSupervisorRuntime(root,{thread_id:"old",status:"running",stage_id:"discard",task_id:"discard"});
+  await saveRuntimeRecord(root,{thread_id:"old",status:"running",stage_id:"discard",task_id:"discard"});
   assert.equal(JSON.parse(await readFile(join(dir,"runtime.json"),"utf8")).stage_id,undefined);
 });
 
@@ -62,13 +62,49 @@ test("native runtime settings never inherit obsolete supervisor settings, includ
     const oldPath = join(oldDir, "settings.json");
     const oldConfig = JSON.stringify({ model: "obsolete", sandbox: "danger-full-access", approvalPolicy: "never", pendingAuthName: "old", phase: "delivery" });
     await writeFile(oldPath, oldConfig);
-    assert.deepEqual(await readSupervisorSettings(root, runId), {});
-    await patchSupervisorSettings(root, { model: "native", sandbox: "read-only" }, runId);
-    const current = await readSupervisorSettings(root, runId);
+    assert.deepEqual(await readSessionSettings(root, runId), {});
+    await patchSessionSettings(root, { model: "native", sandbox: "read-only" }, runId);
+    const current = await readSessionSettings(root, runId);
     assert.equal(current.model, "native");
     assert.equal(current.sandbox, "read-only");
     assert.equal(current.approvalPolicy, undefined);
     assert.equal(current.pendingAuthName, undefined);
     assert.equal(await readFile(oldPath, "utf8"), oldConfig);
   }
+});
+
+
+test("legacy thread aliases are normalized at the record boundary without rewriting historical files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "supercodex-thread-record-"));
+  const dir = join(root, ".supercodex", "runtime");
+  await mkdir(dir, { recursive: true });
+  const old = { session_id: "native-old", recoveredFromRuntime: true, stage_id: "discard" };
+  await writeFile(join(dir, "session.json"), JSON.stringify(old));
+  const snapshot = await loadNativeSessionState(root);
+  assert.equal(snapshot.session.thread_id, "native-old");
+  assert.equal(snapshot.session.session_id, undefined);
+  assert.equal(snapshot.session.recoveredFromRuntime, undefined);
+  assert.equal(snapshot.session.stage_id, undefined);
+  assert.deepEqual(JSON.parse(await readFile(join(dir, "session.json"), "utf8")), old);
+  await saveSessionRecord(root, { thread_id: "native-new", session_id: "native-old" });
+  const stored = JSON.parse(await readFile(join(dir, "session.json"), "utf8"));
+  assert.equal(stored.thread_id, "native-new");
+  assert.equal(stored.session_id, undefined);
+  await saveRuntimeRecord(root, { status: "connected", session_id: "runtime-thread", turn_id: "turn" });
+  const recovered = await loadNativeSessionState(root);
+  assert.equal(recovered.session.thread_id, "runtime-thread");
+  assert.equal(recovered.session.turn_id, "turn");
+  assert.equal(recovered.runtime.session_id, undefined);
+});
+
+test("session preference copying preserves unset native defaults and never transfers pending auth", async () => {
+  const root = await mkdtemp(join(tmpdir(), "supercodex-native-preferences-"));
+  await patchSessionSettings(root, { model: "native-model", sandbox: null, pendingAuthName: "old" }, "old");
+  await copySessionPreferences(root, "old", "new");
+  const copied = await readSessionSettings(root, "new");
+  assert.equal(copied.model, "native-model");
+  assert.equal(copied.sandbox, null);
+  assert.equal(copied.approvalPolicy, undefined);
+  assert.equal(copied.reasoningEffort, undefined);
+  assert.equal(copied.pendingAuthName, undefined);
 });
