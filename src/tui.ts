@@ -118,8 +118,6 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             continue;
           }
           activeRunId = createFreshRunId();
-
-
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
@@ -134,8 +132,6 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           }
           const previousRunId = activeRunId;
           activeRunId = createFreshRunId();
-
-
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
@@ -175,8 +171,6 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           }
           const prepared = await prepareRunSessionForResume(project, selected);
           activeRunId = prepared.runId;
-
-
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
@@ -407,7 +401,7 @@ export async function handleAttachInput(
       }
       {
         const next = await patchSupervisorSettings(project, parsePermissionSetting(arg), runId);
-        console.log(`[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? defaultAppServerOptions.sandbox} approval=${next.approvalPolicy ?? defaultAppServerOptions.approvalPolicy}`);
+        console.log(`[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? "native default"} approval=${next.approvalPolicy ?? "native default"}`);
       }
       return false;
     case "sandbox":
@@ -550,8 +544,8 @@ async function freshIdleStatus(project: string, runId: string, authManager: Code
 }
 
 function formatPermissionsHelp(settings: { sandbox?: string | null; approvalPolicy?: string | null }): string {
-  const sandbox = settings.sandbox ?? defaultAppServerOptions.sandbox;
-  const approval = settings.approvalPolicy ?? defaultAppServerOptions.approvalPolicy;
+  const sandbox = settings.sandbox ?? "native default";
+  const approval = settings.approvalPolicy ?? "native default";
   return [
     `current permissions: ${formatPermissionModeLabel(settings)}; sandbox=${sandbox} approval=${approval}`,
     "modes: /permissions default | auto-review | full-access",
@@ -563,8 +557,8 @@ function formatPermissionsHelp(settings: { sandbox?: string | null; approvalPoli
 }
 
 function formatPermissionModeLabel(settings: { sandbox?: string | null; approvalPolicy?: string | null }): string {
-  const sandbox = settings.sandbox ?? defaultAppServerOptions.sandbox;
-  const approval = settings.approvalPolicy ?? defaultAppServerOptions.approvalPolicy;
+  const sandbox = settings.sandbox ?? "native default";
+  const approval = settings.approvalPolicy ?? "native default";
   if (!settings.sandbox && !settings.approvalPolicy) {
     return "Default permissions";
   }

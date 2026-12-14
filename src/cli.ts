@@ -5,7 +5,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { join, resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { CodexAuthManager, defaultCodexHome, defaultSupervisorHome, readEffectiveCodexConfig, runCodexLogin } from "./auth.js";
-import { defaultAppServerOptions, resolveCodexInvocation, type AppServerOptions } from "./app-server.js";
+import { defaultAppServerOptions, resolveCodexInvocation, applySessionSettings, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestInterrupt } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
 import { NativeSession, type NativeSessionConfig, shouldResumeStoredThread, resumableThreadId } from "./native-session.js";
@@ -76,7 +76,7 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
   const nextThread = resumableThreadId(snapshot.session);
   const nextResume = shouldResumeStoredThread(snapshot.session);
   console.log(
@@ -115,7 +115,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
   const codexBin = stringFlag(args, "codex-bin", "codex");
   const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
-  const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
+  const appServerOptions = applySessionSettings(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
   const codexInvocation = resolveCodexInvocation(codexBin);
   const bunBin = process.env.SUPERCODEX_BUN_BIN || "bun";
   const codexHelp = spawnSync(codexInvocation.command, [...codexInvocation.argsPrefix, "app-server", "--help"], {
@@ -266,9 +266,8 @@ function appServerOptionsFromArgs(args: ParsedArgs): AppServerOptions {
     codexBin: stringFlag(args, "codex-bin", "codex"),
     model: booleanFlag(args, "use-codex-config-model") ? null : stringFlag(args, "model", "") || null,
     reasoningEffort: reasoning ? parseReasoningEffort(reasoning) : null,
-    inheritNativePermissions: !("sandbox" in args.flags || "approval" in args.flags),
-    sandbox: stringFlag(args, "sandbox", defaultAppServerOptions.sandbox) as AppServerOptions["sandbox"],
-    approvalPolicy: stringFlag(args, "approval", "never") as AppServerOptions["approvalPolicy"],
+    sandbox: (stringFlag(args, "sandbox", "") || null) as AppServerOptions["sandbox"],
+    approvalPolicy: (stringFlag(args, "approval", "") || null) as AppServerOptions["approvalPolicy"],
     timeoutSeconds: optionalNumberFlag(args, "timeout-seconds"),
     idleTimeoutSeconds: optionalNumberFlag(args, "idle-timeout-seconds"),
     startupTimeoutSeconds: optionalNumberFlag(args, "startup-timeout-seconds") ?? 180,
@@ -292,8 +291,8 @@ function authManagerFromArgs(args: ParsedArgs): CodexAuthManager {
 async function codexPermissionsSummary(options: AppServerOptions, authManager: CodexAuthManager): Promise<Record<string, unknown>> {
   const effectiveConfig = await readEffectiveCodexConfig(authManager);
   return {
-    appServerThreadSandbox: options.inheritNativePermissions ? null : options.sandbox,
-    appServerThreadApprovalPolicy: options.inheritNativePermissions ? null : options.approvalPolicy,
+    appServerThreadSandbox: options.sandbox,
+    appServerThreadApprovalPolicy: options.approvalPolicy,
     appServerThreadModel: options.model ?? effectiveConfig.model ?? "unset",
     appServerThreadModelSource: options.model ? "cli" : effectiveConfig.source,
     appServerThreadReasoning: options.reasoningEffort ?? effectiveConfig.reasoningEffort ?? "unset",
@@ -302,17 +301,6 @@ async function codexPermissionsSummary(options: AppServerOptions, authManager: C
     codexConfigApprovalPolicy: effectiveConfig.approvalPolicy ?? "unset",
     codexHome: authManager.codexHome,
     codexConfigPath: authManager.codexConfigPath(),
-    inheritNativePermissions: Boolean(options.inheritNativePermissions),
-  };
-}
-
-function applySettingsToAppServerOptions(options: AppServerOptions, settings: Awaited<ReturnType<typeof readSupervisorSettings>>): AppServerOptions {
-  return {
-    ...options,
-    model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
-    reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
-    sandbox: settings.sandbox ?? options.sandbox,
-    approvalPolicy: settings.approvalPolicy ?? options.approvalPolicy,
   };
 }
 

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { CodexAuthManager } from "./auth.js";
-import { defaultAppServerOptions, AppServerRunner, type AppServerOptions } from "./app-server.js";
+import { defaultAppServerOptions, AppServerRunner, applySessionSettings, type AppServerOptions } from "./app-server.js";
 import { markControlHandled, readPendingControls } from "./control.js";
 import {
   ensureSupercodexGitignore,
@@ -131,7 +131,7 @@ export class NativeSession {
     }
     await this.applyPendingAuth(project, runId);
     const settings = await readSupervisorSettings(project, runId);
-    const options = this.applySettingsToOptions(this.config.appServerOptions, settings);
+    const options = applySessionSettings(this.config.appServerOptions, settings);
     const manager = this.config.dryRun ? null : this.config.authManager ?? null;
     const backend = manager && (await manager.listAccounts()).length > 0 ? manager : null;
     const release = backend ? await backend.acquireRoutingLease() : null;
@@ -174,17 +174,6 @@ export class NativeSession {
       return this.injectedRunner;
     }
     return this.config.dryRun ? new DryRunRunner(options) : new AppServerRunner(options, this.config.authManager);
-  }
-
-  private applySettingsToOptions(options: AppServerOptions, settings: SupervisorRuntimeSettings): AppServerOptions {
-    return {
-      ...options,
-      model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
-      reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
-      inheritNativePermissions: settings.sandbox || settings.approvalPolicy ? false : options.inheritNativePermissions,
-      sandbox: settings.sandbox ?? options.sandbox,
-      approvalPolicy: settings.approvalPolicy ?? options.approvalPolicy,
-    };
   }
 
   private async applyPendingAuth(project: string, runId: string): Promise<void> {

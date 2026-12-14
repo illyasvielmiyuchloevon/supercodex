@@ -18,7 +18,7 @@ import {
 } from "./interactions.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
-import { patchSupervisorSettings, readSupervisorSettings } from "./settings.js";
+import { patchSupervisorSettings, readSupervisorSettings, type SupervisorRuntimeSettings } from "./settings.js";
 import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, ReasoningEffort } from "./types.js";
 import { saveSupervisorRuntime } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
@@ -35,9 +35,8 @@ export interface AppServerOptions {
   codexArgsPrefix?: string[];
   model?: string | null;
   reasoningEffort?: ReasoningEffort | null;
-  sandbox: CodexSandboxMode;
-  inheritNativePermissions?: boolean;
-  approvalPolicy: CodexApprovalPolicy;
+  sandbox: CodexSandboxMode | null;
+  approvalPolicy: CodexApprovalPolicy | null;
   timeoutSeconds?: number | null;
   idleTimeoutSeconds?: number | null;
   startupTimeoutSeconds?: number | null;
@@ -48,14 +47,24 @@ export const defaultAppServerOptions: AppServerOptions = {
   codexBin: "codex",
   model: null,
   reasoningEffort: null,
-  sandbox: "danger-full-access",
-  inheritNativePermissions: true,
-  approvalPolicy: "never",
+  sandbox: null,
+  approvalPolicy: null,
   timeoutSeconds: null,
   idleTimeoutSeconds: null,
   startupTimeoutSeconds: 180,
   streamConsole: true,
 };
+
+/** Unset permission fields are inherited independently from Codex. */
+export function applySessionSettings(options: AppServerOptions, settings: SupervisorRuntimeSettings): AppServerOptions {
+  return {
+    ...options,
+    model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
+    reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
+    sandbox: settings.sandbox === undefined ? options.sandbox : settings.sandbox,
+    approvalPolicy: settings.approvalPolicy === undefined ? options.approvalPolicy : settings.approvalPolicy,
+  };
+}
 
 type PendingRequest = {
   resolve: (value: JsonObject) => void;
@@ -685,7 +694,8 @@ export class AppServerRunner {
     return {
       cwd: project,
       model: this.options.model ?? null,
-      ...(this.options.inheritNativePermissions ? {} : { approvalPolicy: this.options.approvalPolicy, sandbox: this.options.sandbox }),
+      ...(this.options.approvalPolicy ? { approvalPolicy: this.options.approvalPolicy } : {}),
+      ...(this.options.sandbox ? { sandbox: this.options.sandbox } : {}),
       ...(this.options.reasoningEffort ? { config: { model_reasoning_effort: this.options.reasoningEffort } } : {}),
       serviceName: "supercodex",
       sessionStartSource: "startup",
@@ -697,7 +707,8 @@ export class AppServerRunner {
       threadId,
       cwd: project,
       model: this.options.model ?? null,
-      ...(this.options.inheritNativePermissions ? {} : { approvalPolicy: this.options.approvalPolicy, sandbox: this.options.sandbox }),
+      ...(this.options.approvalPolicy ? { approvalPolicy: this.options.approvalPolicy } : {}),
+      ...(this.options.sandbox ? { sandbox: this.options.sandbox } : {}),
       ...(this.options.reasoningEffort ? { config: { model_reasoning_effort: this.options.reasoningEffort } } : {}),
     };
   }
@@ -799,9 +810,9 @@ export class AppServerRunner {
     // null clears SuperCodex's override; omitted fields inherit the native thread.
     const effort = settings.reasoningEffort===null?undefined:settings.reasoningEffort??this.options.reasoningEffort;
     const model = settings.model===null?undefined:settings.model??this.options.model;
-    const sandbox=settings.sandbox??(!this.options.inheritNativePermissions?this.options.sandbox:null);
+    const sandbox = settings.sandbox === undefined ? this.options.sandbox : settings.sandbox;
     const sandboxPolicy=clarify?{type:"readOnly",networkAccess:false}:sandbox==="danger-full-access"?{type:"dangerFullAccess"}:sandbox==="read-only"?{type:"readOnly",networkAccess:false}:sandbox==="workspace-write"?{type:"workspaceWrite",writableRoots:[project],networkAccess:false,excludeTmpdirEnvVar:false,excludeSlashTmp:false}:null;
-    const approval=clarify?"never":settings.approvalPolicy??(!this.options.inheritNativePermissions?this.options.approvalPolicy:null);
+    const approval = clarify ? "never" : settings.approvalPolicy === undefined ? this.options.approvalPolicy : settings.approvalPolicy;
     return { ...(effort ? {effort} : {}), ...(model ? {model} : {}), ...(sandboxPolicy?{sandboxPolicy}:{}), ...(approval?{approvalPolicy:approval}:{}) };
   }
 

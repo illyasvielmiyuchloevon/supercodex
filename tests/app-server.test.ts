@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AppServerClient, AppServerRunner, GoalTurnJournal, ensureNativeGoal, findNativeGoal, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
+import { AppServerClient, AppServerRunner, defaultAppServerOptions, applySessionSettings, GoalTurnJournal, ensureNativeGoal, findNativeGoal, classifyAppServerFailure, summarizeAppServerNotification } from "../src/app-server.js";
 import { requestSteer } from "../src/control.js";
+import { patchSupervisorSettings } from "../src/settings.js";
 
 test("classifyAppServerFailure maps structured Codex errors", () => {
   assert.equal(classifyAppServerFailure({ codexErrorInfo: "usageLimitExceeded" }), "usage_limit");
@@ -536,4 +537,44 @@ test("AppServerClient routes app-server server requests instead of dropping unkn
     method: "item/fileChange/requestApproval",
     params: { threadId: "thread-1", turnId: "turn-1", itemId: "item-1", reason: "need write access" },
   });
+});
+
+
+test("native permission overrides are independent at thread start and resume", () => {
+  for (const [settings, expected] of [
+    [{ sandbox: "workspace-write" as const }, { sandbox: "workspace-write", approvalPolicy: undefined }],
+    [{ approvalPolicy: "on-request" as const }, { sandbox: undefined, approvalPolicy: "on-request" }],
+    [{ sandbox: "danger-full-access" as const, approvalPolicy: "never" as const }, { sandbox: "danger-full-access", approvalPolicy: "never" }],
+  ] as const) {
+    const options = applySessionSettings(defaultAppServerOptions, settings);
+    const runner = new AppServerRunner(options) as unknown as {
+      threadStartParams(project: string): Record<string, unknown>;
+      threadResumeParams(threadId: string, project: string): Record<string, unknown>;
+    };
+    for (const params of [runner.threadStartParams("."), runner.threadResumeParams("thread", ".")]) {
+      assert.equal(params.sandbox, expected.sandbox);
+      assert.equal(params.approvalPolicy, expected.approvalPolicy);
+    }
+  }
+});
+
+test("clearing a native permission override never revives a stale explicit option", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-native-permissions-"));
+  const options = { ...defaultAppServerOptions, sandbox: "workspace-write" as const, approvalPolicy: "on-request" as const };
+  const runner = new AppServerRunner(options) as unknown as {
+    nextTurnOverrides(project: string, runId?: string | null, clarify?: boolean): Promise<Record<string, unknown>>;
+  };
+  await patchSupervisorSettings(project, { sandbox: null });
+  const partial = await runner.nextTurnOverrides(project);
+  assert.equal(partial.sandboxPolicy, undefined);
+  assert.equal(partial.approvalPolicy, "on-request");
+  await patchSupervisorSettings(project, { approvalPolicy: null });
+  assert.deepEqual(await runner.nextTurnOverrides(project), {});
+  assert.deepEqual(await runner.nextTurnOverrides(project, undefined, true), {
+    sandboxPolicy: { type: "readOnly", networkAccess: false },
+    approvalPolicy: "never",
+  });
+  const inherited = applySessionSettings(options, { sandbox: null, approvalPolicy: null });
+  assert.equal(inherited.sandbox, null);
+  assert.equal(inherited.approvalPolicy, null);
 });
