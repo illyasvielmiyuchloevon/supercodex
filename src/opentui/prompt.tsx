@@ -16,7 +16,7 @@ import {
   type PromptHistoryEntry,
   type PromptStashEntry,
 } from "../opentui-prompt-history.js";
-import { AutocompletePanel } from "./autocomplete";
+import { autocompletePickerRecord } from "./autocomplete";
 import { PickerPanel, type AgentPickerRecord } from "./picker";
 import { workspaceInputLayout } from "./input-layout.js";
 import {
@@ -74,6 +74,7 @@ export function AgentPrompt(props: {
   const [pasteSummaries, setPasteSummaries] = createSignal<PasteSummary[]>([]);
   const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(),value().length,locale(),props.commandContext));
   createEffect(()=>props.onPaletteOpen?.(suggestions().length>0));
+  const displayedPicker=createMemo(()=>props.picker??autocompletePickerRecord(suggestions(),locale()));
   const pickerOpen=()=>Boolean(props.picker||suggestions().length);
   const layout=createMemo(()=>workspaceInputLayout({width:dimensions().width,height:dimensions().height,headerRows:props.headerRows??1,footerRows:props.footerRows??1,text:value(),pickerOpen:pickerOpen(),interactionPending:Boolean(props.interactionPending)}));
   // Suppress duplicate dispatch from one physical key event only. The runtime
@@ -336,13 +337,15 @@ export function AgentPrompt(props: {
 
   return (
     <box flexShrink={0} flexDirection="column" paddingLeft={layout().horizontalPadding} paddingRight={layout().horizontalPadding}>
-      <Show when={props.picker} fallback={
-        <AutocompletePanel suggestions={suggestions()} selection={selection()} width={layout().composerWidth} availableRows={layout().pickerRows}
-          theme={props.theme} onSelect={setSelection} onChoose={suggestion=>chooseCommand(suggestion,true)}/>
-      }>
-        <PickerPanel picker={props.picker!} selection={props.pickerSelection??0} width={layout().composerWidth} availableRows={layout().pickerRows}
-          theme={props.theme} onSelect={props.onPickerSelection} onChoose={option=>void props.onPickerChoice?.(option.id)} onClose={props.onPickerClose}/>
-      </Show>
+      <PickerPanel picker={displayedPicker()} selection={props.picker?props.pickerSelection??0:selection()}
+        width={layout().composerWidth} availableRows={layout().pickerRows} theme={props.theme}
+        onSelect={index=>props.picker?props.onPickerSelection?.(index):setSelection(index)}
+        onChoose={option=>{
+          if(props.picker){void props.onPickerChoice?.(option.id);return;}
+          const suggestion=suggestions()[Number(option.id)];
+          if(suggestion)void chooseCommand(suggestion,true);
+        }}
+        onClose={props.picker?props.onPickerClose:undefined}/>
       <Show when={pickerOpen()&&layout().gap>0}><box height={layout().gap} flexShrink={0}/></Show>
       <box id="workspace-composer" flexShrink={0} flexDirection="column" height={layout().composerRows}
         paddingLeft={layout().horizontalPadding} paddingRight={layout().horizontalPadding}

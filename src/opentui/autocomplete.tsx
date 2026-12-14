@@ -1,31 +1,14 @@
-import { Show } from "solid-js";
-import { useTuiLocale } from "./i18n-context.js";
-import { tr } from "../tui-i18n.js";
+import { tr, type TuiLocale } from "../tui-i18n.js";
 import type { SlashCommandSuggestion } from "../tui-commands.js";
-import type { AgentTuiTheme } from "./theme";
-import { PickerPanel, alignedPickerRow } from "./picker";
+import { alignedPickerRow, type AgentPickerRecord } from "./picker";
 
-export function AutocompletePanel(props: {
-  suggestions: SlashCommandSuggestion[];
-  selection: number;
-  width:number;
-  availableRows:number;
-  theme: AgentTuiTheme;
-  onSelect?: (index: number) => void;
-  onChoose?: (suggestion: SlashCommandSuggestion) => void | Promise<void>;
-}) {
-  const locale=useTuiLocale();
-  return <Show when={props.suggestions.length>0}>
-    <PickerPanel picker={{
-      id:"slash-commands",title:tr(locale(),"Slash commands"),commandColumns:true,
-      options:props.suggestions.map((suggestion,index)=>({id:String(index),label:"/"+suggestion.name,syntax:suggestion.usage,description:suggestion.description})),
-      maxRows:10
-    }} selection={props.selection} width={props.width} availableRows={props.availableRows}
-    theme={props.theme} onSelect={props.onSelect} onChoose={option=>{
-      const suggestion=props.suggestions[Number(option.id)];
-      if(suggestion)void props.onChoose?.(suggestion);
-    }}/>
-  </Show>;
+/** Autocomplete uses exactly the same panel instance as native/settings choices. */
+export function autocompletePickerRecord(suggestions:SlashCommandSuggestion[],locale:TuiLocale):AgentPickerRecord{
+  return {
+    id:"slash-commands",title:tr(locale,"Slash commands"),commandColumns:true,
+    options:suggestions.map((suggestion,index)=>({id:String(index),label:"/"+suggestion.name,syntax:suggestion.usage,description:suggestion.description})),
+    maxRows:10,
+  };
 }
 
 export function formatSuggestionRow(input: Pick<SlashCommandSuggestion, "usage" | "description">, width: number): string {
