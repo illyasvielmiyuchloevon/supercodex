@@ -1351,7 +1351,6 @@ export function OpenTuiRuntime(props: {
       publishTranscript,
       currentSessionTask: currentSessionTask(),
       status: status(),
-      interactions: interactions(),
       startSavedRun,
       resumeSavedRun,
       startFreshSession,
@@ -1435,7 +1434,6 @@ export async function handleOpenTuiCommand(input: {
   publishTranscript: () => void;
   currentSessionTask: Promise<number> | null;
   status: JsonObject;
-  interactions: InteractionRecord[];
   resumeSavedRun: (runId: string) => void | Promise<void>;
   startSavedRun: (runId: string) => void | Promise<void>;
   startFreshSession: (prompt?: string) => void | Promise<void>;

@@ -9,6 +9,7 @@ import { readJson } from "../src/fs-utils.js";
 import { CodexAuthManager } from "../src/auth.js";
 import { defaultAppServerOptions } from "../src/app-server.js";
 import { requestSteer, readPendingControls } from "../src/control.js";
+import { patchSessionSettings } from "../src/settings.js";
 import type { NativeModel } from "../src/native-models.js";
 import { emptyCatalog } from "../src/model-catalog.js";
 import { captureInteractionRequest, type InteractionRecord } from "../src/interactions.js";
@@ -427,7 +428,6 @@ export async function smokeRouteOpenTuiStartCommand(): Promise<{ started: string
     publishTranscript: () => {},
     currentSessionTask: null,
     status: {},
-    interactions: [],
     startSavedRun: async (runId) => {
       calls.started.push(runId);
     },
@@ -1251,6 +1251,85 @@ export async function smokeParallelSessionTabs():Promise<{waiting:string;alpha:s
     return {waiting,alpha,beta,draft,methods:seen};
   }finally{
     if(setup&&!exited){try{await enter("/exit");await wait(()=>exited,"fixture cleanup");}catch{}}
+    setup?.renderer.destroy();
+    await new Promise(r=>setTimeout(r,30));
+    await rm(project,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
+/** Keep live partial answers across tabs, but never restore them after the owner ends. */
+export async function smokeFinishedInteractionCache():Promise<{partial:string;restored:string;ended:string;attached:string}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-finished-question-tabs-"));
+  const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  let setup:Awaited<ReturnType<typeof testRender>>|undefined;
+  let prompt:TextareaRenderable|undefined;
+  let owner="";
+  let release!:()=>void;
+  const finish=new Promise<void>(resolve=>{release=resolve;});
+  let runnerDone:Promise<void>|undefined;
+  const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
+  const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
+    const start=Date.now();let frame="";
+    while(Date.now()-start<8000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,25));}
+    throw Error("Finished interaction fixture timeout: "+label+"\n"+frame);
+  };
+  const enter=async(value:string)=>{
+    if(!prompt)throw Error("Missing workspace composer");
+    prompt.setText(value);prompt.gotoBufferEnd();prompt.focus();await render();setup!.mockInput.pressEnter();
+    await new Promise(r=>setTimeout(r,20));await render();
+  };
+  const next=async()=>{setup!.mockInput.pressKey("F8");await render();};
+  try{
+    await saveTuiLanguage(project,"en");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} catalogLoader={async()=>fixtureCatalog()} metadataReader={async()=>{throw Error("local fixture");}}
+      sessionRunner={input=>{
+        owner=input.runId;
+        runnerDone=(async()=>{
+          await saveRuntimeRecord(project,{status:"running",thread_id:"question-thread",turn_id:"question-turn"},owner);
+          await captureInteractionRequest(project,{id:90,method:"item/tool/requestUserInput",params:{threadId:"question-thread",turnId:"question-turn",questions:[
+            {id:"first",question:"Select first stage",options:[{label:"Stage A"},{label:"Stage B"}]},
+            {id:"second",question:"Select second stage",options:[{label:"Stage C"},{label:"Stage D"}]},
+          ]}},owner);
+          await finish;
+          // Simulate a finished run whose old request file remains on disk.
+          await saveRuntimeRecord(project,{status:"finished",thread_id:"question-thread"},owner);
+        })();
+        return runnerDone.then(()=>0);
+      }}/>,{width:120,height:36});
+    await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"startup");
+    await enter("Question session");
+    await wait(f=>f.includes("Select first stage"),"first native question");
+    setup.mockInput.pressEnter();
+    const partial=await wait(f=>f.includes("Select second stage"),"partial answer");
+    setup.mockInput.pressKey("F5");
+    await wait(f=>f.includes("Resume Sessions")&&f.includes("+ New session"),"session navigation");
+    setup.mockInput.pressKey("END");await render();setup.mockInput.pressEnter();
+    await wait(f=>f.includes("New session")&&f.includes("! Question session")&&!f.includes("Select second stage"),"second tab");
+    if(!prompt)throw Error("Missing draft composer");
+    prompt.setText("independent composer draft");prompt.gotoBufferEnd();await render();
+    await next();
+    const restored=await wait(f=>f.includes("Select second stage")&&!f.includes("Select first stage"),"live partial answer restored");
+    await next();
+    await wait(f=>f.includes("independent composer draft")&&!f.includes("Select second stage"),"background question tab");
+    release();
+    await runnerDone;
+    await wait(f=>f.includes("independent composer draft")&&!f.includes("! Question session"),"background connection finished");
+    await next();
+    const ended=await wait(f=>f.includes("Question session")&&f.includes("Ready")&&!f.includes("Select first stage")&&!f.includes("Select second stage")&&!f.includes("Waiting for input"),"finished cache not restored");
+    setup.renderer.destroy();setup=undefined;
+    await new Promise(r=>setTimeout(r,50));
+    await patchSessionSettings(project,{model:"finished-fixture-model"},owner);
+    await captureInteractionRequest(project,{id:91,method:"item/commandExecution/requestApproval",params:{command:"expired fixture command",availableDecisions:["accept","decline"]}},owner);
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId={owner} mode="attach" authManager={manager}
+      appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input}/>,{width:120,height:36});
+    const attached=await wait(f=>f.includes("finished-fixture-model")&&!f.includes("Select first stage")&&!f.includes("Select second stage")&&!f.includes("expired fixture command")&&!f.includes("Command Approval"),"finished direct attach");
+    return {partial,restored,ended,attached};
+  }finally{
+    release();
+    await runnerDone?.catch(()=>{});
     setup?.renderer.destroy();
     await new Promise(r=>setTimeout(r,30));
     await rm(project,{recursive:true,force:true}).catch(()=>{});

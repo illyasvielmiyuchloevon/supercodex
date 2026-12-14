@@ -1,4 +1,4 @@
-import { smokeDockedSelectors, smokeRenderOpenTuiStudio, smokeOperateActivityInspector, smokeLocalizedCommands, smokeNativeModelSelectors, smokeNativeThreadWorkspace, smokeParallelSessionTabs, smokeOperateNativeWorkspace } from "./opentui-fixtures";
+import { smokeDockedSelectors, smokeRenderOpenTuiStudio, smokeOperateActivityInspector, smokeLocalizedCommands, smokeNativeModelSelectors, smokeNativeThreadWorkspace, smokeParallelSessionTabs, smokeOperateNativeWorkspace, smokeFinishedInteractionCache } from "./opentui-fixtures";
 import { slashCommandSuggestions } from "../src/tui-commands.js";
 import { displayCellWidth } from "../src/display-width.js";
 import { tr } from "../src/tui-i18n.js";
@@ -38,4 +38,6 @@ import { tr } from "../src/tui-i18n.js";
   if(!parallel.draft.includes("unsent alpha draft")||parallel.methods.filter(m=>m.response).length!==2)throw Error("OpenTUI compiled parallel workspace regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs, docked selectors and passive workspace: OK");
+  const finished=await smokeFinishedInteractionCache();
+  if(!finished.restored.includes("Select second stage")||finished.ended.includes("Select second stage")||finished.attached.includes("Command Approval"))throw Error("OpenTUI compiled finished interaction cache regression");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs, docked selectors, passive workspace and finished interaction cache: OK");

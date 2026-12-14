@@ -14,6 +14,7 @@ import { parseSlashCommand, shouldShowSlashPalette, slashCommandSuggestions } fr
 import { loadNativeSessionState, loadRuntimeRecord, saveRuntimeRecord, saveSessionRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
 import { saveNativeSessionInfo } from "../src/native-session-info.js";
+import { captureInteractionRequest, readInteractionResponses } from "../src/interactions.js";
 
 test("control queue stores and handles run-scoped steering requests", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-control-"));
@@ -520,4 +521,15 @@ test("undefined and normalized no-op patches preserve settings and file timestam
   assert.equal(changed.autoRoute,false);
   assert.notEqual(changed.updatedAt,fixed.updatedAt);
   assert.deepEqual(await readSessionSettings(project,"run"),changed);
+});
+
+test("line attach to a finished run cannot queue replies to retained interaction records",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-finished-line-"));
+  const manager={} as CodexAuthManager;
+  const request=await captureInteractionRequest(project,{id:12,method:"item/commandExecution/requestApproval",params:{command:"old approval",availableDecisions:["accept","decline"]}},"finished");
+  await saveRuntimeRecord(project,{status:"finished"},"finished");
+  for(const command of ["/approve "+request.id,"/deny","/cancel","/answer stale","/interactions"]){
+    assert.equal(await handleAttachInput(project,"finished",command,manager),false);
+  }
+  assert.deepEqual(await readInteractionResponses(project,"finished"),[]);
 });

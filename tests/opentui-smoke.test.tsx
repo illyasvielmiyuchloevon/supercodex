@@ -1,5 +1,5 @@
 import { fitSessionTabs } from "../src/opentui/session-tabs";
-import { smokeOperateNativeWorkspace, smokeNativeModelSelectors, smokeNativeThreadWorkspace, smokeParallelSessionTabs } from "./opentui-fixtures";
+import { smokeOperateNativeWorkspace, smokeNativeModelSelectors, smokeNativeThreadWorkspace, smokeParallelSessionTabs, smokeFinishedInteractionCache } from "./opentui-fixtures";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "./opentui-fixtures";
 import { commandAvailable, slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
@@ -548,3 +548,13 @@ test("native stop confirmation localizes built-in labels without changing option
   expect(zh.options[0]?.description).toBe("中断当前 Codex 轮次");
   expect(ja.options.map(o=>o.label)).toEqual(["停止","実行を続ける"]);
 });
+
+test("finished connections never restore approvals or partial question drafts, including direct attach",async()=>{
+  const r=await smokeFinishedInteractionCache();
+  expect(r.partial).toContain("Select second stage");
+  expect(r.restored).toContain("Select second stage");
+  expect(r.ended).not.toContain("Select second stage");
+  expect(r.ended).not.toContain("Waiting for input");
+  expect(r.attached).toContain("finished-fixture-model");
+  expect(r.attached).not.toContain("Command Approval");
+},60000);
