@@ -108,10 +108,10 @@ export function richMarkdownRows(source:string,width:number):RichRow[]{
       const available=w-3*(n-1);
       if(n>0&&available>=8*n&&cells.every(row=>row.length===n)){
         const clean=cells.map(row=>row.map(cell=>inlineRuns(cell).map(r=>r.text).join("")));
-        const widths=Array.from({length:n},(_,c)=>Math.max(8,...clean.map(row=>displayCellWidth(row[c]??""))));
+        const widths=Array.from({length:n},(_,c)=>Math.min(available,clean.reduce((max,row)=>Math.max(max,displayCellWidth(row[c]??"")),8)));
         // Balanced shrink: reduce the largest column first, preserving a readable minimum.
         while(widths.reduce((a,b)=>a+b,0)>available){
-          const largest=widths.indexOf(Math.max(...widths));widths[largest]!--;
+          const largest=widths.indexOf(Math.max(...widths));widths[largest]=widths[largest]!-1;
         }
         clean.forEach((row,r)=>{
           const wrapped=row.map((cell,c)=>wrapLinesByCellWidth([cell],widths[c]!));
