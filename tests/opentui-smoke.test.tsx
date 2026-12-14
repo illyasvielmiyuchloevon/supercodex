@@ -303,7 +303,9 @@ describe("OpenTUI frontend", () => {
 
     const frame = await smokeRenderOpenTuiMixedWidthAssistantText();
     const frameLines = frame.split(/\r?\n/).map((line) => line.trimEnd());
-    expect(frame).toContain("`.supercodex`");
+    // Styled inline code conceals delimiters; the raw transcript assertion above still preserves them.
+    expect(frame).toContain(".supercodex");
+    expect(frame).not.toContain("`.supercodex`");
     expect(frame).toContain("commit/push");
     expect(frame).toContain("S18-T4");
     expect(frame).toContain("“open/pending”");
