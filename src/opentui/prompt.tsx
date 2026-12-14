@@ -48,6 +48,7 @@ export function AgentPrompt(props: {
   onPickerChoice?: (optionId: string) => void | Promise<void>;
   onPickerClose?: () => void;
   onOverlayKeyDown?: (event: KeyEvent) => void | Promise<void>;
+  onOverlayPaste?: (text:string)=>boolean;
   onSelectionCopied?: (copied: boolean) => void;
   onStopRequest?: () => void | Promise<void>;
   onExit?: () => void | Promise<void>;
@@ -227,6 +228,7 @@ export function AgentPrompt(props: {
     if (!input) return;
     event.preventDefault();
     const normalizedText = normalizePasteText(decodePasteBytes(event.bytes));
+    if(props.onOverlayPaste?.(normalizedText))return;
     const pastedContent = normalizedText.trim();
     if (!pastedContent) return;
 

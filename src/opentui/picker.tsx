@@ -26,6 +26,7 @@ export interface AgentPickerOption {
   marker?: string;
   variant?: "primary" | "danger" | "muted";
   searchText?: string;
+  preview?: string;
 }
 
 export interface AgentPickerRecord {
@@ -59,6 +60,7 @@ export function PickerOverlay(props: {
   const dimensions = useTerminalDimensions();
   const [positionTick, setPositionTick] = createSignal(0);
   const [mouseActive, setMouseActive] = createSignal(false);
+  const optionHeight=()=>props.picker.searchable&&dimensions().width>=64&&dimensions().height>=27?2:1;
 
   createEffect(() => {
     if (props.picker.placement !== "anchor" || !props.anchor) return;
@@ -82,24 +84,25 @@ export function PickerOverlay(props: {
       anchor: placement === "anchor" && props.anchor && !props.anchor.isDestroyed ? pickerAnchorFrame(props.anchor) : undefined,
       parent: parent ? { x: parent.x, y: parent.y, width: parent.width } : undefined,
       terminal: dimensions(),
-      itemCount: props.picker.options.length,
-      maxRows: props.picker.maxRows,
+      itemCount: props.picker.options.length*optionHeight(),
+      maxRows: (props.picker.maxRows??10)*optionHeight(),
       minWidth: props.picker.minWidth,
       placement,
-      chromeRows: 4 + (props.picker.subtitle ? 1 : 0) + (props.picker.searchable ? 3 : 0),
+      chromeRows: 4 + (props.picker.subtitle ? 1 : 0) + (props.picker.searchable ? 4 : 0),
     });
   });
 
   createEffect(() => {
     if (!scroll || scroll.isDestroyed) return;
     const selected = clamp(props.selection, 0, Math.max(0, props.picker.options.length - 1));
-    if (selected < scroll.scrollTop) {
-      scroll.scrollTo(selected);
+    const row=selected*optionHeight();
+    if (row < scroll.scrollTop) {
+      scroll.scrollTo(row);
       return;
     }
     const viewportHeight = Math.max(1, scroll.height || layout().height);
-    if (selected >= scroll.scrollTop + viewportHeight) {
-      scroll.scrollTo(selected - viewportHeight + 1);
+    if (row+optionHeight() > scroll.scrollTop + viewportHeight) {
+      scroll.scrollTo(row - viewportHeight + optionHeight());
     }
   });
 
@@ -111,7 +114,8 @@ export function PickerOverlay(props: {
         const current = () => option.id === props.picker.currentId;
         return (
           <box
-            height={1}
+            height={optionHeight()}
+            flexShrink={0}
             paddingLeft={1}
             paddingRight={1}
             backgroundColor={selected() ? optionBackground(option, props.theme) : props.theme.panel}
@@ -125,9 +129,14 @@ export function PickerOverlay(props: {
             }}
             onMouseUp={() => void props.onChoose?.(option)}
           >
-            <text fg={optionText(option, props.theme, selected(), current())} wrapMode="none">
-              {selected() ? "> " : "  "}{formatter()(option, index(), Math.max(1, layout().rowWidth - 2), current())}
-            </text>
+            <Show when={optionHeight()===2} fallback={
+              <text fg={optionText(option, props.theme, selected(), current())} wrapMode="none">
+                {selected() ? "> " : "  "}{formatter()(option, index(), Math.max(1, layout().rowWidth - 2), current())}
+              </text>
+            }>
+              <text fg={optionText(option,props.theme,selected(),current())} wrapMode="none"><b>{truncateAscii((selected()?"> ":"  ")+(current()?"* ":"  ")+option.label,layout().rowWidth)}</b></text>
+              <text fg={props.theme.muted} wrapMode="none">{truncateAscii("    "+(option.description??"")+" · "+(option.footer??""),layout().rowWidth)}</text>
+            </Show>
           </box>
         );
       }}
@@ -180,7 +189,7 @@ export function PickerOverlay(props: {
         }
       >
         <Show
-          when={props.picker.options.length > layout().height}
+          when={props.picker.options.length*optionHeight() > layout().height}
           fallback={optionRows()}
         >
           <scrollbox
@@ -202,8 +211,9 @@ export function PickerOverlay(props: {
         </Show>
       </Show>
       <Show when={props.picker.searchable && props.picker.options[props.selection]}>
-        <box height={2} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
-          <text fg={props.theme.text} wrapMode="none">{truncateAscii(props.picker.options[props.selection]?.label??"",layout().rowWidth)}</text>
+        <box height={3} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
+          <text fg={props.theme.primary} wrapMode="none"><b>SELECTED</b></text>
+          <text fg={props.theme.text} wrapMode="none">{truncateAscii(props.picker.options[props.selection]?.preview??props.picker.options[props.selection]?.label??"",layout().rowWidth)}</text>
           <text fg={props.theme.muted} wrapMode="none">{truncateAscii((props.picker.options[props.selection]?.description??"")+" · "+(props.picker.options[props.selection]?.footer??""),layout().rowWidth)}</text>
         </box>
       </Show>
