@@ -43,7 +43,7 @@ export function settingsPath(project: string, runId?: string | null): string {
 }
 
 export async function readSessionSettings(project: string, runId?: string | null): Promise<SessionSettings> {
-  const data = await readJson<SessionSettings>(settingsPath(project, runId), {});
+  const data = await readJson<unknown>(settingsPath(project, runId), {});
   return normalizeSettings(data);
 }
 
@@ -250,7 +250,9 @@ function stripCommandToken(value: string): string {
   return trimmed;
 }
 
-function normalizeSettings(input: SessionSettings): SessionSettings {
+function normalizeSettings(value: unknown): SessionSettings {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const input = value as SessionSettings;
   const next: SessionSettings = {};
   if (typeof input.model === "string") {
     next.model = input.model.trim() || null;
@@ -289,15 +291,15 @@ function normalizeSettings(input: SessionSettings): SessionSettings {
 }
 
 /** Only preferences for a new draft, never execution flags or pending controls. */
-function workspacePreferences(input:SessionSettings):SessionSettingsPatch{
-  const {model,reasoningEffort,nonPersistentEffort,autoRoute,sandbox,approvalPolicy}=input;
+function workspacePreferences(input:unknown):SessionSettingsPatch{
+  const {model,reasoningEffort,nonPersistentEffort,autoRoute,sandbox,approvalPolicy}=normalizeSettings(input);
   return Object.fromEntries(Object.entries({model,reasoningEffort,nonPersistentEffort,autoRoute,sandbox,approvalPolicy}).filter(([,value])=>value!==undefined)) as SessionSettingsPatch;
 }
 export async function saveWorkspacePreferences(project:string,input:SessionSettings):Promise<void>{
   await writeJsonAtomic(join(resolve(project),".supercodex","workspace-preferences.json"),workspacePreferences(input));
 }
 export async function initializeWorkspaceDraft(project:string,runId:string):Promise<void>{
-  const preferences=await readJson<SessionSettings>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
+  const preferences=await readJson<unknown>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
   const patch=workspacePreferences(preferences);
   if(Object.keys(patch).length)await patchSessionSettings(project,patch,runId);
 }
