@@ -5,7 +5,9 @@ const input=createInterface({input:process.stdin});
 let goal:Obj|null=null;
 let turnCount=0;
 const turns:Obj[]=[];
-const threadId="native-test-thread";
+const parallelIndex=process.argv.indexOf("--parallel-workspace");
+const threadId=parallelIndex>=0?"native-thread-"+process.pid:"native-test-thread";
+let parallelTask="";
 const emit=(message:Obj)=>process.stdout.write(JSON.stringify(message)+"\n");
 const notify=(method:string,params:Obj)=>emit({method,params});
 const reply=(id:unknown,result:unknown)=>emit({id,result});
@@ -21,6 +23,15 @@ function finishTurn(turn:Obj){
 }
 input.on("line",line=>{
   const m=JSON.parse(line) as Obj;
+  if(parallelIndex>=0){
+    const result=m.result as Obj|undefined;
+    appendFileSync(process.argv[parallelIndex+1]!,JSON.stringify({pid:process.pid,threadId,method:m.method,response:m.id==="parallel-approval"&&Boolean(result),decision:result?.decision})+"\n","utf8");
+    if(m.id==="parallel-approval"&&result){
+      const turn=turns[turns.length-1]!;
+      notify("item/agentMessage/delta",{threadId,turnId:turn.id,itemId:"parallel-result",delta:"Result "+parallelTask+" "+String(result.decision)});
+      finishTurn(turn);return;
+    }
+  }
   const catalogIndex=process.argv.indexOf("--catalog-only");
   if(catalogIndex>=0){
     appendFileSync(process.argv[catalogIndex+1]!,String(m.method)+"\n","utf8");
@@ -90,6 +101,10 @@ input.on("line",line=>{
     }
     case "turn/start":{
       const turn=startTurn();reply(m.id,{turn});
+      if(parallelIndex>=0){
+        const items=Array.isArray(p.input)?p.input:[];parallelTask=String((items[0] as Obj|undefined)?.text??"");
+        emit({id:"parallel-approval",method:"item/commandExecution/requestApproval",params:{threadId,turnId:turn.id,itemId:"parallel-command",command:"check "+parallelTask,availableDecisions:["accept","decline"]}});break;
+      }
       notify("item/agentMessage/delta",{threadId,turnId:turn.id,itemId:"reply",delta:"continued"});
       finishTurn(turn);break;
     }

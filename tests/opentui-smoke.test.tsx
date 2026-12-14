@@ -1,4 +1,5 @@
-import { smokeOperateNativeWorkspace, smokeNativeModelSelectors, smokeNativeThreadWorkspace } from "../src/opentui-app";
+import { fitSessionTabs } from "../src/opentui/session-tabs";
+import { smokeOperateNativeWorkspace, smokeNativeModelSelectors, smokeNativeThreadWorkspace, smokeParallelSessionTabs } from "../src/opentui-app";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
 import { commandAvailable, slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
@@ -513,3 +514,25 @@ test("native history opens saved thread items and renames without execution",asy
   expect(r.methods).not.toContain("thread/resume");
   expect(r.methods).not.toContain("turn/start");
 },30000);
+
+
+test("workspace switches two live native sessions, isolates approvals and restores drafts",async()=>{
+  const r=await smokeParallelSessionTabs();
+  expect(r.waiting).toContain("! Alpha task");
+  expect(r.waiting).toContain("! Beta task");
+  expect(r.alpha).toContain("Result Alpha task accept");
+  expect(r.beta).toContain("Result Beta task decline");
+  expect(r.draft).toContain("unsent alpha draft");
+  expect(r.methods.filter(m=>m.method==="turn/start")).toHaveLength(2);
+  expect(r.methods.filter(m=>m.response)).toHaveLength(2);
+},60000);
+
+test("tab bar keeps active tab visible within CJK terminal cell widths",()=>{
+  const rows=Array.from({length:12},(_,i)=>({id:String(i),threadId:null,label:"会话 日本語 "+i,state:"idle" as const,pending:0}));
+  for(const width of [20,32,48,80,120]){
+    const visible=fitSessionTabs(rows,"10",width);
+    expect(visible.some(row=>row.tab.id==="10")).toBe(true);
+    const hidden=rows.length-visible.length;
+    expect(visible.reduce((n,row)=>n+localeCells(row.text)+2,0)+Math.max(0,visible.length-1)+(hidden?localeCells("+"+hidden)+1:0)).toBeLessThanOrEqual(width);
+  }
+});

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {randomUUID} from "node:crypto";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
@@ -354,7 +355,7 @@ export class AppServerRunner {
     const project = resolve(input.project);
     const logDir = join(project, ".supercodex", "logs", "supercodex");
     await mkdir(logDir, { recursive: true });
-    const stamp = nowIso().replaceAll(":", "-");
+    const stamp = nowIso().replaceAll(":", "-")+"-"+randomUUID().slice(0,8);
     const promptPath = join(logDir, `${stamp}-prompt.md`);
     const eventLogPath = join(logDir, `${stamp}-app-server.jsonl`);
     const stderrPath = join(logDir, `${stamp}-app-server-stderr.log`);
