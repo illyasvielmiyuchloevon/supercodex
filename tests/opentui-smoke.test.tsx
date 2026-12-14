@@ -219,7 +219,7 @@ describe("OpenTUI frontend", () => {
   test("renders secondary command choices with the shared picker", async () => {
     const frame = await smokeRenderOpenTuiSecondaryCommandPicker();
     expect(frame).toContain("Slash commands > /reasoning");
-    expect(frame).toContain("Reasoning Effort");
+    expect(frame).toContain("Select thinking depth");
     expect(frame).toContain("medium");
     expect(frame).toContain("xhigh");
     expect(frame).toContain("Enter apply");
@@ -228,7 +228,7 @@ describe("OpenTUI frontend", () => {
   test("renders model choices with the shared picker", async () => {
     const frame = await smokeRenderOpenTuiModelPicker();
     expect(frame).toContain("Slash commands > /model");
-    expect(frame).toContain("Codex Model");
+    expect(frame).toContain("Select model");
     expect(frame).toContain("gpt-5.5");
     expect(frame).toContain("gpt-5.4-mini");
     expect(frame).toContain("Enter apply");
