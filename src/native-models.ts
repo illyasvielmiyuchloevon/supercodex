@@ -73,5 +73,5 @@ export async function saveNativeModels(project:string,runId:string|null|undefine
   await writeJsonAtomic(path(project,runId),scope?{scope,fetchedAt:Date.now(),models:normalizeNativeModels(models)}:normalizeNativeModels(models));
 }
 export function findNativeModel(models:NativeModel[],selected?:string|null):NativeModel|undefined {
-  return models.find(m=>m.id===selected||m.model===selected) ?? (selected?undefined:models.find(m=>m.isDefault));
+  return models.find(m=>m.id===selected||m.model===selected) ?? (selected?undefined:models.find(m=>m.isDefault)??models[0]);
 }

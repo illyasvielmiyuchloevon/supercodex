@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,8 +12,8 @@ import { defaultAppServerOptions, queryNativeModelCatalog, type AppServerOptions
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
-import { catalogScope, emptyCatalog, WorkspaceModelCatalog, writeCatalogCache, type CatalogView } from "./model-catalog.js";
-import { modelPreference, effortPreference } from "./model-preferences.js";
+import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
+import { modelPreference, effortPreference, preferredEffort } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
 import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
 import { questionView, questionStep, advanceQuestion, nativeQuestions, type QuestionDraft } from "./native-question-flow.js";
@@ -1584,7 +1584,7 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     };
     const down=async()=>{setup!.mockInput.pressArrow("down");await render();};
     const choose=async()=>{setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));await render();};
-    const home=await wait(f=>f.includes("New session")&&f.includes("Model"),"initial offline workspace");
+    const home=await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"initial native model list");
     await enter("/model");
     const model=await wait(f=>f.includes("Slash commands > /model")&&f.includes("gpt-5.4-mini"),"model picker");
     for(let i=0;i<8;i++){const frame=await render();if(frame.split("\n").some(row=>row.trimStart().startsWith("> ")&&row.includes("gpt-5.4-mini")))break;await down();}
@@ -1622,24 +1622,21 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
   }
 }
 
-/** Real renderer + local cache, with zero native sessions and no metadata call until explicit refresh. */
-export async function smokeOfflineCatalog():Promise<{home:string;model:string;effort:string;failed:string;restart:string;queries:number;launches:number;saved:JsonObject}>{
-  const project=await mkdtemp(join(tmpdir(),"supercodex-offline-catalog-"));
+/** Production renderer + actual child-process JSON-RPC transport, no inference. */
+export async function smokeNativeModelSelectors():Promise<{home:string;models:string;efforts:string;changed:string;methods:string[];launches:number;saved:JsonObject}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-native-selectors-"));
   const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  const trace=join(project,"methods.txt");
+  const fixture=fileURLToPath(new URL("../tests/fixtures/native-app-server"+(import.meta.url.endsWith(".tsx")?".ts":".js"),import.meta.url));
+  const appServerOptions={...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--catalog-only",trace,"--selector-catalog"],streamConsole:false,startupTimeoutSeconds:5};
   let prompt:TextareaRenderable|undefined;
-  let queries=0,launches=0;
+  let launches=0;
   let setup:Awaited<ReturnType<typeof testRender>>|undefined;
-  const mount=async()=>{
-    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
-      appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
-      onPromptReady={input=>prompt=input} catalogLoader={async()=>{queries++;throw Error("offline fixture");}}
-      sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
-  };
   const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
   const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
     const start=Date.now();let frame="";
-    while(Date.now()-start<5000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
-    throw Error("Offline catalog fixture timeout: "+label+"\n"+frame);
+    while(Date.now()-start<6000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
+    throw Error("Native selector fixture timeout: "+label+"\n"+frame);
   };
   const enter=async(command:string)=>{
     if(!prompt)throw Error("Missing workspace composer");
@@ -1647,7 +1644,7 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
     await new Promise(r=>setTimeout(r,20));await render();
   };
   const select=async(label:string)=>{
-    for(let i=0;i<15;i++){
+    for(let i=0;i<12;i++){
       const frame=await render();
       if(frame.split("\n").some(row=>row.trimStart().startsWith("> ")&&row.includes(label))){
         setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));return;
@@ -1656,54 +1653,29 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
     }
     throw Error("Could not select "+label);
   };
-  const path=join(project,".supercodex","workspace-preferences.json");
-  const prefs=()=>readJson<JsonObject>(path,{});
-  const waitSaved=async(key:string,value:unknown)=>{
-    const start=Date.now();
-    while(Date.now()-start<5000){if((await prefs())[key]===value)return;await render();await new Promise(r=>setTimeout(r,15));}
-    throw Error("Preference not saved: "+key+"="+String(value));
-  };
+  const prefs=()=>readJson<JsonObject>(join(project,".supercodex","workspace-preferences.json"),{});
   try{
-    await mkdir(manager.codexHome,{recursive:true});
-    await writeFile(manager.codexAuthPath(),JSON.stringify({OPENAI_API_KEY:"synthetic-fixture-key"}));
     await saveTuiLanguage(project,"en");
-    await writeCatalogCache(project,await catalogScope(project,defaultAppServerOptions,manager),fixtureCatalog());
-    await mount();
-    const home=await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"cache on home");
-    if(queries||launches)throw Error("Home requested transport");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={appServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
+    const home=await wait(f=>f.includes("fixture-alpha")&&f.includes("low")&&f.includes("New session"),"startup model/list");
     await enter("/model");
-    const model=await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"cached model choices");
-    await select("gpt-5.4-mini");
-    await wait(f=>f.includes("Model set for next turn: gpt-5.4-mini")&&!f.includes("Slash commands > /model"),"saved cached model");
-    await waitSaved("model","gpt-5.4-mini");
+    const models=await wait(f=>f.includes("Slash commands > /model")&&f.includes("fixture-alpha")&&f.includes("fixture-beta"),"model/list choices");
+    if(/Enter model ID|Use configured default|Verify on use|Unverified preset|Refresh catalog/.test(models))throw Error("Unexpected non-model choices");
+    await select("fixture-beta");
+    await wait(f=>!f.includes("Slash commands > /model")&&f.includes("fixture-beta ▾")&&f.includes("medium ▾"),"switch to native model default effort");
     await enter("/reasoning");
-    const effort=await wait(f=>f.includes("Slash commands > /reasoning")&&f.includes("persistent"),"cached reasoning choices");
-    await select("persistent");
-    await wait(f=>f.includes("Reasoning set for next turn:")&&!f.includes("Slash commands > /reasoning")&&f.includes("persistent ▾"),"saved cached effort");
-    await waitSaved("reasoningEffort","persistent");
-    if(queries||launches)throw Error("Cached settings required transport");
-    await enter("/model");
-    await wait(f=>f.includes("Refresh catalog"),"refresh action");
-    await select("Refresh catalog");
-    const failed=await wait(f=>f.includes("Cached catalog · refresh failed")&&f.includes("gpt-5.4-mini"),"preserve last good catalog");
-    await select("gpt-5.4-mini");
-    await wait(f=>!f.includes("Slash commands > /model"),"close after failed refresh");
-    await enter("/model explicit-custom-model");
-    await wait(f=>f.includes("Model set for next turn: explicit-custom-model"),"offline manual model");
-    await waitSaved("model","explicit-custom-model");
-    await enter("/reasoning high");
-    await wait(f=>f.includes("Reasoning set for next turn: high"),"offline manual effort");
-    await waitSaved("reasoningEffort","high");
+    const efforts=await wait(f=>f.includes("Slash commands > /reasoning")&&f.includes("persistent")&&f.includes("max"),"selected model's thinking depths");
+    if(/Unverified preset|Enter effort ID|Use configured default|Verify on use|^\s*[* >]+\s*\d+\.\s+(?:low|high)\s/m.test(efforts))throw Error("Non-native effort choices");
+    await select("max");
+    const changed=await wait(f=>!f.includes("Slash commands > /reasoning")&&f.includes("fixture-beta ▾")&&f.includes("max ▾"),"saved selection");
     const start=Date.now();let saved=await prefs();
-    while((saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")&&Date.now()-start<5000){await new Promise(r=>setTimeout(r,20));saved=await prefs();}
-    if(saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")throw Error("Offline settings not persisted");
-    setup?.renderer.destroy();setup=undefined;prompt=undefined;
-    await mount();
-    const restart=await wait(f=>f.includes("New session")&&f.includes("explicit-custom-model")&&f.includes("high"),"restart local preferences");
-    await enter("/model");
-    await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"restart cached model choices");
-    if(queries!==1||launches!==0)throw Error("Unexpected metadata/turn request");
-    return {home,model,effort,failed,restart,queries,launches,saved};
+    while((saved.model!=="fixture-beta"||saved.reasoningEffort!=="max")&&Date.now()-start<5000){await new Promise(r=>setTimeout(r,20));saved=await prefs();}
+    if(saved.model!=="fixture-beta"||saved.reasoningEffort!=="max")throw Error("Native settings not persisted");
+    const methods=(await readFile(trace,"utf8")).trim().split(/\r?\n/);
+    if(methods.join(",")!=="initialize,initialized,model/list"||launches!==0)throw Error("Unexpected transport calls: "+methods.join(","));
+    return {home,models,efforts,changed,methods,launches,saved};
   }finally{
     setup?.renderer.destroy();
     await new Promise(r=>setTimeout(r,30));
@@ -1744,11 +1716,12 @@ function OpenTuiRuntime(props: {
     signal=>props.catalogLoader?props.catalogLoader(signal):queryNativeModelCatalog(props.project,props.appServerOptions,props.authManager,signal),
     view=>{
       setCatalogView(view);
-      setStatus(old=>({...old,catalogDefault:view.models.find(m=>m.isDefault)?.model??null,catalogDefaultEffort:findNativeModel(view.models,firstString(isObject(old.settings)?old.settings.model:null,isObject(old.effectiveCodexConfig)?old.effectiveCodexConfig.model:null))?.defaultReasoningEffort??null,catalogSource:view.source}));
+      setStatus(old=>({...old,catalogDefault:findNativeModel(view.models)?.model??null,catalogDefaultEffort:preferredEffort(findNativeModel(view.models,firstString(isObject(old.settings)?old.settings.model:null,isObject(old.effectiveCodexConfig)?old.effectiveCodexConfig.model:null))),catalogSource:view.source}));
       refreshCatalogPicker();
     });
   let disposed=false;
   let draftReady:Promise<void>=Promise.resolve();
+  let observedAccount:string|null|undefined;
   const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
   const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
@@ -1821,10 +1794,18 @@ function OpenTuiRuntime(props: {
     const pending = owned?await readPendingInteractions(props.project,run):[];
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
-    await catalog.syncScope();
     const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
     if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(supervisorTask())))return;
-    if(owned)catalog.observe(modelRecord);
+    if(!catalog.currentScope()||observedAccount!==account){
+      const changed=observedAccount!==undefined&&observedAccount!==account;
+      observedAccount=account;await catalog.syncScope();
+      if(changed&&!owned&&props.mode==="managed")discoverCatalog(true);
+    }
+    if(disposed||run!==runId()||source!==transcript)return;
+    if(owned){
+      if(modelRecord&&modelRecord.scope!==catalog.currentScope()?.key)await catalog.syncScope();
+      catalog.observe(modelRecord);
+    }
     setNativeAgents(info.agents ?? []);
     setInteractions(pending);
     for (const question of pending) {
@@ -1854,8 +1835,8 @@ function OpenTuiRuntime(props: {
       effectiveCodexConfig:effective,
       activeAuth:account,
       catalogSource:catalogView().source,
-      catalogDefault:nativeModels().find(m=>m.isDefault)?.model??null,
-      catalogDefaultEffort:findNativeModel(nativeModels(),firstString(settings.model,effective.model))?.defaultReasoningEffort??null,
+      catalogDefault:findNativeModel(nativeModels())?.model??null,
+      catalogDefaultEffort:preferredEffort(findNativeModel(nativeModels(),firstString(settings.model,effective.model))),
       nativeAgentCount: info.agents?.length ?? 0,
       nativeAgents: info.agents ?? [],
       nativePlan: info.plan ?? [],
@@ -1876,7 +1857,7 @@ function OpenTuiRuntime(props: {
 
   onMount(() => {
     publishTranscript();
-    draftReady=(async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();})().catch(error=>{showToast(formatError(error),"error");});
+    draftReady=(async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();if(props.mode==="managed")discoverCatalog(true);})().catch(error=>{showToast(formatError(error),"error");});
     let polling=false;
     const timer = setInterval(() => {
       if(polling)return;
@@ -2224,13 +2205,6 @@ function OpenTuiRuntime(props: {
       return;
     }
     if(current.id==="tui-language") { await changeLanguage(optionId); return; }
-    if(optionId==="__default_model__"||optionId==="__default_effort__"){
-      await submitCommand(optionId==="__default_model__"?"/model --default":"/reasoning --default");return;
-    }
-    if(optionId==="__manual_model__"||optionId==="__manual_effort__"){
-      if(promptInput&&!promptInput.isDestroyed){promptInput.setText(optionId==="__manual_model__"?"/model ":"/reasoning ");promptInput.gotoBufferEnd();promptInput.focus();}
-      return;
-    }
     if(current.id==="persistent-mode"||current.id==="account-routing"){await submitCommand((current.id==="persistent-mode"?"/persistent ":"/route ")+optionId);return;}
     if(current.id==="workspace-settings"){await submitCommand("/"+optionId);return;}
     if(current.id==="command-help") {
@@ -2322,13 +2296,12 @@ function OpenTuiRuntime(props: {
       showApprovalPicker,
       showAgentPicker:()=>openPicker(agentTeamPicker(nativeAgents())),
       nativeModels:nativeModels(),
-      catalogSource:catalogView().source,
       notify:(message,variant)=>showToast(message,variant??"success"),
       exitSession,
     });
     if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSupervisorSettings(props.project,runId()));
     await refresh();
-    if(parsed.command==="auth"&&parsed.arg&&!supervisorTask())await catalog.syncScope();
+
   };
 
   const requestStop = () => {
@@ -2413,7 +2386,6 @@ async function handleOpenTuiCommand(input: {
   exitSession?: () => Promise<void>;
   showAgentPicker?: () => void;
   nativeModels?: NativeModel[];
-  catalogSource?:CatalogView["source"];
   notify?:(message:string,variant?:AgentToastRecord["variant"])=>void;
 }): Promise<void> {
   const parsed = parseSlashCommand(input.commandLine);
@@ -2499,9 +2471,9 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "Use /model <name> or select a model from the OpenTUI picker.");
         return;
       }
-      const plan=modelPreference(parsed.arg,input.nativeModels??[],input.catalogSource??"none",readReasoningFromStatus(input.status));
+      const plan=modelPreference(parsed.arg,input.nativeModels??[],readReasoningFromStatus(input.status));
       await patchSupervisorSettings(input.project,plan.patch,input.runId);
-      feedback((plan.patch.model===null?t("Model override cleared"):t("Model set for next turn")+": "+plan.patch.model)+(plan.adjustedEffort?" · "+t("Reasoning adjusted")+": "+(plan.patch.reasoningEffort??t("default")):"")+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
+      feedback((plan.patch.model===null?t("Model override cleared"):t("Model set for next turn")+": "+plan.patch.model)+(plan.adjustedEffort?" · "+t("Reasoning adjusted")+": "+(plan.patch.reasoningEffort??t("default")):""));
       return;
     case "reasoning":
       if (!parsed.arg && input.showReasoningPicker) {
@@ -2510,9 +2482,9 @@ async function handleOpenTuiCommand(input: {
       }
       {
         const settings = await readSupervisorSettings(input.project, input.runId);
-        const plan=effortPreference(parsed.arg,findNativeModel(input.nativeModels??[],readModelFromStatus(input.status)),input.catalogSource??"none",settings,readReasoningFromStatus(input.status));
+        const plan=effortPreference(parsed.arg,findNativeModel(input.nativeModels??[],readModelFromStatus(input.status)),settings,readReasoningFromStatus(input.status));
         await patchSupervisorSettings(input.project,plan.patch,input.runId);
-        feedback((plan.patch.reasoningEffort===null?t("Reasoning override cleared"):t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",plan.patch.reasoningEffort??"default"))+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
+        feedback((plan.patch.reasoningEffort===null?t("Reasoning override cleared"):t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",plan.patch.reasoningEffort??"default")));
       }
       return;
     case "persistent": {
@@ -2524,10 +2496,13 @@ async function handleOpenTuiCommand(input: {
       }
       if (parsed.arg !== "on" && parsed.arg !== "off") throw new Error("Usage: /persistent on|off|status");
       const model=findNativeModel(input.nativeModels??[],readModelFromStatus(input.status));
-      if(parsed.arg==="on" && input.catalogSource==="native" && model?.efforts.length && !model.efforts.some(e=>e.id==="persistent")) throw Error("The selected model does not advertise persistent execution.");
-      const next = await patchSupervisorSettings(input.project, persistentEffortPatch(settings, parsed.arg === "on", current), input.runId);
-      const unverified=parsed.arg==="on"&&(input.catalogSource!=="native"||!model?.efforts.some(e=>e.id==="persistent"));
-      feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",next.reasoningEffort??"default")+(unverified?" · "+t("Verify on use"):""),unverified?"warning":"success");
+      if(parsed.arg==="on" && model&&!model.efforts.some(e=>e.id==="persistent"))throw Error("The selected model does not support persistent execution.");
+      const patch=persistentEffortPatch(settings,parsed.arg==="on",current);
+      if(parsed.arg==="off"&&model&&(!patch.reasoningEffort||!model.efforts.some(e=>e.id===patch.reasoningEffort))){
+        patch.reasoningEffort=model.efforts.find(e=>e.id===model.defaultReasoningEffort&&e.id!=="persistent")?.id??model.efforts.find(e=>e.id!=="persistent")?.id??null;
+      }
+      const next=await patchSupervisorSettings(input.project,patch,input.runId);
+      feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",next.reasoningEffort??"default"));
       return;
     }
     case "route": {
@@ -2715,29 +2690,22 @@ function toggleSettingPicker(id:string,on:boolean):AgentPickerRecord{
     options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}],placement:"bottom",minWidth:48};
 }
 function catalogSubtitle(view:CatalogView,effort=false):string{
-  if(view.source==="cached")return view.refreshing?"Cached catalog · refreshing":view.failed?"Cached catalog · refresh failed":"Cached catalog · verify on use";
-  if(view.source==="native")return view.refreshing?"Refreshing native catalog…":view.failed?"Last native catalog · refresh failed":effort?"Reasoning Effort - select the next Codex turn effort.":"Codex Model - select the model for the next Codex turn.";
-  return view.refreshing?"Loading native model catalog…":view.failed?effort?"Catalog unavailable · use explicit effort":"Catalog unavailable · use explicit model ID":"Local settings · load native catalog";
+  if(view.refreshing&&!view.models.length)return "Loading native model catalog…";
+  if(view.failed)return view.models.length?"Could not refresh models · showing last list":"Could not load models";
+  return effort?"Select thinking depth":"Select model";
 }
 function modelPicker(current:string|null,view:CatalogView,canRefresh=true):AgentPickerRecord {
   const options=view.models.map(model=>({id:model.model,label:model.displayName,description:model.description||model.model}));
-  if(current&&!options.some(m=>m.id===current))options.unshift({id:current,label:current,description:"Current configured model"});
-  options.push({id:"__manual_model__",label:"Enter model ID",description:"Use an explicit model ID"},
-    {id:"__default_model__",label:"Use configured default",description:"Clear model override"});
-  if(canRefresh&&!view.refreshing)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Query model metadata only"});
+  if(canRefresh&&view.failed)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Retry model list"});
+  const selected=findNativeModel(view.models,current);
   return {id:"codex-model",title:"Slash commands > /model",subtitle:catalogSubtitle(view),
-    currentId:current,options,footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
+    currentId:selected?.model??null,options,emptyMessage:view.refreshing?"Loading native model catalog…":"No models returned",footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
 }
 function reasoningEffortPicker(current:string|null,model:NativeModel|undefined,view:CatalogView,canRefresh=true):AgentPickerRecord {
-  const known=model?.efforts??[];
-  const options=known.length?known.map(e=>({id:e.id,label:e.id,description:e.description||"Native effort"})):
-    ["low","medium","high","xhigh"].map(id=>({id,label:id,description:"Unverified preset"}));
-  if(current&&!options.some(o=>o.id===current))options.unshift({id:current,label:current,description:"Current configured effort"});
-  options.push({id:"__manual_effort__",label:"Enter effort ID",description:"Use an explicit reasoning effort"},
-    {id:"__default_effort__",label:"Use configured default",description:"Clear effort override"});
-  if(canRefresh&&!view.refreshing)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Query model metadata only"});
+  const options=(model?.efforts??[]).map(e=>({id:e.id,label:e.id,description:e.description||"Native effort"}));
+  if(canRefresh&&view.failed)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Retry model list"});
   return {id:"reasoning-effort",title:"Slash commands > /reasoning",subtitle:catalogSubtitle(view,true),
-    currentId:current,options,footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
+    currentId:preferredEffort(model,current),options,emptyMessage:view.refreshing?"Loading native model catalog…":!model?"Select a model first":"No thinking depths returned",footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
 }
 function agentTeamPicker(agents:NativeAgentInfo[]):AgentPickerRecord {
   return {id:"native-agents",title:"Codex Agents",subtitle:"Live native child threads · select to inspect",
@@ -3081,11 +3049,11 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
     if(!menu.includes(tr(locale,"Slash commands"))||rows.some(row=>row<0)||new Set(rows).size!==1)
       throw new Error("OpenTUI compiled localized command columns failed: "+locale+" "+JSON.stringify(rows));
   }
-  const offline=await smokeOfflineCatalog();
-  if(offline.queries!==1||offline.launches!==0||offline.saved.model!=="explicit-custom-model"||offline.saved.reasoningEffort!=="high")throw Error("OpenTUI compiled offline catalog regression");
+  const selectors=await smokeNativeModelSelectors();
+  if(selectors.methods.join(",")!=="initialize,initialized,model/list"||selectors.launches!==0||selectors.saved.model!=="fixture-beta"||selectors.saved.reasoningEffort!=="max")throw Error("OpenTUI compiled native selector regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, offline catalog and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

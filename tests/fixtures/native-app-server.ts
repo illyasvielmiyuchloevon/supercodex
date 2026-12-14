@@ -40,7 +40,12 @@ input.on("line",line=>{
   switch(m.method){
     case "initialize": reply(m.id,{userAgent:"mock-native/1"});break;
     case "initialized":break;
-    case "model/list":if(process.argv.includes("--catalog-stall"))break;reply(m.id,{data:[{id:"mock",model:"mock",displayName:"Mock",isDefault:true,supportedReasoningEfforts:[{reasoningEffort:"persistent",description:"Persistent"}]}],nextCursor:null});break;
+    case "model/list":if(process.argv.includes("--catalog-stall"))break;
+      if(process.argv.includes("--selector-catalog")){
+        const effort=(reasoningEffort:string)=>({reasoningEffort,description:reasoningEffort});
+        reply(m.id,{data:[{id:"alpha",model:"fixture-alpha",displayName:"fixture-alpha",description:"Fixture alpha",isDefault:true,defaultReasoningEffort:"low",supportedReasoningEfforts:["low","high"].map(effort)},{id:"beta",model:"fixture-beta",displayName:"fixture-beta",description:"Fixture beta",isDefault:false,defaultReasoningEffort:"medium",supportedReasoningEfforts:["medium","max","persistent"].map(effort)}],nextCursor:null});break;
+      }
+      reply(m.id,{data:[{id:"mock",model:"mock",displayName:"Mock",isDefault:true,supportedReasoningEfforts:[{reasoningEffort:"persistent",description:"Persistent"}]}],nextCursor:null});break;
     case "thread/start":
     case "thread/resume":reply(m.id,{thread:{id:threadId,turns}});break;
     case "thread/read":reply(m.id,{thread:{id:threadId,turns}});break;

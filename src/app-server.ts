@@ -459,8 +459,7 @@ export class AppServerRunner {
       modelLoad=(async()=>{
         const scope=await catalogScope(project,this.options,this.authManager,env);
         const models=await loadNativeModels(client);
-        const after=await catalogScope(project,this.options,this.authManager,env);
-        if(scope.key!==after.key)return;
+        // Publish the actual model/list response, even if Codex refreshed its credentials.
         await saveNativeModels(project,input.runId,models,scope.key);
         await writeCatalogCache(project,scope,models).catch(()=>{});
       })().catch(()=>undefined);

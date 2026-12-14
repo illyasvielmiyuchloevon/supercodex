@@ -1,4 +1,4 @@
-import { smokeOperateNativeWorkspace, smokeOfflineCatalog } from "../src/opentui-app";
+import { smokeOperateNativeWorkspace, smokeNativeModelSelectors } from "../src/opentui-app";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
 import { commandAvailable, slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
@@ -219,7 +219,7 @@ describe("OpenTUI frontend", () => {
   test("renders secondary command choices with the shared picker", async () => {
     const frame = await smokeRenderOpenTuiSecondaryCommandPicker();
     expect(frame).toContain("Slash commands > /reasoning");
-    expect(frame).toContain("Reasoning Effort");
+    expect(frame).toContain("Select thinking depth");
     expect(frame).toContain("medium");
     expect(frame).toContain("xhigh");
     expect(frame).toContain("Enter apply");
@@ -228,7 +228,7 @@ describe("OpenTUI frontend", () => {
   test("renders model choices with the shared picker", async () => {
     const frame = await smokeRenderOpenTuiModelPicker();
     expect(frame).toContain("Slash commands > /model");
-    expect(frame).toContain("Codex Model");
+    expect(frame).toContain("Select model");
     expect(frame).toContain("gpt-5.5");
     expect(frame).toContain("gpt-5.4-mini");
     expect(frame).toContain("Enter apply");
@@ -488,15 +488,15 @@ test("home exposes real settings and hides commands requiring a live native turn
 });
 
 
-test("offline cached model/effort choices persist and survive refresh failure without launching any turn",async()=>{
-  const r=await smokeOfflineCatalog();
-  expect(r.home).toContain("New session");
-  expect(r.model).toContain("Cached catalog · verify on use");
-  expect(r.effort).toContain("persistent");
-  expect(r.failed).toContain("Cached catalog · refresh failed");
-  expect(r.restart).toContain("explicit-custom-model");
-  expect(r.queries).toBe(1);
+test("home model and thinking-depth selectors use real stdio model/list, save selected values, and never start a thread",async()=>{
+  const r=await smokeNativeModelSelectors();
+  expect(r.home).toContain("fixture-alpha");
+  expect(r.models).toContain("fixture-beta");
+  expect(r.efforts).toContain("max");
+  expect(r.efforts).toContain("persistent");
+  expect(r.changed).toContain("max ▾");
+  expect(r.methods).toEqual(["initialize","initialized","model/list"]);
   expect(r.launches).toBe(0);
-  expect(r.saved.model).toBe("explicit-custom-model");
-  expect(r.saved.reasoningEffort).toBe("high");
+  expect(r.saved.model).toBe("fixture-beta");
+  expect(r.saved.reasoningEffort).toBe("max");
 },30000);

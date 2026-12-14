@@ -80,9 +80,9 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 持续模式、常驻连接与多账号路由
 
-首页只读取本地偏好与同一身份/配置的缓存目录，不启动 App Server。首次打开无缓存的模型/强度选择器或主动刷新时，短暂连接查询 `model/list`，不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。切换会话先关闭空闲连接；执行中的 turn 需要先中断。
+首页加载本地偏好，并自动通过独立 App Server 连接调用 `model/list`。查询不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。切换会话先关闭空闲连接；执行中的 turn 需要先中断。
 
-- `/model` 和 `/reasoning` 先展示本地缓存；刷新失败保留上次成功目录，未验证设置允许本地保存，执行时由 Codex 检查。没有缓存时仍可输入模型 ID、选择未验证的常见强度或手动输入强度；`--default` 清除 SuperCodex 对应覆盖设置（并非强制重置已打开的原生线程）。缓存按工程、可识别凭据身份和配置指纹隔离；无法识别的登录身份仅保留进程内目录。缓存不是订阅权限证明。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭恢复此前强度；是否支持取决于模型。
+- `/model` 和 `/reasoning` 直接展示 `model/list` 返回的模型及所选模型支持的思考强度。切换模型时保留兼容强度，否则使用新模型的默认强度。查询失败时保留上次成功目录并提供重试。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭恢复此前强度；是否支持取决于模型。
 - 原生命令：`/compact`、`/review [instructions]`、`/rename`、`/skills`、`/mcp`、`/apps`、`/plugins`、`/usage [thread]`、`/limits`、`/config`、`/goal status`。
 - `/agents` 显示实际收到的子代理状态；选择代理或使用 `/agent <thread-id>` 查看原生 thread。`/events [method-prefix]` 查看近期结构化协议事件。官方 TUI 专有功能与高级代理操作尚未全部具备专用控件。
 

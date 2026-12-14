@@ -63,15 +63,15 @@ test("execution suspension cancels discovery and prevents a concurrent retry",as
     controller.resume();controller.close();
   }finally{await rm(f.project,{recursive:true,force:true});}
 });
-test("offline model and effort preferences remain editable but unverified",()=>{
-  assert.deepEqual(modelPreference("custom",[],"none",null),{patch:{model:"custom"},unverified:true,adjustedEffort:false});
-  assert.deepEqual(modelPreference("official",[model],"cached","low").patch,{model:"native-id",reasoningEffort:"high",nonPersistentEffort:null});
-  assert.equal(modelPreference("official",[model],"native","high").unverified,false);
-  assert.equal(modelPreference("--default",[],"none",null).patch.model,null);
-  assert.equal(effortPreference("xhigh",model,"cached",{},"high").unverified,true);
-  assert.throws(()=>effortPreference("xhigh",model,"native",{},"high"),/does not advertise/);
-  assert.equal(effortPreference("persistent",model,"native",{reasoningEffort:"high"},"high").patch.nonPersistentEffort,"high");
-  assert.equal(effortPreference("--default",undefined,"none",{},"high").patch.reasoningEffort,null);
+test("native catalog defines model selection and supported thinking depths",()=>{
+  assert.deepEqual(modelPreference("custom",[],null),{patch:{model:"custom"},adjustedEffort:false});
+  assert.deepEqual(modelPreference("official",[model],"low").patch,{model:"native-id",reasoningEffort:"high",nonPersistentEffort:null});
+  assert.equal(modelPreference("official",[model],"high").patch.reasoningEffort,"high");
+  assert.equal(modelPreference("official",[model],null).patch.reasoningEffort,"high");
+  assert.equal(modelPreference("--default",[],null).patch.model,null);
+  assert.throws(()=>effortPreference("xhigh",model,{},"high"),/does not support/);
+  assert.equal(effortPreference("persistent",model,{reasoningEffort:"high"},"high").patch.nonPersistentEffort,"high");
+  assert.equal(effortPreference("--default",undefined,{},"high").patch.reasoningEffort,null);
   assert.equal(normalizeNativeModels([{...model,secret:"not stored"}])[0]?.model,"native-id");
   assert.ok(!JSON.stringify(normalizeNativeModels([{...model,secret:"not stored"}])).includes("not stored"));
 });

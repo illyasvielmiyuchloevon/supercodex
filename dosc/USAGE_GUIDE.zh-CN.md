@@ -54,7 +54,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 持续模式、常驻连接与多账号路由
 
-首页仅查询原生模型目录，不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。切换会话先关闭空闲连接；执行中的 turn 需要先中断。
+首页自动调用 `model/list` 获取模型和思考强度，不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。切换会话先关闭空闲连接；执行中的 turn 需要先中断。
 
 - `/model` 和 `/reasoning` 在首页也读取原生模型目录，查询失败时允许手动输入 ID。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭恢复此前强度；是否支持取决于模型。
 - 原生命令：`/compact`、`/review [instructions]`、`/rename`、`/skills`、`/mcp`、`/apps`、`/plugins`、`/usage [thread]`、`/limits`、`/config`、`/goal status`。
