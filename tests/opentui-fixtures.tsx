@@ -1310,14 +1310,14 @@ export async function smokeFinishedInteractionCache():Promise<{partial:string;re
     if(!prompt)throw Error("Missing draft composer");
     prompt.setText("independent composer draft");prompt.gotoBufferEnd();await render();
     await next();
-    const restored=await wait(f=>f.includes("Select second stage")&&!f.includes("Select first stage"),"live partial answer restored");
+    const restored=await wait(f=>f.includes("Codex question 2/2")&&f.includes("Reply to Codex"),"live partial answer restored");
     await next();
     await wait(f=>f.includes("independent composer draft")&&!f.includes("Select second stage"),"background question tab");
     release();
     await runnerDone;
     await wait(f=>f.includes("independent composer draft")&&!f.includes("! Question session"),"background connection finished");
     await next();
-    const ended=await wait(f=>f.includes("Question session")&&f.includes("Ready")&&!f.includes("Select first stage")&&!f.includes("Select second stage")&&!f.includes("Waiting for input"),"finished cache not restored");
+    const ended=await wait(f=>f.includes("Question session")&&f.includes("Ready")&&!f.includes("Codex question 1/2")&&!f.includes("Codex question 2/2")&&!f.includes("Reply to Codex")&&!f.includes("Waiting for input"),"finished cache not restored");
     setup.renderer.destroy();setup=undefined;
     await new Promise(r=>setTimeout(r,50));
     await patchSessionSettings(project,{model:"finished-fixture-model"},owner);

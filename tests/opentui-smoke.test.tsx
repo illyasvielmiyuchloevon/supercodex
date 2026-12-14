@@ -552,8 +552,10 @@ test("native stop confirmation localizes built-in labels without changing option
 test("finished connections never restore approvals or partial question drafts, including direct attach",async()=>{
   const r=await smokeFinishedInteractionCache();
   expect(r.partial).toContain("Select second stage");
-  expect(r.restored).toContain("Select second stage");
-  expect(r.ended).not.toContain("Select second stage");
+  expect(r.restored).toContain("Codex question 2/2");
+  expect(r.ended).not.toContain("Codex question 1/2");
+  expect(r.ended).not.toContain("Codex question 2/2");
+  expect(r.ended).not.toContain("Reply to Codex");
   expect(r.ended).not.toContain("Waiting for input");
   expect(r.attached).toContain("finished-fixture-model");
   expect(r.attached).not.toContain("Command Approval");

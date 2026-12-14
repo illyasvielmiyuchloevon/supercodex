@@ -39,5 +39,5 @@ import { tr } from "../src/tui-i18n.js";
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
   const finished=await smokeFinishedInteractionCache();
-  if(!finished.restored.includes("Select second stage")||finished.ended.includes("Select second stage")||finished.attached.includes("Command Approval"))throw Error("OpenTUI compiled finished interaction cache regression");
+  if(!finished.restored.includes("Codex question 2/2")||finished.ended.includes("Reply to Codex")||finished.attached.includes("Command Approval"))throw Error("OpenTUI compiled finished interaction cache regression");
   console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs, docked selectors, passive workspace and finished interaction cache: OK");
