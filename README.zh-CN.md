@@ -12,7 +12,7 @@ SuperCodex 是基于 OpenTUI / TypeScript 的 Codex CLI 编排和交互前端。
 
 ## 安装与启动
 
-需要 Node.js 20+、Bun 及兼容的 Codex CLI。原生 Goal 接入以 0.177.4 协议为基线；旧版本缺少 Goal API 时明确报错。
+需要 Node.js 20+、Bun 及兼容的 Codex CLI。原生 Goal 接入以 0.177.4 协议为基线；缺少 Goal API 时明确报错。默认不限制原生续跑的等待时间；显式设置的 `--timeout-seconds` 和 `--idle-timeout-seconds` 仍生效。
 
 ```sh
 npm install -g @eirui/supercodex
@@ -83,7 +83,7 @@ supercodex codex -- exec "Inspect this repository"
 /rpc account/rateLimits/read
 ```
 
-RPC 与当前 app-server 共用连接，结果或错误只在对话区域展示一次；元数据响应按请求 ID 直接读取。为避免 turn 生命周期冲突，创建、恢复及 Goal 修改等操作使用专用命令。产生额外长生命周期会话或要求客户端能力的 RPC 尚未全部具备独立 UI。原生 CLI 透传不等同于 managed TUI 已实现全部官方功能。
+RPC 复用当前连接，结果或错误只展示一次；元数据与审批响应按原始请求 ID 对应。为避免 turn 生命周期冲突，创建、恢复及 Goal 修改等操作使用专用命令。产生额外长生命周期会话或要求客户端能力的 RPC 尚未全部具备独立 UI。原生 CLI 透传不等同于 managed TUI 已实现全部官方功能。
 
 ## 持续模式、常驻连接与多账号路由
 
@@ -97,9 +97,9 @@ RPC 与当前 app-server 共用连接，结果或错误只在对话区域展示�
 
 ## 升级与运行状态
 
-`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。废弃调度字段及无作用域缓存均不再使用。
+`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。忽略无效缓存字段、旧调度数据和无作用域投影。
 
-`supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。 Goal 请求与 OpenTUI 共用原生命令入口；本地记录只用于识别线程，不判断目标是否完成。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
+`supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
 升级注意：SuperCodex 不生成或注入开发工作流指令，也不读取旧监督器计划或状态文件。现有项目文件和会话历史保持原样。请单独检查项目 `AGENTS.md` 中的废弃规则，因为 Codex 自身可能仍会读取它。
 

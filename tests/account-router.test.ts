@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountAvailable, runWithAccountRouting, selectAccount, type AccountRoutingBackend, type RouteAttempt } from "../src/account-router.js";
-import type { CodexRunResult } from "../src/types.js";
+import { accountAvailable, runWithAccountRouting, selectAccount, type AccountRoutingBackend } from "../src/account-router.js";
+import type { CodexRunResult, NativeRunRequest } from "../src/types.js";
 
-const initial: RouteAttempt={prompt:"/goal build",threadId:null,resume:false,resumeOnly:false};
+const initial: NativeRunRequest={prompt:"/goal build",threadId:null,resume:false,resumeOnly:false};
 function result(classification:string,threadId="thread-1"): CodexRunResult {
   return {classification,returnCode:classification==="success"?0:1,threadId,command:[],durationSeconds:0,eventLogPath:"",promptPath:"",stderrPath:""};
 }
@@ -21,7 +21,7 @@ function backendFixture(){
 }
 test("routes only on a reported usage limit and reconnects the original native thread",async()=>{
   const {backend,limited}=backendFixture();
-  const attempts: RouteAttempt[]=[];
+  const attempts: NativeRunRequest[]=[];
   const routes:string[]=[];
   const final=await runWithAccountRouting(backend,initial,async attempt=>{
     attempts.push(attempt);

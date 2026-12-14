@@ -9,6 +9,28 @@ export type CodexApprovalPolicy = "never" | "on-failure" | "on-request" | "untru
 
 export type NativeGoalStatus = "active" | "paused" | "blocked" | "usageLimited" | "budgetLimited" | "complete";
 
+/** One request shape shared by session startup, account routing and App Server. */
+export interface NativeRunRequest {
+  prompt: string;
+  threadId?: string | null;
+  resume?: boolean;
+  resumeOnly?: boolean;
+  reactivateGoal?: "user" | "automatic";
+  clarify?: boolean;
+  keepAlive?: boolean;
+  recoveryAfterLimit?: boolean;
+  interruptedTurnId?: string | null;
+}
+
+export interface NativeRunInput extends NativeRunRequest {
+  project: string;
+  runId?: string | null;
+}
+
+export interface NativeRpcClient {
+  request(method: string, params?: unknown, timeoutMs?: number): Promise<JsonObject>;
+}
+
 export interface CodexRunResult {
   goalStatus?: NativeGoalStatus;
   rateLimitResetAt?: number | null;

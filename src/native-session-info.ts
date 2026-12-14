@@ -79,11 +79,11 @@ export async function readNativeSessionInfo(project:string,runId:string|null|und
   if(typeof threadId!=="string"||!threadId||!data||data.threadId!==threadId)return {threadId:null,agents:[]};
   return {
     threadId,
-    agents:Array.isArray(data.agents)?data.agents:[],
+    agents:Array.isArray(data.agents)?data.agents.filter(agent=>obj(agent)&&typeof agent.id==="string"&&typeof agent.name==="string"&&typeof agent.status==="string"):[],
     ...(obj(data.goal)||data.goal===null?{goal:data.goal}:{}),
     ...(obj(data.settings)?{settings:data.settings}:{}),
     ...(obj(data.tokenUsage)?{tokenUsage:data.tokenUsage}:{}),
-    ...(Array.isArray(data.plan)?{plan:data.plan}:{}),
+    ...(Array.isArray(data.plan)?{plan:data.plan.filter(obj)}:{}),
   };
 }
 export async function saveNativeSessionInfo(project:string,runId:string|null|undefined,info:NativeSessionInfo):Promise<void>{await writeJsonAtomic(path(project,runId),info);}

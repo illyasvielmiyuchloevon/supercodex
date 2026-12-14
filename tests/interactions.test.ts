@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -112,4 +112,18 @@ test("handling one native request preserves the other pending requests",async()=
   const archived=JSON.parse(await readFile(join(dir,files[0]!),"utf8"));
   assert.equal(archived.id,first.id);
   assert.equal(archived.status,"handled");
+});
+
+
+test("malformed cached interactions are ignored rather than rendered as native choices",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-invalid-interaction-"));
+  await captureInteractionRequest(project,{id:1,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["decline"]}});
+  const [record]=await readPendingInteractions(project);
+  assert.ok(record);
+  await writeFile(record.path,JSON.stringify({...record,choices:[null]}));
+  assert.deepEqual(await readPendingInteractions(project),[]);
+  await writeFile(record.path,JSON.stringify({...record,method:"unknown/approval"}));
+  assert.deepEqual(await readPendingInteractions(project),[]);
+  await writeFile(record.path,JSON.stringify(record));
+  assert.equal((await readPendingInteractions(project)).length,1);
 });

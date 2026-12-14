@@ -763,8 +763,10 @@ export function OpenTuiRuntime(props: {
     if(!disposed)syncParkedRows();
   };
   const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isLiveRuntimeStatus(status().runtimeStatus):Boolean(currentSessionTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus),goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
-  const launchSession=(input:Parameters<typeof startNativeSession>[0])=>{
-    const owner=input.runId,source=input.transcript;
+  const launchSession=(goal?:string)=>{
+    const owner=runId(),source=transcript;
+    const input={project:props.project,runId:owner,goal,authManager:props.authManager,
+      appServerOptions:props.appServerOptions,transcript:source,publishTranscript};
     const pending=catalog.suspend();
     const task=(async()=>{
       await pending;
@@ -1032,14 +1034,7 @@ export function OpenTuiRuntime(props: {
       await requestSteer(props.project, value, runId());
       setTabKind("session");
       if (!currentSessionTask()) {
-        launchSession({
-          project: props.project,
-          runId: runId(),
-          authManager: props.authManager,
-          appServerOptions: props.appServerOptions,
-          transcript,
-          publishTranscript,
-        });
+        launchSession();
       }
       return;
     }
@@ -1152,8 +1147,7 @@ export function OpenTuiRuntime(props: {
     if(!saved.session.thread_id&&!saved.runtime.thread_id)throw Error(t("Open a saved session first."));
     if(!await prepareConnection())return;
     await bindHistoryForExecution();
-    launchSession({project:props.project,runId:runId(),
-      authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript});
+    launchSession();
   };
 
   const startFreshSession = async (prompt = "") => {
@@ -1170,15 +1164,7 @@ export function OpenTuiRuntime(props: {
     appendUser(transcript, publishTranscript, value);
     await requestSteer(props.project, value, nextRunId);
     setTabKind("session");
-    launchSession({
-      project: props.project,
-      runId: nextRunId,
-      authManager: props.authManager,
-      appServerOptions: props.appServerOptions,
-      transcript,
-      publishTranscript,
-
-    });
+    launchSession();
   };
 
   const startGoalSession = async (prompt = "") => {
@@ -1189,20 +1175,11 @@ export function OpenTuiRuntime(props: {
     }
     const value=prompt.trim();
     if(!value){showToast("Usage: /goal <objective>","info");return;}
-    const nextRunId=await newTab();
+    await newTab();
     if(!await prepareConnection()){if(promptInput){promptInput.setText("/goal "+value);promptInput.gotoBufferEnd();}return;}
     setTabKind("session");setTabLabel(brief(value,48));
     appendUser(transcript, publishTranscript, value);
-    launchSession({
-      project: props.project,
-      runId: nextRunId,
-      goal: value,
-      authManager: props.authManager,
-      appServerOptions: props.appServerOptions,
-      transcript,
-      publishTranscript,
-
-    });
+    launchSession(value);
   };
 
   const showResumePicker = (sessions: RunSessionSummary[]) => {

@@ -94,6 +94,7 @@ test("waitForTurnCompletion accepts a completion event observed before waiter re
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
+      liveRequests: Map<string, string | number>;
     }): Promise<unknown>;
   }).waitForTurnCompletion.bind(runner);
 
@@ -124,6 +125,7 @@ test("waitForTurnCompletion accepts a completion event observed before waiter re
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: completion,
+    liveRequests: new Map(),
   });
   assert.equal(result, completion);
 });
@@ -145,6 +147,7 @@ test("waitForTurnCompletion returns stderr diagnostics when app-server exits mid
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
+      liveRequests: Map<string, string | number>;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-wait-"));
@@ -175,6 +178,7 @@ test("waitForTurnCompletion returns stderr diagnostics when app-server exits mid
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
+    liveRequests: new Map(),
   });
   assert.equal(classifyAppServerFailure(result), "unauthorized");
 });
@@ -196,6 +200,7 @@ test("waitForTurnCompletion fast-fails usage-limit compaction loops and interrup
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
+      liveRequests: Map<string, string | number>;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
 
@@ -230,6 +235,7 @@ test("waitForTurnCompletion fast-fails usage-limit compaction loops and interrup
     threadId: "thread-usage",
     turnId: "turn-usage",
     initialCompletion: null,
+    liveRequests: new Map(),
   });
 
   const turn = result.turn as { status?: string; error?: { message?: string } };
@@ -255,6 +261,7 @@ test("waitForTurnCompletion can interrupt an explicitly configured idle turn", a
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
+      liveRequests: Map<string, string | number>;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-idle-"));
@@ -287,6 +294,7 @@ test("waitForTurnCompletion can interrupt an explicitly configured idle turn", a
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
+    liveRequests: new Map(),
   });
 
   assert.deepEqual(requests, ["turn/interrupt"]);
@@ -311,6 +319,7 @@ test("waitForTurnCompletion forwards active steering text directly to Codex app-
       threadId: string;
       turnId: string;
       initialCompletion: unknown;
+      liveRequests: Map<string, string | number>;
     }): Promise<Record<string, unknown>>;
   }).waitForTurnCompletion.bind(runner);
   const project = await mkdtemp(join(tmpdir(), "supercodex-steer-"));
@@ -352,6 +361,7 @@ test("waitForTurnCompletion forwards active steering text directly to Codex app-
     threadId: "thread-1",
     turnId: "turn-1",
     initialCompletion: null,
+    liveRequests: new Map(),
   });
 
   assert.equal((result.turn as { status?: string }).status, "completed");
@@ -443,7 +453,7 @@ test("native lifecycle consumes two completed turns before reporting goal comple
     throw new Error("unexpected method "+method);
   }};
   const lifecycle=runner as unknown as {runGoalLifecycle(input:Record<string,unknown>):Promise<{goalStatus:string}>};
-  const result=await lifecycle.runGoalLifecycle({client,project:"unused",threadId:"thr",objective:"Build all",resume:false,journal,
+  const result=await lifecycle.runGoalLifecycle({client,project:"unused",threadId:"thr",objective:"Build all",resume:false,journal,liveRequests:new Map(),
     saveRunning:async(id:string)=>{started.push(id);}});
   assert.deepEqual(started,["t1","t2"]);
   assert.equal(result.goalStatus,"complete");
@@ -602,5 +612,48 @@ test("assistant and tool deltas share the native notification formatter",()=>{
   for(const method of ["item/agentMessage/delta","item/commandExecution/outputDelta","command/exec/outputDelta","item/fileChange/outputDelta"]){
     assert.deepEqual(summarizeAppServerNotification({method,params:{delta:"一段\ntext"}}),{text:"一段\ntext",inline:true});
     assert.equal(summarizeAppServerNotification({method,params:{delta:""}}),null);
+  }
+});
+
+
+test("an already observed native goal is reused without a second goal/get", async () => {
+  const observed = {threadId:"thr",objective:"Build all",status:"paused" as const};
+  const calls: Array<{method:string;params?:unknown}> = [];
+  const client = {async request(method:string,params?:unknown) {
+    calls.push({method,params});
+    return {goal:{...observed,status:"active"}};
+  }};
+  assert.deepEqual(await ensureNativeGoal(client,"thr","Build all",true,undefined,observed),observed);
+  assert.deepEqual(calls,[]);
+  assert.equal((await ensureNativeGoal(client,"thr","Build all",true,"user",observed)).status,"active");
+  assert.deepEqual(calls,[{method:"thread/goal/set",params:{threadId:"thr",status:"active",origin:"user"}}]);
+  await assert.rejects(ensureNativeGoal(client,"thr","Different goal",true,undefined,observed),/conflict/);
+});
+
+test("native goal continuation has no implicit sixty second deadline", async (t) => {
+  const project=await mkdtemp(join(tmpdir(),"supercodex-goal-wait-"));
+  for(const idleTimeoutSeconds of [null,60]){
+    let elapsed=0;
+    const now=t.mock.method(performance,"now",()=>elapsed);
+    try{
+      const runner=new AppServerRunner({...defaultAppServerOptions,idleTimeoutSeconds,streamConsole:false}) as unknown as {
+        runGoalLifecycle(input:Record<string,unknown>):Promise<{goalStatus:string}>;
+      };
+      let reads=0;
+      const goal={threadId:"thr",objective:"Build all",status:"active"};
+      const client={
+        hasExited:()=>false,
+        async request(method:string){
+          if(method==="thread/goal/set")return {goal};
+          if(method==="thread/read"){elapsed=61_000;return {thread:{turns:[]}};}
+          if(method==="thread/goal/get"){reads++;return {goal:{...goal,status:"complete"}};}
+          throw Error("Unexpected method "+method);
+        },
+      };
+      const result=runner.runGoalLifecycle({client,project,threadId:"thr",objective:"Build all",resume:false,journal:new GoalTurnJournal(),
+        liveRequests:new Map(),saveRunning:async()=>{}});
+      if(idleTimeoutSeconds===null){assert.equal((await result).goalStatus,"complete");assert.equal(reads,1);}
+      else {await assert.rejects(result,/Timed out waiting for an active native goal continuation/);assert.equal(reads,0);}
+    }finally{now.mock.restore();}
   }
 });
