@@ -50,8 +50,22 @@ const interactionMethods = new Set([
   "execCommandApproval",
 ]);
 
+function isRequestId(value: unknown): value is string | number {
+  return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+}
+
 export function isInteractionRequest(message: JsonObject): boolean {
-  return (typeof message.id === "number" || typeof message.id === "string") && typeof message.method === "string" && interactionMethods.has(message.method);
+  return isRequestId(message.id) && typeof message.method === "string" && interactionMethods.has(message.method);
+}
+
+/** Cached UI choices must still belong to a supported native request. */
+function isInteractionRecord(value: unknown): value is InteractionRecord {
+  return isObject(value) && typeof value.id === "string" && isRequestId(value.requestId) &&
+    typeof value.method === "string" && interactionMethods.has(value.method) &&
+    typeof value.createdAt === "string" && typeof value.title === "string" &&
+    typeof value.summary === "string" && isObject(value.params) && Array.isArray(value.choices) &&
+    value.choices.every(choice => isObject(choice) && typeof choice.id === "string" &&
+      typeof choice.label === "string" && isObject(choice.response));
 }
 
 function interactionsRoot(project: string, runId?: string | null): string {
@@ -110,7 +124,7 @@ export async function readPendingInteractions(project: string, runId?: string | 
   for (const entry of await listJsonFiles(dir)) {
     const path = join(dir, entry);
     const data = await readJson<InteractionRecord | null>(path, null);
-    if (!data || data.status !== "pending" || !data.id || !data.method) {
+    if (!isInteractionRecord(data) || data.status !== "pending" || !entry.endsWith("-" + data.id + ".json")) {
       continue;
     }
     result.push({ ...data, path });
@@ -153,7 +167,8 @@ export async function readInteractionResponses(project: string, runId?: string |
   for (const entry of await listJsonFiles(dir)) {
     const path = join(dir, entry);
     const data = await readJson<InteractionResponse | null>(path, null);
-    if (!data || !data.id || data.requestId === undefined || !isObject(data.response)) {
+    if (!data || typeof data.id !== "string" || !entry.endsWith("-" + data.id + ".json") ||
+        !isRequestId(data.requestId) || !isObject(data.response) || typeof data.createdAt !== "string") {
       continue;
     }
     result.push({ ...data, path });
@@ -405,7 +420,7 @@ async function findInteractionRecord(project: string, id: string, runId?: string
     if (!entry.endsWith("-" + id + ".json")) continue;
     const path = join(dir, entry);
     const data = await readJson<InteractionRecord | null>(path, null);
-    if (data?.id === id) {
+    if (isInteractionRecord(data) && data.id === id) {
       return { ...data, path };
     }
   }

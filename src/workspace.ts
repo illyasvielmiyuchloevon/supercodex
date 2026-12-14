@@ -111,7 +111,15 @@ function projectRecord(value: unknown, fields: readonly string[]): JsonObject {
   const input = value as JsonObject;
   const result: JsonObject = {};
   for (const key of fields) {
-    if (Object.hasOwn(input, key)) result[key] = input[key];
+    if (!Object.hasOwn(input, key)) continue;
+    const field = input[key];
+    if (key === "dryRun") {
+      if (typeof field === "boolean") result[key] = field;
+    } else if (["returnCode", "lastReturnCode", "durationSeconds"].includes(key)) {
+      if (typeof field === "number" && Number.isFinite(field)) result[key] = field;
+    } else if (field === null || typeof field === "string") {
+      result[key] = field;
+    }
   }
   // The historical session_id alias is normalized at this boundary only.
   const thread = firstRuntimeString(input.thread_id, input.session_id);

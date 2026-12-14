@@ -19,7 +19,7 @@ npm install -g @eirui/supercodex
 supercodex
 ```
 
-For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requires the installed CLI to expose `thread/goal/get` and `thread/goal/set`; unsupported versions fail explicitly.
+For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requires `thread/goal/get` and `thread/goal/set`. Unsupported versions fail explicitly; no implicit continuation deadline is imposed. Optional `--timeout-seconds` and `--idle-timeout-seconds` still apply.
 
 ## TUI
 
@@ -82,7 +82,7 @@ During a live managed session:
 /rpc account/rateLimits/read
 ```
 
-RPC calls use the same connection; results/errors appear once in the transcript. The frontend reads metadata responses by request ID. Lifecycle operations have dedicated commands to avoid concurrent turn ownership. RPCs that create additional long-lived sessions or require client-side capabilities are not yet fully projected by the managed UI. The native CLI passthrough is the complete CLI fallback, not a claim of full managed-UI parity.
+RPC calls share the active connection; results and errors appear once in the transcript. Metadata and approval responses use their original request IDs. Lifecycle operations have dedicated commands to avoid concurrent turn ownership. RPCs that create additional long-lived sessions or require client-side capabilities are not yet fully projected by the managed UI. The native CLI passthrough is the complete CLI fallback, not a claim of full managed-UI parity.
 
 ## Persistent mode, live connection and account routing
 
@@ -96,9 +96,9 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. Old scheduler fields and unscoped caches are ignored.
+`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. Invalid cached fields, old scheduler data and unscoped projections are ignored.
 
-`supercodex init` initializes local runtime storage and adds `.supercodex/` to `.gitignore`. `supercodex status` and `supercodex doctor` inspect without writing project files. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. Goal requests use the same native command path as OpenTUI; the local record identifies the thread, not goal completion. For interactive questions use managed TUI or attach. The legacy shell command `supercodex interrupt --message "text"` queues a user message; use TUI `/interrupt` to stop the current turn.
+`supercodex init` initializes local runtime storage and adds `.supercodex/` to `.gitignore`. `supercodex status` and `supercodex doctor` inspect without writing project files. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach. The legacy shell command `supercodex interrupt --message "text"` queues a user message; use TUI `/interrupt` to stop the current turn.
 
 Upgrade: SuperCodex does not generate or inject workflow instructions or read legacy supervisor planning/state files. Existing project files and session history are left intact. Review obsolete instructions in your project's `AGENTS.md` separately, because Codex itself may still read them.
 

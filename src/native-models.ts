@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supercodexDataRoot } from "./settings.js";
-import type { JsonObject } from "./types.js";
+import type { JsonObject, NativeRpcClient } from "./types.js";
 
 export interface NativeModel {
   id: string;
@@ -45,7 +45,7 @@ export function decodeModels(response:JsonObject): NativeModel[] {
     return [{id:value.id,model:value.model,displayName:typeof value.displayName==="string"?value.displayName:value.model,description:typeof value.description==="string"?value.description:"",defaultReasoningEffort:typeof value.defaultReasoningEffort==="string"?value.defaultReasoningEffort:null,efforts,isDefault:value.isDefault===true}];
   }));
 }
-export async function loadNativeModels(client:{request(method:string,params?:unknown,timeoutMs?:number):Promise<JsonObject>}):Promise<NativeModel[]> {
+export async function loadNativeModels(client:NativeRpcClient):Promise<NativeModel[]> {
   const models=new Map<string,NativeModel>();
   const cursors=new Set<string>();
   let cursor:string|undefined;

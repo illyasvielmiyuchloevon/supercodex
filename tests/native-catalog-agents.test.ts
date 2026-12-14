@@ -53,3 +53,15 @@ test("native projections belong to one native thread and never inherit another t
  assert.deepEqual(await readNativeSessionInfo(project,undefined,"thread-a"),{threadId:null,agents:[]});
  assert.deepEqual(JSON.parse(await readFile(file,"utf8")),old);
 });
+
+
+test("native session projection discards malformed cached rows",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-invalid-projection-"));
+  const agent={id:"a",parent:"root",name:"Explorer",role:null,model:null,effort:null,status:"active"};
+  const dir=join(project,".supercodex","runtime");
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,"native-session-info.json"),JSON.stringify({threadId:"root",agents:[null,{},agent],plan:[null,"old", {step:"Native step"}]}));
+  const info=await readNativeSessionInfo(project,undefined,"root");
+  assert.deepEqual(info.agents,[agent]);
+  assert.deepEqual(info.plan,[{step:"Native step"}]);
+});

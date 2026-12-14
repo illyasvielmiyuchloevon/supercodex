@@ -18,8 +18,8 @@ import {
 } from "./interactions.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
-import { patchSessionSettings, readSessionSettings, type SessionSettings } from "./settings.js";
-import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, ReasoningEffort } from "./types.js";
+import { consumePendingAuthName, readSessionSettings, type SessionSettings } from "./settings.js";
+import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, NativeRunInput, NativeRpcClient, ReasoningEffort } from "./types.js";
 import { saveRuntimeRecord } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
 import { nativeGoalObjective } from "./native-commands.js";
@@ -349,19 +349,7 @@ export class AppServerRunner {
     private readonly authManager?: CodexAuthManager | null,
   ) {}
 
-  async run(input: {
-    prompt: string;
-    project: string;
-    threadId?: string | null;
-    resume?: boolean;
-    runId?: string | null;
-    reactivateGoal?: "user" | "automatic";
-    resumeOnly?: boolean;
-    clarify?: boolean;
-    recoveryAfterLimit?: boolean;
-    interruptedTurnId?: string | null;
-    keepAlive?: boolean;
-  }): Promise<CodexRunResult> {
+  async run(input: NativeRunInput): Promise<CodexRunResult> {
     const project = resolve(input.project);
     const logDir = join(project, ".supercodex", "logs", "supercodex");
     await mkdir(logDir, { recursive: true });
@@ -389,7 +377,7 @@ export class AppServerRunner {
     const nativeInfo = new NativeSessionProjection();
     let infoWrite = Promise.resolve();
     let modelLoad: Promise<void> | undefined;
-    const liveRequests = new Set<string>();
+    const liveRequests = new Map<string, string | number>();
     const rpcTasks = new Set<Promise<void>>();
     let clarificationQuestions = 0;
     const command = client.command();
@@ -438,7 +426,7 @@ export class AppServerRunner {
           clarificationQuestions += count;
         }
         const interaction = await captureInteractionRequest(project, message, input.runId);
-        liveRequests.add(interaction.id);
+        liveRequests.set(interaction.id, interaction.requestId);
         if (this.options.streamConsole) {
           console.error(`[codex interaction] ${summarizeInteraction(interaction)}`);
           console.error(`[codex interaction] respond in TUI with /approve, /approve-session, /deny, /cancel, or /answer <text>`);
@@ -508,11 +496,8 @@ export class AppServerRunner {
       while (true) {
         goalStatus = undefined;
         let completion: JsonObject;
-        let goalObjective = nativeGoalObjective(current.prompt);
-        if (current.resumeOnly) {
-          const savedGoal = await findNativeGoal(client, activeThreadId);
-          goalObjective = savedGoal?.objective ?? null;
-        }
+        const observedGoal = current.resumeOnly ? await findNativeGoal(client, activeThreadId) : null;
+        const goalObjective = current.resumeOnly ? observedGoal?.objective ?? null : nativeGoalObjective(current.prompt);
         const saveRunning = async (turnId: string) => {
           activeTurnId = turnId;
           seen.add(turnId);
@@ -525,16 +510,16 @@ export class AppServerRunner {
         if (goalObjective !== null) {
           const result = await this.runGoalLifecycle({
             client, project, runId: input.runId, threadId: activeThreadId,
-            objective: goalObjective, resume: current.resume,
+            objective: goalObjective, resume: current.resume, observedGoal,
             reactivateGoal: current.reactivateGoal, journal: goalTurns, saveRunning, liveRequests, rpcTasks, completedTurns: seen,
           });
           completion = result.completion;
           goalStatus = result.goalStatus;
         } else {
-          const existingGoal = current.resume ? await findNativeGoal(client, activeThreadId) : null;
+          const existingGoal = current.resume && !current.resumeOnly ? await findNativeGoal(client, activeThreadId) : observedGoal;
           let turnId: string | null = null;
           if (current.resumeOnly) {
-            turnId = goalTurns.next(activeThreadId, seen) ?? await findRunningTurn(client, activeThreadId);
+            turnId = goalTurns.next(activeThreadId, seen) ?? await findRunningTurn(client, activeThreadId, goalTurns, seen);
             if (!turnId && current.recoveryAfterLimit) {
               const history=await client.request("thread/read",{threadId:activeThreadId,includeTurns:true},10_000);
               const thread=isPlainObject(history.thread)?history.thread:{};
@@ -574,7 +559,7 @@ export class AppServerRunner {
               if (nativeGoal?.status === "active") {
                 const result = await this.runGoalLifecycle({
                   client, project, runId: input.runId, threadId: targetThread,
-                  objective: nativeGoal.objective, resume: true, journal: goalTurns,
+                  objective: nativeGoal.objective, resume: true, observedGoal: nativeGoal, journal: goalTurns,
                   saveRunning, completedTurns: seen, liveRequests, rpcTasks,
                 });
                 completion = result.completion;
@@ -709,32 +694,26 @@ export class AppServerRunner {
     threadId: string;
     objective: string;
     resume: boolean;
+    observedGoal?: NativeGoal | null;
     reactivateGoal?: "user" | "automatic";
     journal: GoalTurnJournal;
     completedTurns?: Set<string>;
-    liveRequests?: Set<string>;
+    liveRequests: Map<string, string | number>;
     rpcTasks?: Set<Promise<void>>;
     saveRunning: (turnId: string) => Promise<void>;
   }): Promise<{ completion: JsonObject; goalStatus: NativeGoalStatus }> {
     const { client, threadId, objective, journal } = input;
     const started = performance.now();
     let idleSince = started;
-    let goal = await ensureNativeGoal(client, threadId, objective, input.resume, input.reactivateGoal);
+    let goal = await ensureNativeGoal(client, threadId, objective, input.resume, input.reactivateGoal, input.observedGoal);
     const seen = input.completedTurns ?? new Set<string>();
     while (true) {
       // Notifications are authoritative for fast turns; reconcile with a read
       // when attaching to a turn that was already running before this process.
-      let turnId = journal.next(threadId, seen);
-      if (!turnId) {
-        const response = await client.request("thread/read", { threadId, includeTurns: true }, 10_000);
-        const thread = isPlainObject(response.thread) ? response.thread : {};
-        const turns = Array.isArray(thread.turns) ? thread.turns : [];
-        const running = [...turns].reverse().find((item) => isPlainObject(item) && item.status === "inProgress" && typeof item.id === "string");
-        turnId = journal.next(threadId, seen) ?? (isPlainObject(running) && typeof running.id === "string" && !seen.has(running.id) ? running.id : null);
-      }
+      const turnId = journal.next(threadId, seen) ?? await findRunningTurn(client, threadId, journal, seen);
       if (turnId) {
-        seen.add(turnId);
         await input.saveRunning(turnId);
+        seen.add(turnId);
         const completion = await this.waitForTurnCompletion({
           client, project: input.project, runId: input.runId, threadId, turnId,
           initialCompletion: journal.completion(threadId, turnId),
@@ -761,6 +740,7 @@ export class AppServerRunner {
       // Idle between native continuations: do not race the host by issuing an
       // empty turn/start. Keep servicing operator controls and fail explicitly
       // if the host never admits another turn.
+      await this.respondToInteractions(client, input.project, input.runId, input.liveRequests);
       for (const pending of await readPendingControls(input.project, input.runId)) {
         if (pending.action === "rpc") {
           await this.launchNativeRpc(client, input.project, input.runId, threadId, pending, input.rpcTasks);
@@ -779,7 +759,7 @@ export class AppServerRunner {
       }
       if (client.hasExited()) throw new Error(client.exitSummary() + "\n" + client.stderrText());
       if ((this.options.timeoutSeconds && performance.now() - started >= this.options.timeoutSeconds * 1000) ||
-          performance.now() - idleSince >= (this.options.idleTimeoutSeconds ?? 60) * 1000) {
+          (this.options.idleTimeoutSeconds && performance.now() - idleSince >= this.options.idleTimeoutSeconds * 1000)) {
         throw new Error("Timed out waiting for an active native goal continuation");
       }
       await sleep(500);
@@ -795,17 +775,28 @@ export class AppServerRunner {
     return { ...(effort ? {effort} : {}), ...(model ? {model} : {}), ...(sandboxPolicy?{sandboxPolicy}:{}), ...(approval?{approvalPolicy:approval}:{}) };
   }
 
+  /** Native request IDs belong to this connection, not to persisted responses. */
+  private async respondToInteractions(client: AppServerClient, project: string, runId: string | null | undefined,
+    liveRequests: Map<string, string | number>): Promise<void> {
+    for (const response of await readInteractionResponses(project, runId)) {
+      const requestId = liveRequests.get(response.id);
+      if (requestId === undefined || requestId !== response.requestId) continue;
+      liveRequests.delete(response.id);
+      client.respond(requestId, response.response);
+      await markInteractionHandled(project, response, runId);
+      if (this.options.streamConsole) {
+        console.log(`[supercodex] answered Codex interaction ${response.id} with ${response.choiceId ?? "response"}`);
+      }
+    }
+  }
+
   private async waitForIdleAction(input: {
     client: AppServerClient; project: string; runId?: string | null; threadId: string;
-    journal: GoalTurnJournal; seen: Set<string>; liveRequests: Set<string>; rpcTasks: Set<Promise<void>>;
+    journal: GoalTurnJournal; seen: Set<string>; liveRequests: Map<string, string | number>; rpcTasks: Set<Promise<void>>;
   }): Promise<{kind:"close"} | {kind:"auth";name:string} | {kind:"message";text:string} | {kind:"resume"} | {kind:"native-turn"}> {
     const {client,project,runId,threadId} = input;
     while (!client.hasExited()) {
-      for (const response of await readInteractionResponses(project,runId)) {
-        if (!input.liveRequests.delete(response.id)) continue;
-        client.respond(response.requestId,response.response);
-        await markInteractionHandled(project,response,runId);
-      }
+      await this.respondToInteractions(client, project, runId, input.liveRequests);
       for (const pending of await readPendingControls(project,runId)) {
         if (pending.action === "rpc") {
           await this.launchNativeRpc(client,project,runId,threadId,pending,input.rpcTasks);
@@ -831,11 +822,8 @@ export class AppServerRunner {
         }
         await markControlHandled(project,pending,runId);
       }
-      const settings = await readSessionSettings(project,runId);
-      if (settings.pendingAuthName) {
-        await patchSessionSettings(project,{pendingAuthName:null},runId);
-        return {kind:"auth",name:settings.pendingAuthName};
-      }
+      const pendingAuthName = await consumePendingAuthName(project,runId);
+      if (pendingAuthName) return {kind:"auth",name:pendingAuthName};
       // A native review, tool invocation or automatic continuation may start
       // while no user message is queued.
       if (input.journal.next(threadId,input.seen)) return {kind:"native-turn"};
@@ -876,7 +864,7 @@ export class AppServerRunner {
     initialCompletion?: JsonObject | null;
     readCompletion?: () => JsonObject | null;
     nativeGoal?: boolean;
-    liveRequests?: Set<string>;
+    liveRequests: Map<string, string | number>;
     rpcTasks?: Set<Promise<void>>;
   }): Promise<JsonObject> {
     const started = performance.now();
@@ -906,15 +894,7 @@ export class AppServerRunner {
           },
         };
       }
-      const interactionResponses = await readInteractionResponses(input.project, input.runId);
-      for (const response of interactionResponses) {
-        if (input.liveRequests && !input.liveRequests.delete(response.id)) continue;
-        input.client.respond(response.requestId, response.response);
-        await markInteractionHandled(input.project, response, input.runId);
-        if (this.options.streamConsole) {
-          console.log(`[supercodex] answered Codex interaction ${response.id} with ${response.choiceId ?? "response"}`);
-        }
-      }
+      await this.respondToInteractions(input.client, input.project, input.runId, input.liveRequests);
 
       const pendingControls = await readPendingControls(input.project, input.runId);
       for (const pending of pendingControls) {
@@ -1158,7 +1138,6 @@ function textTurnInput(text: string): JsonObject[] {
   return [{ type: "text", text, text_elements: [] }];
 }
 
-type GoalRpc = { request(method: string, params?: unknown, timeoutMs?: number): Promise<JsonObject> };
 type NativeGoal = { threadId: string; objective: string; status: NativeGoalStatus };
 
 const nativeGoalStatuses = new Set<NativeGoalStatus>(["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]);
@@ -1176,7 +1155,7 @@ function decodeNativeGoal(response: JsonObject, threadId: string, objective?: st
   return { threadId, objective: goal.objective, status: goal.status as NativeGoalStatus };
 }
 
-async function goalRpc(client: GoalRpc, method: string, params: JsonObject): Promise<JsonObject> {
+async function goalRpc(client: NativeRpcClient, method: string, params: JsonObject): Promise<JsonObject> {
   try {
     return await client.request(method, params, 15_000);
   } catch (error) {
@@ -1190,7 +1169,7 @@ async function goalRpc(client: GoalRpc, method: string, params: JsonObject): Pro
 
 // Older Codex versions can still serve ordinary turns. Native goals require
 // the actual RPC and fail explicitly if it is unavailable.
-export async function findNativeGoal(client: GoalRpc, threadId: string): Promise<NativeGoal | null> {
+export async function findNativeGoal(client: NativeRpcClient, threadId: string): Promise<NativeGoal | null> {
   try {
     return decodeNativeGoal(await goalRpc(client, "thread/goal/get", { threadId }), threadId);
   } catch (error) {
@@ -1199,25 +1178,28 @@ export async function findNativeGoal(client: GoalRpc, threadId: string): Promise
   }
 }
 
-async function findRunningTurn(client: GoalRpc, threadId: string): Promise<string | null> {
+async function findRunningTurn(client: NativeRpcClient, threadId: string, journal?: GoalTurnJournal, seen: Set<string> = new Set()): Promise<string | null> {
   const response = await client.request("thread/read", { threadId, includeTurns: true }, 10_000);
   const thread = isPlainObject(response.thread) ? response.thread : {};
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   const running = [...turns].reverse().find(item => isPlainObject(item) && item.status === "inProgress" && typeof item.id === "string");
-  return isPlainObject(running) && typeof running.id === "string" ? running.id : null;
+  return journal?.next(threadId, seen) ?? (isPlainObject(running) && typeof running.id === "string" && !seen.has(running.id) ? running.id : null);
 }
 
-export async function readNativeGoal(client: GoalRpc, threadId: string, objective: string): Promise<NativeGoal> {
+export async function readNativeGoal(client: NativeRpcClient, threadId: string, objective: string): Promise<NativeGoal> {
   const goal = decodeNativeGoal(await goalRpc(client, "thread/goal/get", { threadId }), threadId, objective);
   if (!goal) throw new Error("Native goal protocol: goal disappeared while executing");
   return goal;
 }
 
 export async function ensureNativeGoal(
-  client: GoalRpc, threadId: string, objective: string, resume: boolean, reactivate?: "user" | "automatic",
+  client: NativeRpcClient, threadId: string, objective: string, resume: boolean, reactivate?: "user" | "automatic",
+  observedGoal?: NativeGoal | null,
 ): Promise<NativeGoal> {
   if (!objective.trim()) throw new Error("Native goal protocol: objective is required");
-  const existing = resume ? decodeNativeGoal(await goalRpc(client, "thread/goal/get", { threadId }), threadId, objective) : null;
+  const existing = observedGoal
+    ? decodeNativeGoal({goal: observedGoal}, threadId, objective)
+    : resume ? decodeNativeGoal(await goalRpc(client, "thread/goal/get", { threadId }), threadId, objective) : null;
   if (existing) {
     const canReactivate = (reactivate === "user" && ["paused", "blocked", "usageLimited"].includes(existing.status)) ||
       (reactivate === "automatic" && existing.status === "usageLimited");

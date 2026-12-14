@@ -194,3 +194,21 @@ test("CLI permission flags share the native settings parser", async()=>{
     assert.ok(invalid.stderr.trim());
   }
 });
+
+
+test("malformed persisted native fields are not passed into the UI",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"supercodex-malformed-state-"));
+  await saveSessionRecord(root,{thread_id:"native",title:{bad:true},nativeSessionPath:[],goal_status:42,dryRun:"false",lastReturnCode:0});
+  await saveRuntimeRecord(root,{thread_id:"native",status:["running"],eventLogPath:{bad:true},durationSeconds:2.5,returnCode:"0"});
+  const snapshot=await loadNativeSessionState(root);
+  assert.equal(snapshot.session.thread_id,"native");
+  assert.equal(snapshot.session.title,undefined);
+  assert.equal(snapshot.session.nativeSessionPath,undefined);
+  assert.equal(snapshot.session.dryRun,undefined);
+  assert.equal(snapshot.session.lastReturnCode,0);
+  assert.equal(snapshot.goalStatus,null);
+  assert.equal(snapshot.status,"idle");
+  assert.equal(snapshot.runtime.eventLogPath,undefined);
+  assert.equal(snapshot.runtime.durationSeconds,2.5);
+  assert.equal(snapshot.runtime.returnCode,undefined);
+});

@@ -1,4 +1,4 @@
-import type { CodexRunResult, JsonObject } from "./types.js";
+import type { CodexRunResult, JsonObject, NativeRunRequest } from "./types.js";
 
 export interface AccountRoutingBackend {
   listAccounts(): Promise<string[]>;
@@ -8,18 +8,6 @@ export interface AccountRoutingBackend {
   eligibleAccounts(): Promise<string[]>;
   activateRoutedAccount(account: string): Promise<void>;
 }
-
-export type RouteAttempt = {
-  prompt: string;
-  threadId: string | null;
-  resume: boolean;
-  resumeOnly: boolean;
-  reactivateGoal?: "user" | "automatic";
-  clarify?: boolean;
-  keepAlive?: boolean;
-  recoveryAfterLimit?: boolean;
-  interruptedTurnId?: string | null;
-};
 
 export function selectAccount(accounts: readonly string[], eligible: readonly string[], active: string | null, visited: ReadonlySet<string>): string | null {
   const start = active === null ? 0 : accounts.indexOf(active) + 1;
@@ -40,8 +28,8 @@ export function accountAvailable(marker: unknown, now = Date.now()): boolean {
 }
 
 export async function runWithAccountRouting(
-  backend: AccountRoutingBackend | null, attempt: RouteAttempt,
-  run: (attempt: RouteAttempt) => Promise<CodexRunResult>,
+  backend: AccountRoutingBackend | null, attempt: NativeRunRequest,
+  run: (attempt: NativeRunRequest) => Promise<CodexRunResult>,
   enabled: () => Promise<boolean>, onRoute: (from: string, to: string) => Promise<void>,
 ): Promise<CodexRunResult> {
   let current = attempt;

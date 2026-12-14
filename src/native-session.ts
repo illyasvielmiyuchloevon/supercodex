@@ -13,7 +13,7 @@ import {
   readSessionSettings,
   sanitizeRunId,
 } from "./settings.js";
-import type { CodexRunResult } from "./types.js";
+import type { CodexRunResult, NativeRunInput } from "./types.js";
 import { runWithAccountRouting } from "./account-router.js";
 import { nativeGoalObjective } from "./native-commands.js";
 
@@ -30,19 +30,7 @@ export interface NativeSessionConfig {
 }
 
 export interface Runner {
-  run(input: {
-    prompt: string;
-    project: string;
-    threadId?: string | null;
-    resume?: boolean;
-    runId?: string | null;
-    resumeOnly?: boolean;
-    reactivateGoal?: "user" | "automatic";
-    clarify?: boolean;
-    recoveryAfterLimit?: boolean;
-    interruptedTurnId?: string | null;
-    keepAlive?: boolean;
-  }): Promise<CodexRunResult>;
+  run(input: NativeRunInput): Promise<CodexRunResult>;
 }
 
 export function defaultNativeSessionConfig(project: string): NativeSessionConfig {
@@ -60,13 +48,7 @@ export function defaultNativeSessionConfig(project: string): NativeSessionConfig
 export class DryRunRunner implements Runner {
   constructor(private readonly options: AppServerOptions = defaultAppServerOptions) {}
 
-  async run(input: {
-    prompt: string;
-    project: string;
-    threadId?: string | null;
-    resume?: boolean;
-    runId?: string | null;
-  }): Promise<CodexRunResult> {
+  async run(input: NativeRunInput): Promise<CodexRunResult> {
     const { mkdir, writeFile } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { nowIso } = await import("./fs-utils.js");
