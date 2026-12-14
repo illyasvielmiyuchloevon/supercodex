@@ -95,37 +95,40 @@ export class TuiMessageProjection {
     text: string;
     status?: string;
     metadata?: JsonObject;
-  }): void {
+  }): TuiMessage | undefined {
     if (!input.text) return;
-    const id = input.id ? JSON.stringify(["history",input.source??null,input.id]) : null;
+    const kind=input.metadata?.type==="function_call"||input.metadata?.type==="function_call_output"?"call":input.role;
+    const id = input.id ? JSON.stringify(["history",input.source??null,kind,input.id]) : null;
     const message = id ? this.byId.get(id) ?? this.createMessage(input.role,input.title,id) : this.createMessage(input.role,input.title);
     if (input.status) message.status = input.status;
     if (input.metadata && !message.metadata) message.metadata = input.metadata;
     const partType = input.partType ?? "text";
     if (partType === "text") {
-      this.appendOrMergeText(message, input.text, {
+      this.replaceTextParts(message, input.text, {
         status: input.status,
         metadata: input.metadata,
       });
-      return;
+    }else if(!message.parts.some(part=>part.type===partType&&part.text===input.text)){
+      this.appendPart(message, partType, input.text, {
+        status: input.status,
+        metadata: input.metadata,
+      });
     }
-    this.appendPart(message, partType, input.text, {
-      status: input.status,
-      metadata: input.metadata,
-    });
+    return message;
   }
 
   /** Return the canonical assistant item for the compact transcript. */
-  consumeEvent(message: JsonObject): TuiMessage | undefined {
+  consumeEvent(message: JsonObject,source?:string): TuiMessage | undefined {
     const method = typeof message.method === "string" ? message.method : "";
     const params = asObject(message.params);
+    const scope=eventScope(params,source);
     // The header reflects normal turn lifecycle; preserve exceptional outcomes.
     // The canonical transcript and native event log retain every notification.
     if (method === "turn/started" || method === "turn/completed") {
       const turn = asObject(params.turn);
-      const scope = eventScope({...params,turnId:params.turnId??turn.id});
+      const turnScope = eventScope({...params,turnId:params.turnId??turn.id},source);
       for(const key of this.anonymous.keys()){
-        if(key.startsWith(scope+"|"))this.anonymous.delete(key);
+        if(key.startsWith(turnScope+"|"))this.anonymous.delete(key);
       }
       if(method==="turn/started")return;
       if (turn.status === "failed" || turn.status === "interrupted") {
@@ -143,7 +146,7 @@ export class TuiMessageProjection {
     // Native Goal/Plan have their own conditional sidebar; don't duplicate JSON here.
     if(method==="thread/goal/updated" || method==="thread/goal/cleared" || method==="turn/plan/updated") return;
     if (method === "turn/diff/updated" && typeof params.diff === "string") {
-      const id = JSON.stringify(["diff",params.threadId??null,params.turnId??null]);
+      const id = JSON.stringify(["diff",scope]);
       const item = this.byId.get(id) ?? this.createMessage("file", "Native turn diff", id);
       item.metadata = {...params, diff: params.diff};
       item.status = "updated";
@@ -160,18 +163,18 @@ export class TuiMessageProjection {
       return;
     }
     if (method === "item/agentMessage/delta") {
-      return this.appendAssistantDelta(params);
+      return this.appendAssistantDelta(scope,params);
     }
     if (method === "item/commandExecution/outputDelta" || method === "command/exec/outputDelta") {
-      this.appendToolDelta(params, "command", method==="command/exec/outputDelta"?"exec":"item");
+      this.appendToolDelta(scope,params, "command", method==="command/exec/outputDelta"?"exec":"item");
       return;
     }
     if (method === "item/fileChange/outputDelta") {
-      this.appendToolDelta(params, "file");
+      this.appendToolDelta(scope,params, "file");
       return;
     }
     if (method === "item/mcpToolCall/progress") {
-      const item=this.streamMessage(params,"tool","MCP","item",nativeString(params.itemId));
+      const item=this.streamMessage(scope,"tool","MCP","item",nativeString(params.itemId));
       if(item.status==="completed")return;
       item.status="started";
       const text=typeof params.message==="string"?params.message:"Working";
@@ -180,17 +183,17 @@ export class TuiMessageProjection {
     }
     if (method === "item/started" || method === "item/completed") {
       const item = asObject(params.item);
-      return this.consumeItem(params,item, method === "item/started" ? "started" : "completed");
+      return this.consumeItem(scope,item, method === "item/started" ? "started" : "completed");
     }
   }
 
-  private consumeItem(params: JsonObject, item: JsonObject, phase: "started" | "completed"): TuiMessage | undefined {
+  private consumeItem(scope:string, item: JsonObject, phase: "started" | "completed"): TuiMessage | undefined {
     const type = typeof item.type === "string" ? item.type : "item";
     const role: TuiMessageRole = type==="userMessage"?"user":type==="agentMessage"?"assistant":
       type==="reasoning"||type==="plan"?"reasoning":type==="commandExecution"?"command":type==="fileChange"?"file":"tool";
     const title = type==="agentMessage"?agentTitle(item):type==="userMessage"?"user":type==="commandExecution"?"command":type==="fileChange"?"file change":type;
     const nativeId=nativeString(item.id);
-    const message=this.streamMessage(params,role,title,"item",nativeId,phase==="started");
+    const message=this.streamMessage(scope,role,title,"item",nativeId,phase==="started");
     // A late start must not overwrite a completed item's metadata or state.
     if(phase==="started"&&message.status==="completed")return;
     message.metadata={...message.metadata,...item};
@@ -238,22 +241,22 @@ export class TuiMessageProjection {
     this.upsertStatus(message,text,"item-lifecycle");
   }
 
-  private appendAssistantDelta(params: JsonObject): TuiMessage | undefined {
+  private appendAssistantDelta(scope:string,params: JsonObject): TuiMessage | undefined {
     const delta = typeof params.delta === "string" ? params.delta : "";
     if (!delta) return;
-    const message=this.streamMessage(params,"assistant","assistant","item",nativeString(params.itemId));
+    const message=this.streamMessage(scope,"assistant","assistant","item",nativeString(params.itemId));
     if(message.status==="completed")return;
     this.appendPart(message,"text",delta,{inline:true});
     return message;
   }
 
-  private appendToolDelta(params: JsonObject, kind: "command" | "file", namespace="item"): void {
+  private appendToolDelta(scope:string,params: JsonObject, kind: "command" | "file", namespace="item"): void {
     const delta = typeof params.delta === "string" ? params.delta : "";
     if (!delta) return;
     // Standalone command/exec uses a process ID, not a thread item ID.
     // Missing IDs stay in their own anonymous stream, never a named item.
     const nativeId=namespace==="exec"?nativeString(params.processId):nativeString(params.itemId);
-    const message=this.streamMessage(params,kind,kind==="command"?"command":"file change",namespace,nativeId);
+    const message=this.streamMessage(scope,kind,kind==="command"?"command":"file change",namespace,nativeId);
     const counter = this.outputCounters.get(message.id) ?? { chars: 0, lines: 0, kind };
     counter.chars += delta.length;
     counter.lines += countVisibleLines(delta);
@@ -286,12 +289,11 @@ export class TuiMessageProjection {
     this.appendPart(message, "status", text, { status });
   }
 
-  private streamMessage(params:JsonObject,role:TuiMessageRole,title:string,namespace:string,nativeId:string|null,newStart=false):TuiMessage {
-    const scope=eventScope(params);
+  private streamMessage(scope:string,role:TuiMessageRole,title:string,namespace:string,nativeId:string|null,newStart=false):TuiMessage {
     if(nativeId!==null){
       // Lossless tuple identity prevents collisions between threads, turns,
       // item roles, standalone processes and local transcript messages.
-      const id=JSON.stringify([namespace,nativeString(params.threadId),nativeString(params.turnId),role,nativeId]);
+      const id=JSON.stringify([namespace,scope,role,nativeId]);
       return this.byId.get(id)??this.createMessage(role,title,id);
     }
     const key=scope+"|"+namespace+"|"+role;
@@ -330,26 +332,6 @@ export class TuiMessageProjection {
       status: options.status,
       metadata: options.metadata,
     });
-  }
-
-  private appendOrMergeText(
-    message: TuiMessage,
-    text: string,
-    options: { status?: string; metadata?: JsonObject } = {},
-  ): void {
-    const current = messageText(message);
-    if (!current) {
-      this.appendPart(message, "text", text, options);
-      return;
-    }
-    if (current === text || current.includes(text)) {
-      return;
-    }
-    if (text.includes(current) || text.length > current.length) {
-      this.replaceTextParts(message, text, options);
-      return;
-    }
-    this.appendPart(message, "text", text, options);
   }
 
   private replaceTextParts(
@@ -479,8 +461,10 @@ function nativeString(value:unknown):string|null {
   return typeof value==="string"&&value.length>0?value:null;
 }
 
-function eventScope(params:JsonObject):string {
-  return JSON.stringify([nativeString(params.threadId),nativeString(params.turnId)]);
+function eventScope(params:JsonObject,source?:string):string {
+  const thread=nativeString(params.threadId);
+  // Older logs without a thread identity may not join unrelated log files.
+  return JSON.stringify([thread,nativeString(params.turnId),thread?null:source??null]);
 }
 
 function messageText(message: TuiMessage): string {
