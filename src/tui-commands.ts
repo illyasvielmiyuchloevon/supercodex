@@ -211,10 +211,11 @@ export function shouldShowSlashPalette(input: string, cursor = input.length): bo
 export interface CommandContext {
   mode:"managed"|"attach";live:boolean;thread:boolean;running?:boolean;goal:boolean;pending:boolean;events:boolean;
 }
-const threadCommands=new Set(["compact","review","rename","mcp","apps","agent","rpc","usage","skills","plugins","limits","config"]);
+const threadCommands=new Set(["compact","review","mcp","apps","agent","rpc","usage","skills","plugins","limits","config"]);
 const requestCommands=new Set(["approve","approve-session","deny","cancel","answer","interactions"]);
 export function commandAvailable(name:string,context:CommandContext):boolean {
   if(context.mode==="attach"&&["start","new","sessions","goal","clarify"].includes(name))return false;
+  if(name==="rename")return context.thread;
   if(threadCommands.has(name))return context.live&&context.thread;
   if(requestCommands.has(name))return context.live&&context.pending;
   if(name==="interrupt")return context.live&&context.running===true;
