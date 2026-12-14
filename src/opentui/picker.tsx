@@ -222,7 +222,10 @@ export function pickerOverlayLayout(input: {
     const anchor = input.anchor ?? { x: 0, y: terminalHeight - 3, width: terminalWidth };
     const parent = input.parent ?? { x: 0, y: 0, width: terminalWidth };
     const anchorY = clamp(finiteFloor(anchor.y, terminalHeight - 3), 0, terminalHeight);
-    const height = Math.max(1, Math.min(maxRows, anchorY - chromeRows, terminalHeight - chromeRows));
+    // During initial render the anchor can still report y=0. Preserve a negative
+    // offset relative to the composer instead of placing the popup over its footer.
+    const availableAbove = anchorY > chromeRows ? anchorY - chromeRows : terminalHeight - chromeRows - 5;
+    const height = Math.max(1, Math.min(maxRows, availableAbove));
     const minWidth = Math.max(1, Math.min(input.minWidth ?? 40, terminalWidth));
     const maxWidth = Math.max(1, terminalWidth - 2);
     const desiredWidth = Math.max(minWidth, finiteFloor(anchor.width, minWidth));
@@ -230,7 +233,7 @@ export function pickerOverlayLayout(input: {
     const maxGlobalLeft = Math.max(0, terminalWidth - width - 1);
     const globalLeft = clamp(finiteFloor(anchor.x, 0), 0, maxGlobalLeft);
     return {
-      top: Math.max(0, anchorY - height - chromeRows) - finiteFloor(parent.y, 0),
+      top: anchorY > chromeRows ? anchorY - finiteFloor(parent.y, 0) - height - chromeRows : -height - chromeRows,
       left: globalLeft - finiteFloor(parent.x, 0),
       width,
       height,
