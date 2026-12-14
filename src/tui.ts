@@ -1,11 +1,10 @@
 import { readAgentTuiConfig, saveTuiLanguage } from "./opentui/config.js";
 import { normalizeTuiLanguage, tr, resolveTuiLocale, languageNames, type TuiLocale } from "./tui-i18n.js";
 import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
 import { open, stat } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { requestSteer, requestTurnInterrupt, requestResume, requestPause } from "./control.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
@@ -16,7 +15,6 @@ import {
   answerInteraction,
   chooseInteraction,
   readPendingInteractions,
-  summarizeInteraction,
   type InteractionRecord,
 } from "./interactions.js";
 import {
@@ -34,15 +32,7 @@ import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
 import { canonicalSlashCommandName, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
-import { isTextareaNewlineKey } from "./opentui/textarea-keybindings.js";
 import type { JsonObject } from "./types.js";
-import {
-  displayCellWidth,
-  padRightCells,
-  shortenByCellWidth,
-  sliceTextByCellWidth,
-  sliceTextEndByCellWidth,
-} from "./display-width.js";
 
 export interface AttachOptions {
   project: string;
@@ -497,11 +487,7 @@ function renderEventLogLine(line: string): void {
   }
 }
 
-async function printAttachStatus(project: string, runId: string, authManager: CodexAuthManager, options: { freshIdle?: boolean } = {}): Promise<void> {
-  if (options.freshIdle) {
-    console.log(JSON.stringify(await freshIdleStatus(project, runId, authManager), null, 2));
-    return;
-  }
+async function printAttachStatus(project: string, runId: string, authManager: CodexAuthManager): Promise<void> {
   const snapshot = await loadNativeSessionState(project, runId);
   const runtime = snapshot.runtime;
   const settings = await readSessionSettings(project, runId);
@@ -528,23 +514,6 @@ async function printAttachStatus(project: string, runId: string, authManager: Co
       2,
     ),
   );
-}
-
-async function freshIdleStatus(project: string, runId: string, authManager: CodexAuthManager): Promise<JsonObject> {
-  return {
-    runId,
-    runtimeStatus: "idle",
-    threadId: null,
-    turnId: null,
-    settings: await readSessionSettings(project, runId),
-    effectiveCodexConfig: await readEffectiveCodexConfig(authManager),
-    activeAuth: await authManager.activeAccount(),
-    auth: {
-      active: await authManager.activeAccount(),
-      accounts: await authManager.listAccounts(),
-    },
-    interactions: summarizeInteractions(await readPendingInteractions(project, runId)),
-  };
 }
 
 function formatPermissionsHelp(settings: { sandbox?: string | null; approvalPolicy?: string | null }): string {
@@ -613,277 +582,12 @@ function isActiveRuntimeStatus(value: unknown): boolean {
   return value === "starting" || value === "thread-started" || value === "running";
 }
 
-function firstString(...values: unknown[]): string | null {
-  for (const value of values) {
-    if (typeof value === "string" && value.length > 0) {
-      return value;
-    }
-  }
-  return null;
-}
-
-export interface TuiKey {
-  name?: string;
-  ctrl?: boolean;
-  meta?: boolean;
-  shift?: boolean;
-  sequence?: string;
-}
-
-export interface TerminalFrame {
-  columns: number;
-  rows: number;
-  lines: string[];
-  cursorRow: number;
-  cursorColumn: number;
-}
-
-function summarizeEventLogLine(line: string): string[] {
-  if (!line.trim()) {
-    return [];
-  }
-  let message: JsonObject;
-  try {
-    message = JSON.parse(line) as JsonObject;
-  } catch {
-    return [`[codex app-server] ${line}`];
-  }
-  const method = typeof message.method === "string" ? message.method : "";
-  const params = typeof message.params === "object" && message.params !== null && !Array.isArray(message.params) ? (message.params as JsonObject) : {};
-  if (method === "item/agentMessage/delta") {
-    const delta = typeof params.delta === "string" ? params.delta : "";
-    return delta ? [delta] : [];
-  }
-  if (isBulkOutputMethod(method)) {
-    return [];
-  }
-  const summary = summarizeAppServerNotification(message);
-  return summary ? [summary.text.trimEnd()] : [];
-}
-
 function isBulkOutputMethod(method: string): boolean {
   return method === "item/commandExecution/outputDelta" || method === "command/exec/outputDelta" || method === "item/fileChange/outputDelta";
 }
 
 export function resumeSelectionMessage(runId: string): string {
   return `[supercodex] opened saved session ${sanitizeRunId(runId)}. No execution started. Send a message to continue.`;
-}
-
-export function interactionChoiceForKey(
-  str: string,
-  key: TuiKey,
-  interaction: Pick<InteractionRecord, "choices">,
-  selectedIndex = 0,
-): string | null {
-  if (key.name === "return") {
-    return interaction.choices[clampSelection(selectedIndex, interaction.choices.length)]?.id ?? null;
-  }
-  if (key.name && /^[1-6]$/.test(key.name)) {
-    return interaction.choices[Number(key.name) - 1]?.id ?? null;
-  }
-  const value = str.toLowerCase();
-  if (value === "a") {
-    return "accept";
-  }
-  if (value === "s") {
-    return "accept-session";
-  }
-  if (value === "d") {
-    return "decline";
-  }
-  if (value === "c") {
-    return "cancel";
-  }
-  return null;
-}
-
-function clampSelection(index: number, length: number): number {
-  if (length <= 0) {
-    return 0;
-  }
-  if (!Number.isFinite(index) || index < 0) {
-    return 0;
-  }
-  return Math.min(index, length - 1);
-}
-
-function isPasteKey(str: string, key: TuiKey): boolean {
-  return Boolean(key.ctrl && key.name?.toLowerCase() === "v") || str === "\u0016" || key.sequence === "\u0016";
-}
-
-function isTextInputKey(key: TuiKey): boolean {
-  if (!key.name) {
-    return true;
-  }
-  return !new Set(["up", "down", "left", "right", "home", "end", "return", "backspace", "delete", "escape", "tab"]).has(key.name);
-}
-
-function transcriptScrollDelta(key: TuiKey, terminalRows: number): number {
-  const page = Math.max(3, Math.floor(terminalRows / 2));
-  if (key.name === "pageup" || (key.ctrl && key.name?.toLowerCase() === "u")) {
-    return page;
-  }
-  if (key.name === "pagedown" || (key.ctrl && key.name?.toLowerCase() === "d")) {
-    return -page;
-  }
-  return 0;
-}
-
-export function shouldTreatRawInputAsPaste(value: string): boolean {
-  if (!value) {
-    return false;
-  }
-  if (value.includes("\u001b[200~") || value.includes("\u001b[201~")) {
-    return true;
-  }
-  if (value === "\u0016" || value === "\r" || value === "\n") {
-    return false;
-  }
-  if (/^\u001b\[[0-9;?]*[A-Za-z~]$/.test(value)) {
-    return false;
-  }
-  const normalized = normalizePastedText(value);
-  if (!normalized) {
-    return false;
-  }
-  if (value.includes("\r") || value.includes("\n")) {
-    return normalized.trim().length > 0;
-  }
-  return Array.from(value).length > 1 && !value.includes("\u001b");
-}
-
-export function normalizePastedText(value: string): string {
-  const withoutBracketedPaste = value.replace(/\u001b\[200~/g, "").replace(/\u001b\[201~/g, "");
-  const withoutTrailingBreaks = withoutBracketedPaste.replace(/(?:\r\n|\r|\n)+$/g, "");
-  return withoutTrailingBreaks
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\n+/g, " ")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-}
-
-export function inputViewport(prompt: string, inputText: string, cursor: number, columns: number): { line: string; cursorColumn: number } {
-  const boundedCursor = Math.max(0, Math.min(cursor, inputText.length));
-  const visibleText = inputText.replace(/\n/g, "\\n");
-  const beforeCursor = inputText.slice(0, boundedCursor).replace(/\n/g, "\\n");
-  const afterCursor = visibleText.slice(beforeCursor.length);
-  const promptWidth = displayCellWidth(prompt);
-  const available = Math.max(1, Math.floor(columns) - promptWidth - 1);
-  const before = sliceTextEndByCellWidth(beforeCursor, available);
-  const after = sliceTextByCellWidth(afterCursor, available - displayCellWidth(before));
-  const visible = `${before}${after}`;
-  const cursorColumn = Math.max(1, Math.min(columns, promptWidth + displayCellWidth(before) + 1));
-  return { line: sliceTextByCellWidth(`${prompt}${visible}`, columns), cursorColumn };
-}
-
-export function createTerminalFrame(input: {
-  lines: string[];
-  columns: number;
-  rows: number;
-  cursorRow: number;
-  cursorColumn: number;
-}): TerminalFrame {
-  const columns = Math.max(1, Math.floor(input.columns));
-  const rows = Math.max(1, Math.floor(input.rows));
-  const lines: string[] = [];
-  for (let index = 0; index < rows; index++) {
-    lines.push(padRight(input.lines[index] ?? "", columns));
-  }
-  return {
-    columns,
-    rows,
-    lines,
-    cursorRow: Math.max(1, Math.min(rows, Math.floor(input.cursorRow))),
-    cursorColumn: Math.max(1, Math.min(columns, Math.floor(input.cursorColumn))),
-  };
-}
-
-export function renderFrameDiff(previous: TerminalFrame | null, next: TerminalFrame, forceFull = false): string {
-  const cursor = `\x1b[${next.cursorRow};${next.cursorColumn}H`;
-  const full = forceFull || !previous || previous.columns !== next.columns || previous.rows !== next.rows;
-  if (full) {
-    return `\x1b[?25l\x1b[2J\x1b[H${next.lines.join("\n")}${cursor}\x1b[?25h`;
-  }
-  const chunks: string[] = [];
-  for (let index = 0; index < next.rows; index++) {
-    if (previous.lines[index] !== next.lines[index]) {
-      chunks.push(`\x1b[${index + 1};1H${next.lines[index] ?? ""}`);
-    }
-  }
-  const cursorChanged = previous.cursorRow !== next.cursorRow || previous.cursorColumn !== next.cursorColumn;
-  if (chunks.length === 0 && !cursorChanged) {
-    return "";
-  }
-  return `\x1b[?25l${chunks.join("")}${cursor}\x1b[?25h`;
-}
-
-async function readSystemClipboardText(): Promise<string> {
-  const candidates = clipboardCommands();
-  const errors: string[] = [];
-  for (const [command, args] of candidates) {
-    try {
-      return await execFileText(command, args);
-    } catch (error) {
-      errors.push(`${command}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  throw new Error(errors.length > 0 ? errors.join("; ") : "no clipboard command available");
-}
-
-function clipboardCommands(): Array<[string, string[]]> {
-  if (process.platform === "win32") {
-    const script = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Clipboard -Raw";
-    return [
-      ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]],
-      ["pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", script]],
-    ];
-  }
-  if (process.platform === "darwin") {
-    return [["pbpaste", []]];
-  }
-  return [
-    ["wl-paste", ["--no-newline"]],
-    ["xclip", ["-selection", "clipboard", "-out"]],
-    ["xsel", ["--clipboard", "--output"]],
-  ];
-}
-
-function execFileText(command: string, args: string[]): Promise<string> {
-  return new Promise((resolvePromise, reject) => {
-    execFile(command, args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 4, timeout: 3000, windowsHide: true }, (error, stdout) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolvePromise(stdout);
-    });
-  });
-}
-
-function horizontal(width: number): string {
-  return "-".repeat(Math.max(0, width));
-}
-
-function padRight(value: string, width: number): string {
-  return padRightCells(value, width);
-}
-
-function shorten(value: string, width: number): string {
-  return shortenByCellWidth(value, width);
-}
-
-function invert(value: string): string {
-  return `\x1b[7m${value}\x1b[27m`;
-}
-
-function color(value: string, name: "cyan" | "yellow"): string {
-  const code = name === "cyan" ? 36 : 33;
-  return `\x1b[${code}m${value}\x1b[39m`;
-}
-
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 async function printNativeSessionTranscript(nativeSessionPath?: string | null): Promise<void> {

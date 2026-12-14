@@ -2,12 +2,9 @@
 
 SuperCodex 是基于 OpenTUI / TypeScript 的 Codex CLI 编排和交互前端。Goal、持续执行、规划、开发、测试、审核、修复和最终完成判断由 Codex 原生机制负责。SuperCodex 不再提供外部自动开发状态机，仅保留需求澄清工作流与会话编排、交互界面。
 
-
-
 ## 界面语言与命令布局
 
 所有命令、模型、思考深度、设置、历史会话与原生审批选择器都在输入框上方独立排版，不覆盖输入框或底部设置栏。输入内容增高或终端缩小时，选择列表自动压缩并滚动，保留当前草稿。
-
 
 支持 English、简体中文、日本語。默认跟随系统语言（无法匹配时使用英文）。输入 `/language`（或 `/lang`）打开语言选择器，也可以直接执行 `/language zh-CN`、`/language ja`、`/language en`、`/language auto`。切换立即生效，项目偏好保存在 `.supercodex/tui-language.json`。未保存交互偏好时可通过 `SUPERCODEX_TUI_LANGUAGE` 或 TUI 配置的 `language` 字段指定语言。
 
@@ -26,7 +23,7 @@ supercodex
 
 ## TUI
 
-默认界面只显示会话、输入框、模型/账号/权限状态及 F1 Help。Studio 主题支持深浅色与现有自定义颜色。右栏仅显示实际收到的 Codex 原生 Goal、Plan、子代理；没有原生数据或窗口过窄时默认隐藏。F2 可手动切换。旧里程碑、阶段、任务及开发循环状态不再参与数据投影。
+默认界面只显示会话、输入框、模型/账号/权限状态及 F1 Help。Studio 主题支持深浅色与现有自定义颜色。右栏仅显示实际收到的 Codex 原生 Goal、Plan、子代理；没有原生数据或窗口过窄时默认隐藏。F2 可手动切换。
 
 | 快捷键 | 功能 |
 |---|---|
@@ -37,6 +34,7 @@ supercodex
 | F5 | 会话管理 |
 | F6 | 原生子代理 |
 | F7 | Activity 检查器 |
+| F8 | 切换到下一个标签页 |
 
 输入 `/` 打开命令；Enter 发送、Shift/Alt/Ctrl+Enter 或 Ctrl+J 换行，Esc 停止当前 turn 或关闭弹层。审批及原生问题优先。工具输出和 Diff 可展开，支持 Inline / Side-by-Side、隐藏未修改上下文及有限预览。Markdown 支持行内格式、代码着色、行号和换行表格。通过 F3 或 `/events` 查看详细事件。
 
@@ -44,8 +42,7 @@ supercodex
 
 打开多个会话时显示标签栏。点击标签或按 F8 切换，F5 可搜索已打开及历史会话，也可新建空白标签页。切换不停止正在执行的原生线程；各标签保留草稿、消息、模型设置和独立待处理交互。使用 `/close` 关闭当前标签及其连接，`/exit` 关闭本工作台的全部连接。普通 Codex 登录支持多个独立 App Server 连接同时工作；已保存多账号的共享凭据路由沿用现有单连接锁，其他会话可以浏览和编辑草稿，开始另一线程前会释放空闲连接，不中断正在运行的任务。
 
-
-顶部“新建”和“会话”按钮与 /new、F5 使用同一交互路径。历史目录优先调用 Codex 的 `thread/list`，按当前工程查询并分页读取；打开会话通过 `thread/read` 读取保存的消息，不调用 `thread/resume`。在会话中使用 `/rename <名称>` 会直接调用 `thread/name/set`，成功后更新标题。旧服务器或读取失败时仍可浏览本地历史文件。发送新消息才继续原生线程；废弃的本地调度设置和控制文件不会被重放。
+顶部“新建”和“会话”按钮与 /new、F5 使用同一交互路径。历史目录优先调用 Codex 的 `thread/list`，按当前工程查询并分页读取；打开会话通过 `thread/read` 读取保存的消息，不调用 `thread/resume`。在会话中使用 `/rename <名称>` 会直接调用 `thread/name/set`，成功后更新标题。旧服务器或读取失败时仍可浏览本地历史文件。发送新消息才继续原生线程。
 
 ## OpenTUI 命令
 
@@ -64,7 +61,7 @@ supercodex
 | /status、/runs | 查看状态和历史列表。 |
 | /settings | 打开交互式设置中心。 |
 
-需求澄清仅询问会影响决策的必要问题，最多十问（当前澄清 run 内对原生提问计数），输出确认后的目标、约束、假设和验收条件，不自动生成 PRD/PLAN 或开启 Goal。普通后续消息可以开启正常执行。
+需求澄清仅询问会影响决策的必要问题，最多十问（当前澄清 run 内对原生提问计数），输出确认后的目标、约束、假设和验收条件，不自动开始执行或开启原生 Goal。普通后续消息可以开启正常执行。
 
 Codex 原生问题显示问题 ID、选项及说明。单题可以输入文本或选项编号；多题逐项显示交互式选择器，也可以使用 JSON，如 `/answer {"language":"Rust","scope":"CLI"}`，需要回答所有题目。秘密输入需要官方客户端；managed 问答向导不会接受秘密答案。
 
@@ -90,7 +87,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 持续模式、常驻连接与多账号路由
 
-首页加载本地偏好，并自动通过独立 App Server 连接调用 `model/list`。查询不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。切换会话先关闭空闲连接；执行中的 turn 需要先中断。
+首页加载本地偏好，并自动通过独立 App Server 连接调用 `model/list`。查询不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。浏览、创建或切换标签页不会停止正在运行的 turn。只有共享已保存账号的凭据目录时，启动另一连接才可能需要释放空闲连接或等当前 turn 结束。
 
 - `/model` 和 `/reasoning` 直接展示 `model/list` 返回的模型及所选模型支持的思考强度。切换模型时保留兼容强度，否则使用新模型的默认强度。查询失败时保留上次成功目录并提供重试。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭恢复此前强度；是否支持取决于模型。
 - 原生命令：`/compact`、`/review [instructions]`、`/rename`、`/skills`、`/mcp`、`/apps`、`/plugins`、`/usage [thread]`、`/limits`、`/config`、`/goal status`。
@@ -102,7 +99,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 本地 `.supercodex/runtime` 仅保存原生线程标识 `thread_id`、目标状态、用户控制请求和交互信息，以及日志。历史记录中的 `session_id` 只在读取时转换，新记录不再保存重复标识。会话偏好直接保存，旧的设置和账号切换控制队列不再执行。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
 
-`supercodex init` 只初始化运行目录。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。
+`supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
 升级注意：SuperCodex 不生成或注入 AGENTS.md。仓库根目录的 AGENTS.md 是本仓库贡献者说明，不是旧版工作流模板。旧工程内如果还存在之前版本写入的 AGENTS.md，请检查是否包含里程碑、外部监督或交付循环规则；Codex CLI 自身可能仍会读取它。请仅清理已确认废弃的规则，保留项目自身约定。升级不会自动删除项目文档或会话历史；旧调度字段在读写运行记录时被排除。
 
@@ -110,4 +107,4 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 `npm test` 包含协议、跨 turn、会话恢复、多问题回答与 OpenTUI 测试；实际认证 Codex 集成还需使用目标版本实机验证。
 
-[English README](README.md) · [使用指南](dosc/USAGE_GUIDE.zh-CN.md)
+[English README](README.md)

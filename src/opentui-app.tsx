@@ -1479,7 +1479,6 @@ export async function smokeRenderOpenTuiRunningControls(): Promise<string> {
         phase: "execution",
         settings: { model: "gpt-5.5", reasoningEffort: "xhigh" },
         runtimeStatus: "running",
-        sessionActive: true,
       }}
       interactions={[]}
       sessionActive={true}
@@ -1506,7 +1505,6 @@ export async function smokeOperateStopPickerWithKeyboard(): Promise<{ action: st
         phase: "execution",
         settings: { model: "gpt-5.5", reasoningEffort: "xhigh" },
         runtimeStatus: "running",
-        sessionActive: true,
       }}
       interactions={[]}
       sessionActive={true}
@@ -1542,7 +1540,6 @@ export async function smokeOperateCodexInteractionPickerWithKeyboard(): Promise<
         phase: "execution",
         settings: { model: "gpt-5.5", reasoningEffort: "xhigh" },
         runtimeStatus: "running",
-        sessionActive: true,
       }}
       interactions={[
         {
@@ -1901,8 +1898,8 @@ function OpenTuiRuntime(props: {
   let sessionChoices:RunSessionSummary[]=[];
   const [threadTitle,setThreadTitle]=createSignal<string|null>(null);
   const [runId, setRunId] = createSignal(props.mode === "managed" ? createFreshRunId() : props.initialRunId);
-  const [activeRunStarted, setActiveRunStarted] = createSignal(props.mode !== "managed");
-  const [activeRunIsResume, setActiveRunIsResume] = createSignal(false);
+  type TabKind = "draft" | "history" | "session";
+  const [tabKind, setTabKind] = createSignal<TabKind>(props.mode === "managed" ? "draft" : "session");
   const [transcriptLines, setTranscriptLines] = createSignal<string[]>([]);
   const [transcriptMessages, setTranscriptMessages] = createSignal<TuiMessage[]>([]);
   const [status, setStatus] = createSignal<JsonObject>({});
@@ -1937,30 +1934,30 @@ function OpenTuiRuntime(props: {
   const [parkedRows,setParkedRows]=createSignal<SessionTabSummary[]>([]);
   const metadataRequests=new Set<string>();
   type ParkedSession={
-    transcript:TuiTranscriptSource;nativeHistoryLoaded:boolean;title:string|null;label:string|null;started:boolean;resume:boolean;
+    transcript:TuiTranscriptSource;nativeHistoryLoaded:boolean;title:string|null;label:string|null;kind:TabKind;
     status:JsonObject;interactions:InteractionRecord[];questionDrafts:Record<string,QuestionDraft>;agents:NativeAgentInfo[];
     questions:Set<string>;rpcResults:Set<string>;
   };
-  const tabRow=(id:string,data:JsonObject,label:string|null,title:string|null,started:boolean,pending:number):SessionTabSummary=>{
+  const tabRow=(id:string,data:JsonObject,label:string|null,title:string|null,kind:TabKind,pending:number):SessionTabSummary=>{
     const task=sessionTasks().has(id);
-    const state=task?String(data.runtimeStatus??"starting"):started?"history":"idle";
+    const state=task?String(data.runtimeStatus??"starting"):kind!=="draft"?"history":"idle";
     return {id,threadId:firstString(data.threadId),label:title??label??t("New session"),
       state:pending&&task?"waiting":task&&state!=="connected"?"running":state==="connected"?"connected":state==="history"?"history":"idle",
       pending:task?pending:0};
   };
-  const syncParkedRows=()=>setParkedRows([...parked].map(([id,v])=>tabRow(id,v.status,v.label,v.title,v.started,v.interactions.length)));
+  const syncParkedRows=()=>setParkedRows([...parked].map(([id,v])=>tabRow(id,v.status,v.label,v.title,v.kind,v.interactions.length)));
   const tabs=createMemo(()=>{
     const background=parkedRows();
-    return tabOrder().flatMap(id=>id===runId()?[tabRow(id,status(),tabLabel(),threadTitle(),activeRunStarted(),interactions().length)]:background.filter(row=>row.id===id));
+    return tabOrder().flatMap(id=>id===runId()?[tabRow(id,status(),tabLabel(),threadTitle(),tabKind(),interactions().length)]:background.filter(row=>row.id===id));
   });
   // Keep the foreground view small; each open tab owns its own existing native
   // run and transcript. Switching is UI navigation, never a lifecycle command.
   const parkCurrent=()=>{
     const id=runId();
-    if(!activeRunStarted()&&!currentSessionTask()&&!promptInput?.plainText.trim()){
+    if(tabKind()==="draft"&&!currentSessionTask()&&!promptInput?.plainText.trim()){
       parked.delete(id);setTabOrder(order=>order.filter(key=>key!==id));return;
     }
-    parked.set(id,{transcript,nativeHistoryLoaded,title:threadTitle(),label:tabLabel(),started:activeRunStarted(),resume:activeRunIsResume(),
+    parked.set(id,{transcript,nativeHistoryLoaded,title:threadTitle(),label:tabLabel(),kind:tabKind(),
       status:status(),interactions:interactions(),questionDrafts:questionDrafts(),agents:nativeAgents(),questions:shownQuestions,rpcResults:shownRpcResults});
   };
   const showTab=(id:string,saved?:ParkedSession)=>{
@@ -1971,7 +1968,7 @@ function OpenTuiRuntime(props: {
       shownQuestions=saved?.questions??new Set();
       shownRpcResults=saved?.rpcResults??new Set();
       setRunId(id);setThreadTitle(saved?.title??null);setTabLabel(saved?.label??null);
-      setActiveRunStarted(saved?.started??false);setActiveRunIsResume(saved?.resume??false);
+      setTabKind(saved?.kind??"draft");
       setStatus(saved?.status??{runtimeStatus:"idle"});setInteractions(saved?.interactions??[]);
       setQuestionDrafts(saved?.questionDrafts??{});setNativeAgents(saved?.agents??[]);
       if(!tabOrder().includes(id))setTabOrder(order=>[...order,id]);
@@ -2102,7 +2099,7 @@ function OpenTuiRuntime(props: {
     const stderrPath = firstString(runtime.stderrPath, session.lastStderrLog);
     // A native history snapshot already contains the saved turns.
     if(!nativeHistoryLoaded)await source.sync({nativeSessionPath,eventLogPath,stderrPath});
-    else if(!activeRunIsResume())await source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)});
+    else if(tabKind()!=="history")await source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)});
     const pending = owned?await readPendingInteractions(props.project,run):[];
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
@@ -2138,8 +2135,7 @@ function OpenTuiRuntime(props: {
       goalStatus: snapshot.goalStatus,
       hasEventLog:Boolean(eventLogPath),
       classification: runtime.classification ?? session.lastClassification ?? null,
-      runtimeStatus: !owned?(activeRunIsResume()?"history":"idle"):runtime.status ?? (activeRunStarted() ? "starting" : "idle"),
-      sessionActive: Boolean(currentSessionTask()),
+      runtimeStatus: !owned?((tabKind()==="history")?"history":"idle"):runtime.status ?? ((tabKind()!=="draft") ? "starting" : "idle"),
       threadId: session.thread_id??runtime.thread_id??null,
       threadTitle:threadTitle(),
       turnId: owned?runtime.turn_id??null:null,
@@ -2225,7 +2221,7 @@ function OpenTuiRuntime(props: {
   // continues, create a new local run bound to the same native thread, without
   // touching the old pending instructions or approvals.
   const bindHistoryForExecution=async()=>{
-    if(!activeRunIsResume()||currentSessionTask())return;
+    if(tabKind()!=="history"||currentSessionTask())return;
     const previous=runId();
     const {session,runtime}=await loadNativeSessionState(props.project,previous);
     const thread=firstString(session.thread_id,runtime.thread_id);
@@ -2239,7 +2235,7 @@ function OpenTuiRuntime(props: {
       title:threadTitle(),
       goal_status:session.goal_status??runtime.goal_status??null,goal_objective:session.goal_objective,
       importedFrom:"history"},next);
-    rekeyCurrentTab(next);setActiveRunIsResume(false);setActiveRunStarted(true);
+    rekeyCurrentTab(next);setTabKind("session");
     setInteractions([]);setQuestionDrafts({});shownQuestions.clear();shownRpcResults.clear();
   };
   const submit = async (rawValue: string) => {
@@ -2271,7 +2267,7 @@ function OpenTuiRuntime(props: {
     appendUser(transcript,publishTranscript,value);
     if (props.mode === "managed") {
       await requestSteer(props.project, value, runId());
-      setActiveRunStarted(true);
+      setTabKind("session");
       if (!currentSessionTask()) {
         launchSession({
           project: props.project,
@@ -2374,7 +2370,7 @@ function OpenTuiRuntime(props: {
     }catch{/* Use the saved local history if native reading fails. */}
     const nextRunId = prepared.runId;
     parkCurrent();showTab(nextRunId);
-    setActiveRunStarted(true);setActiveRunIsResume(true);
+    setTabKind("history");
 
     nativeHistoryLoaded=Boolean(history);
     setThreadTitle(firstString(history?.name,prepared.name,prepared.preview));
@@ -2410,7 +2406,7 @@ function OpenTuiRuntime(props: {
     setTabLabel(brief(value,48));
     appendUser(transcript, publishTranscript, value);
     await requestSteer(props.project, value, nextRunId);
-    setActiveRunStarted(true);
+    setTabKind("session");
     launchSession({
       project: props.project,
       runId: nextRunId,
@@ -2432,7 +2428,7 @@ function OpenTuiRuntime(props: {
     if(!value){showToast("Usage: /goal <objective>","info");return;}
     const nextRunId=await newTab();
     if(!await prepareConnection()){if(promptInput){promptInput.setText("/goal "+value);promptInput.gotoBufferEnd();}return;}
-    setActiveRunStarted(true);setTabLabel(brief(value,48));
+    setTabKind("session");setTabLabel(brief(value,48));
     appendUser(transcript, publishTranscript, value);
     launchSession({
       project: props.project,
@@ -2634,13 +2630,13 @@ function OpenTuiRuntime(props: {
       notify:(message,variant)=>showToast(message,variant??"success"),
       exitSession,
     });
-    if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSessionSettings(props.project,runId()));
+    if(tabKind()==="draft"&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSessionSettings(props.project,runId()));
     await refresh();
 
   };
 
   const requestStop = () => {
-    if (status().runtimeStatus === "connected" || (!isRuntimeActive(status()) && !currentSessionTask())) {
+    if (status().runtimeStatus === "connected" || (!isActiveRuntimeStatus(status().runtimeStatus) && !currentSessionTask())) {
       showToast(t("No active Codex turn is running."), "info");
       return;
     }
@@ -2673,7 +2669,7 @@ function OpenTuiRuntime(props: {
       toasts={toasts()}
       sessionActive={Boolean(currentSessionTask())}
       structuredByDefault={true}
-      home={props.mode==="managed"&&!activeRunStarted()}
+      home={props.mode==="managed"&&tabKind()==="draft"}
       commandContext={commandContext()}
       sessionTabs={tabs()}
       onSwitchTab={id=>void enqueueInput(()=>switchTab(id)).catch(error=>showToast(formatError(error),"error"))}
@@ -2731,7 +2727,7 @@ async function handleOpenTuiCommand(input: {
   const parsed = parseSlashCommand(input.commandLine);
   const t=(source:string)=>tr(input.locale??"en",source);
   const feedback=(message:string,variant:AgentToastRecord["variant"]="success")=>input.notify?input.notify(message,variant):appendLocal(input.transcript,input.publishTranscript,message);
-  const live=Boolean(input.currentSessionTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isRuntimeActive(input.status)||input.status.runtimeStatus==="connected");
+  const live=Boolean(input.currentSessionTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isActiveRuntimeStatus(input.status.runtimeStatus)||input.status.runtimeStatus==="connected");
   const native = nativeSlashCall(parsed.command,parsed.arg,input.project);
   if(native){
     if(!live)throw Error(t("Command is not available in this session."));
@@ -3266,10 +3262,6 @@ function shouldApplyAuthImmediately(currentSessionTask: Promise<number> | null, 
 
 function isActiveRuntimeStatus(value: unknown): boolean {
   return value === "starting" || value === "thread-started" || value === "running";
-}
-
-function isRuntimeActive(status: JsonObject): boolean {
-  return Boolean(status.sessionActive) || isActiveRuntimeStatus(status.runtimeStatus);
 }
 
 function activityStatus(status: JsonObject, sessionActive: boolean): { label: string; kind: "running" | "starting" | "idle" | "error"; running: boolean } {

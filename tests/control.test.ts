@@ -5,18 +5,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   handleAttachInput,
-  inputViewport,
-  interactionChoiceForKey,
   createFreshRunId,
-  createTerminalFrame,
-  normalizePastedText,
   parseResumeRequest,
   parseGoalRequest,
   parseNewRequest,
   parseStartRequest,
   resumeSelectionMessage,
-  renderFrameDiff,
-  shouldTreatRawInputAsPaste,
 } from "../src/tui.js";
 import { controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlHandled } from "../src/control.js";
 import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
@@ -24,7 +18,6 @@ import { readSessionSettings } from "../src/settings.js";
 import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
 import { saveRuntimeRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
-import { displayCellWidth } from "../src/display-width.js";
 
 test("control queue stores and handles run-scoped steering requests", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-control-"));
@@ -145,39 +138,6 @@ test("slash command palette opens while typing a leading slash", () => {
   assert.equal(slashCommandSuggestions("/mod")[0]?.name, "model");
   assert.equal(slashCommandSuggestions("/think")[0]?.name, "reasoning");
   assert.equal(slashCommandSuggestions("/cl")[0]?.name, "clarify");
-});
-
-test("interaction keyboard helper confirms selected choice with enter and preserves shortcuts", () => {
-  const interaction = {
-    choices: [
-      { id: "accept", label: "Approve", response: { decision: "accept" } },
-      { id: "accept-session", label: "Approve for session", response: { decision: "acceptForSession" } },
-      { id: "decline", label: "Deny", response: { decision: "decline" } },
-      { id: "cancel", label: "Cancel", response: { decision: "cancel" } },
-    ],
-  };
-
-  assert.equal(interactionChoiceForKey("", { name: "return" }, interaction, 1), "accept-session");
-  assert.equal(interactionChoiceForKey("2", { name: "2" }, interaction, 0), "accept-session");
-  assert.equal(interactionChoiceForKey("a", { name: "a" }, interaction, 2), "accept");
-  assert.equal(interactionChoiceForKey("s", { name: "s" }, interaction, 0), "accept-session");
-  assert.equal(interactionChoiceForKey("d", { name: "d" }, interaction, 0), "decline");
-  assert.equal(interactionChoiceForKey("c", { name: "c" }, interaction, 0), "cancel");
-  assert.equal(interactionChoiceForKey("", { name: "return" }, interaction, 99), "cancel");
-});
-
-test("paste normalization keeps text input single-line and strips bracketed paste controls", () => {
-  assert.equal(normalizePastedText("\u001b[200~第一行\r\n第二行\n\u001b[201~"), "第一行 第二行");
-  assert.equal(normalizePastedText("\uFEFFhello\u0000 world\n"), "hello world");
-});
-
-test("raw input paste detection catches terminal paste chunks without swallowing controls", () => {
-  assert.equal(shouldTreatRawInputAsPaste("第一行\r\n第二行\r\n"), true);
-  assert.equal(shouldTreatRawInputAsPaste("plain pasted sentence"), true);
-  assert.equal(shouldTreatRawInputAsPaste("\u001b[200~plain\r\npaste\u001b[201~"), true);
-  assert.equal(shouldTreatRawInputAsPaste("\r"), false);
-  assert.equal(shouldTreatRawInputAsPaste("\u0016"), false);
-  assert.equal(shouldTreatRawInputAsPaste("\u001b[A"), false);
 });
 
 test("managed tui requires explicit /start for empty resume", () => {
@@ -324,81 +284,6 @@ test("fresh managed sessions use sanitized unique run IDs", () => {
   assert.match(first, /^session-[A-Za-z0-9_.-]+$/);
   assert.notEqual(first, second);
 });
-
-test("input viewport keeps long pasted text on one rendered row with visible cursor", () => {
-  const view = inputViewport("> ", "0123456789abcdefghijklmnopqrstuvwxyz", 36, 12);
-  assert.equal(view.line.length <= 12, true);
-  assert.match(view.line, /^> /);
-  assert.equal(view.line.endsWith("z"), true);
-  assert.equal(view.cursorColumn <= 12, true);
-});
-
-test("input viewport escapes embedded newlines in fallback mode", () => {
-  const view = inputViewport("> ", "first\nsecond", 6, 24);
-  assert.equal(view.line, "> first\\nsecond");
-  assert.equal(view.cursorColumn, 10);
-});
-
-test("terminal frame diff avoids clearing unchanged full-screen TUI frames", () => {
-  const first = createTerminalFrame({
-    lines: ["header", "body", "> input"],
-    columns: 12,
-    rows: 4,
-    cursorRow: 3,
-    cursorColumn: 8,
-  });
-  const same = createTerminalFrame({
-    lines: ["header", "body", "> input"],
-    columns: 12,
-    rows: 4,
-    cursorRow: 3,
-    cursorColumn: 8,
-  });
-  const changed = createTerminalFrame({
-    lines: ["header", "body changed", "> input"],
-    columns: 12,
-    rows: 4,
-    cursorRow: 3,
-    cursorColumn: 8,
-  });
-
-  assert.match(renderFrameDiff(null, first, true), /\x1b\[2J/);
-  assert.equal(renderFrameDiff(first, same), "");
-  const patch = renderFrameDiff(first, changed);
-  assert.doesNotMatch(patch, /\x1b\[2J|\x1b\[J/);
-  assert.doesNotMatch(patch, /\x1b\[1;1H/);
-  assert.match(patch, /\x1b\[2;1H/);
-});
-
-test("terminal frame keeps ANSI resets when clipping full-width styled rows", () => {
-  const styledHeader = "\x1b[36m\x1b[7m" + " SuperCodex ".padEnd(12, " ") + "\x1b[27m\x1b[39m";
-  const frame = createTerminalFrame({
-    lines: [styledHeader, "plain"],
-    columns: 12,
-    rows: 2,
-    cursorRow: 2,
-    cursorColumn: 1,
-  });
-  const output = renderFrameDiff(null, frame, true);
-
-  assert.match(frame.lines[0] ?? "", /\x1b\[0m$/);
-  assert.match(output, /\x1b\[0m\nplain/);
-});
-
-test("terminal frame clips mixed Chinese and ASCII by display cells", () => {
-  const line = "对齐结果里有一个实际不一致： `.supercodex` 已标记交付并记录 commit/push";
-  const frame = createTerminalFrame({
-    lines: [line],
-    columns: 40,
-    rows: 1,
-    cursorRow: 1,
-    cursorColumn: 1,
-  });
-
-  assert.equal(displayCellWidth(frame.lines[0] ?? ""), 40);
-  assert.equal(frame.lines[0]?.includes("对齐结果里"), true);
-});
-
 
 test("old scheduler preferences cannot override native session navigation",async()=>{
   const project=await mkdtemp(join(tmpdir(),"supercodex-native-settings-"));

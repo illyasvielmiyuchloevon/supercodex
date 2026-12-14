@@ -10,9 +10,7 @@
     "dist/src/",
     "README.md",
     "README.zh-CN.md",
-    "LICENSE",
-    "dosc/USAGE_GUIDE.md",
-    "dosc/USAGE_GUIDE.zh-CN.md"
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"
