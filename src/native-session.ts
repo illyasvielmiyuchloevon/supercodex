@@ -15,6 +15,7 @@ import {
 } from "./settings.js";
 import type { CodexRunResult } from "./types.js";
 import { runWithAccountRouting } from "./account-router.js";
+import { nativeGoalObjective } from "./native-commands.js";
 
 
 export interface NativeSessionConfig {
@@ -23,7 +24,6 @@ export interface NativeSessionConfig {
   dryRun: boolean;
   appServerOptions: AppServerOptions;
   authManager?: CodexAuthManager | null;
-  goalMode?: boolean;
   runId?: string | null;
   sessionConsole: boolean;
   keepAlive?: boolean;
@@ -52,7 +52,6 @@ export function defaultNativeSessionConfig(project: string): NativeSessionConfig
     dryRun: false,
     appServerOptions: defaultAppServerOptions,
     authManager: null,
-    goalMode: false,
     runId: "default",
     sessionConsole: true,
   };
@@ -118,10 +117,13 @@ export class NativeSession {
     await ensureSupercodexGitignore(project);
     const pending = await this.handleQueuedControlsBeforeTurn(project, runId);
     const { session: saved } = await loadNativeSessionState(project, runId);
-    const initialPrompt = this.config.initialPrompt.trim();
     const storedThreadId = resumableThreadId(saved);
-    const prompt = pending?.trim() || (this.config.goalMode && initialPrompt ? "/goal " + initialPrompt : initialPrompt);
-    const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && initialPrompt && saved.goal_objective !== initialPrompt) ? null : storedThreadId;
+    const prompt = pending?.trim() || this.config.initialPrompt.trim();
+    const objective = nativeGoalObjective(prompt);
+    const clarify = prompt.startsWith("/clarify ");
+    // Keep the existing local thread selection behavior for explicit goals.
+    // The app-server, not this cached objective, determines native goal state.
+    const threadId = clarify || (objective !== null && saved.goal_objective !== objective) ? null : storedThreadId;
     const resumeOnly = !prompt && (Boolean(threadId) || Boolean(this.config.keepAlive));
     if (!prompt && !resumeOnly) {
       await recordProgress(project, "idle", "No saved Codex thread or pending input.");
@@ -136,8 +138,8 @@ export class NativeSession {
       result = await runWithAccountRouting(backend, {
         prompt, threadId, resume: Boolean(threadId), resumeOnly,
         reactivateGoal: resumeOnly ? "user" : undefined,
-        clarify: prompt.startsWith("/clarify "),
-        keepAlive: Boolean(this.config.keepAlive) && !prompt.startsWith("/clarify "),
+        clarify,
+        keepAlive: Boolean(this.config.keepAlive) && !clarify,
       }, async attempt => {
         const options = applySessionSettings(this.config.appServerOptions, await readSessionSettings(project, runId));
         return this.createRunner(options).run({ ...attempt, project, runId });
@@ -153,7 +155,7 @@ export class NativeSession {
       thread_id: resultThread,
       ...(sameThread ? { nativeSessionPath: saved.nativeSessionPath, title: saved.title, preview: saved.preview } : {}),
       turn_id: result.turnId ?? null,
-      goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : sameThread ? saved.goal_objective : undefined,
+      goal_objective: objective ?? (sameThread ? saved.goal_objective : undefined),
       goal_status: result.goalStatus ?? null,
       lastClassification: result.classification,
       lastEventLog: result.eventLogPath,
@@ -183,8 +185,8 @@ export class NativeSession {
     if (!pendingAuth) {
       return;
     }
-    const manager = this.config.authManager as (CodexAuthManager & { useAccount?: (name: string) => Promise<string> }) | null | undefined;
-    if (!manager?.useAccount) {
+    const manager = this.config.authManager;
+    if (!manager) {
       await recordProgress(project, "auth-switch-skipped", `Requested auth '${pendingAuth}' but no auth manager is configured.`);
       return;
     }

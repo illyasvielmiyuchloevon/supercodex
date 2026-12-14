@@ -27,7 +27,7 @@ import {
   sanitizeRunId,
 } from "./settings.js";
 import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload } from "./run-sessions.js";
-import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
+import { isLiveRuntimeStatus, loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
 import { parseSlashCommand, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
@@ -200,8 +200,7 @@ async function startLineSession(input: {
 }): Promise<number> {
   const config = {
     ...defaultNativeSessionConfig(input.project),
-    initialPrompt: input.goal ?? "",
-    goalMode: Boolean(input.goal),
+    initialPrompt: input.goal?.trim() ? "/goal " + input.goal.trim() : "",
     runId: input.runId,
     authManager: input.authManager,
     appServerOptions: { ...input.appServerOptions, streamConsole: false },
@@ -512,11 +511,7 @@ async function shouldApplyAuthImmediately(project: string, runId: string, sessio
     return false;
   }
   const runtime = await loadRuntimeRecord(project, runId);
-  return !isActiveRuntimeStatus(runtime.status);
-}
-
-function isActiveRuntimeStatus(value: unknown): boolean {
-  return value === "starting" || value === "thread-started" || value === "running";
+  return !isLiveRuntimeStatus(runtime.status);
 }
 
 function isBulkOutputMethod(method: string): boolean {

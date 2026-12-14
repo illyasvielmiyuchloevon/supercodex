@@ -20,3 +20,9 @@ export function nativeSlashCall(command:string,arg:string,cwd:string):NativeSlas
     default: return null;
   }
 }
+
+/** A goal command is a native objective, not a separate frontend execution mode. */
+export function nativeGoalObjective(prompt: string): string | null {
+  const match = prompt.trim().match(/^\/goal(?:\s+([\s\S]*))?$/);
+  return match ? (match[1] ?? "").trim() : null;
+}

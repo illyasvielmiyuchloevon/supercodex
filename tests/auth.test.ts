@@ -116,3 +116,26 @@ test("missing native config never falls back to an obsolete supervisor snapshot"
   await assert.rejects(readFile(manager.codexConfigPath()));
   assert.equal(await readFile(join(manager.root, "config.toml"), "utf8"), obsolete);
 });
+
+
+test("account records drop obsolete fields without altering saved credentials or usage-limit markers",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"supercodex-auth-state-"));
+  const manager=new CodexAuthManager({root:join(dir,"accounts"),codexHome:join(dir,"codex")});
+  await mkdir(manager.accountDir("a"),{recursive:true});
+  await mkdir(manager.accountDir("b"),{recursive:true});
+  const a=JSON.stringify({OPENAI_API_KEY:"fixture-a"});
+  const b=JSON.stringify({OPENAI_API_KEY:"fixture-b"});
+  await writeFile(manager.accountAuthPath("a"),a);
+  await writeFile(manager.accountAuthPath("b"),b);
+  const marker={observedAt:123,resetAt:null};
+  const old={accounts:["a","b","a",null,"../invalid"],active:"b",usageLimited:{a:marker,obsolete:true},authFailures:{a:9},supervisorCycle:5};
+  await writeFile(manager.statePath,JSON.stringify(old));
+  const state=await manager.loadState();
+  assert.deepEqual(state,{accounts:["a","b"],active:"b",usageLimited:{a:marker}});
+  assert.deepEqual(JSON.parse(await readFile(manager.statePath,"utf8")),old);
+  assert.deepEqual(await manager.eligibleAccounts(),["b"]);
+  await manager.saveState(state);
+  assert.deepEqual(JSON.parse(await readFile(manager.statePath,"utf8")),state);
+  assert.equal(await readFile(manager.accountAuthPath("a"),"utf8"),a);
+  assert.equal(await readFile(manager.accountAuthPath("b"),"utf8"),b);
+});

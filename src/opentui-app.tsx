@@ -37,7 +37,7 @@ import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
 import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
 import { parseSlashCommand, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
+import { isActiveRuntimeStatus, isLiveRuntimeStatus, loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
 import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
@@ -762,7 +762,7 @@ export function OpenTuiRuntime(props: {
     }));
     if(!disposed)syncParkedRows();
   };
-  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(currentSessionTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus)&&status().runtimeStatus!=="connected",goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
+  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isLiveRuntimeStatus(status().runtimeStatus):Boolean(currentSessionTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus),goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
   const launchSession=(input:Parameters<typeof startNativeSession>[0])=>{
     const owner=input.runId,source=input.transcript;
     const pending=catalog.suspend();
@@ -1477,7 +1477,7 @@ export async function handleOpenTuiCommand(input: {
   if(!parsed)return;
   const t=(source:string)=>tr(input.locale??"en",source);
   const feedback=(message:string,variant:AgentToastRecord["variant"]="success")=>input.notify?input.notify(message,variant):appendLocal(input.transcript,input.publishTranscript,message);
-  const live=Boolean(input.currentSessionTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isActiveRuntimeStatus(input.status.runtimeStatus)||input.status.runtimeStatus==="connected");
+  const live=Boolean(input.currentSessionTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&isLiveRuntimeStatus(input.status.runtimeStatus);
   const native = nativeSlashCall(parsed.command,parsed.arg,input.project);
   if(native){
     if(!live)throw Error(t("Command is not available in this session."));
@@ -1960,8 +1960,7 @@ function startNativeSession(input: {
 }): Promise<number> {
   const config = {
     ...defaultNativeSessionConfig(input.project),
-    initialPrompt: input.goal ?? "",
-    goalMode: Boolean(input.goal),
+    initialPrompt: input.goal?.trim() ? "/goal " + input.goal.trim() : "",
     runId: input.runId,
     authManager: input.authManager,
     appServerOptions: { ...input.appServerOptions, streamConsole: false },
@@ -1993,11 +1992,7 @@ function shouldApplyAuthImmediately(currentSessionTask: Promise<number> | null, 
   if (currentSessionTask) {
     return false;
   }
-  return !isActiveRuntimeStatus(status.runtimeStatus);
-}
-
-function isActiveRuntimeStatus(value: unknown): boolean {
-  return value === "starting" || value === "thread-started" || value === "running";
+  return !isLiveRuntimeStatus(status.runtimeStatus);
 }
 
 function activityStatus(status: JsonObject, sessionActive: boolean): { label: string; kind: "running" | "starting" | "idle" | "error"; running: boolean } {

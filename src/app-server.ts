@@ -22,6 +22,7 @@ import { patchSessionSettings, readSessionSettings, type SessionSettings } from 
 import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, ReasoningEffort } from "./types.js";
 import { saveRuntimeRecord } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
+import { nativeGoalObjective } from "./native-commands.js";
 import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
 import { loadNativeModels, saveNativeModels, type NativeModel } from "./native-models.js";
 import { catalogScope, writeCatalogCache } from "./model-catalog.js";
@@ -513,7 +514,7 @@ export class AppServerRunner {
       while (true) {
         goalStatus = undefined;
         let completion: JsonObject;
-        let goalObjective = parseGoalObjectiveFromPrompt(current.prompt.trim());
+        let goalObjective = nativeGoalObjective(current.prompt);
         if (current.resumeOnly) {
           const savedGoal = await findNativeGoal(client, activeThreadId);
           goalObjective = savedGoal?.objective ?? null;
@@ -1135,14 +1136,6 @@ function extractCodexErrorCodeDeep(value: unknown, seen: Set<object>): string | 
     }
   }
   return null;
-}
-
-function parseGoalObjectiveFromPrompt(prompt: string): string | null {
-  const match = prompt.match(/^\/goal(?:\s+([\s\S]*))?$/);
-  if (!match) {
-    return null;
-  }
-  return (match[1] ?? "").trim();
 }
 
 function detectUsageLimitDuringCompaction(stderrText: string): string | null {
