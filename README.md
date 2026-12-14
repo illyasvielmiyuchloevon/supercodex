@@ -13,6 +13,14 @@ supercodex
 
 For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requires the installed CLI to expose `thread/goal/get` and `thread/goal/set`; unsupported versions fail explicitly.
 
+## Workbench layout
+
+- The header shows native connection/activity, session and working directory. The conversation retains canonical transcript lines, with role-based styling and compact output spacing.
+- The right details pane groups session, model/account, permissions and diagnostics. Goal, subagents and plan display only observed native protocol data.
+- Below 72 columns or 23 rows the pane hides automatically. Press **F2** or click the footer details hint to toggle it (minimum 58 columns and 18 rows). An explicit choice is kept for the current TUI.
+- The composer distinguishes ordinary messages, active-turn steering and pending native requests. Enter submits, Shift/Alt/Ctrl+Enter or Ctrl+J inserts a newline, Esc requests stop, and / opens commands. Existing Ctrl+P/N history, Ctrl+S/R stash and Ctrl+C selection-copy remain available.
+- Pickers expose a focus marker, keyboard hints and terminal-cell-aware layout. Existing theme and permission settings remain compatible.
+
 ## Managed OpenTUI
 
 | Command | Behavior |
