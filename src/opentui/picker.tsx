@@ -1,4 +1,4 @@
-import { displayCellWidth, padRightCells, shortenByCellWidth } from "../display-width.js";
+import { displayCellWidth, padRightCells, shortenByCellWidth, wrapLinesByCellWidth } from "../display-width.js";
 import { tr } from "../tui-i18n.js";
 import { useTuiLocale } from "./i18n-context.js";
 import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core";
@@ -60,14 +60,23 @@ export function PickerOverlay(props: {
   onClose?: () => void;
   formatOption?: (option: AgentPickerOption, index: number, width: number, current: boolean) => string;
 }) {
-  let scroll: ScrollBoxRenderable | undefined;
+  const [scrollRef,setScrollRef]=createSignal<ScrollBoxRenderable>();
   const dimensions = useTerminalDimensions();
   const [positionTick, setPositionTick] = createSignal(0);
   const [mouseActive, setMouseActive] = createSignal(false);
   const locale=useTuiLocale();
-  const rowMode=()=>pickerRowMode(props.picker.options,dimensions().width-9,dimensions().height,Boolean(props.picker.searchable));
+  const geometry=()=>{
+    positionTick();
+    const placement=props.picker.placement??"bottom";
+    const parent=props.anchor?.parent;
+    return {anchor:placement==="anchor"&&props.anchor&&!props.anchor.isDestroyed?pickerAnchorFrame(props.anchor):undefined,
+      parent:parent?{x:parent.x,y:parent.y,width:parent.width}:undefined,terminal:dimensions(),minWidth:props.picker.minWidth,placement};
+  };
+  const baseWidth=createMemo(()=>pickerOverlayLayout({...geometry(),itemCount:1}).rowWidth);
+  const rowMode=()=>pickerRowMode(props.picker.options,baseWidth(),dimensions().height,Boolean(props.picker.searchable&&!props.picker.commandColumns));
   const optionHeight=()=>rowMode()==="stacked"?2:1;
-  const syntaxHeight=()=>props.picker.commandColumns?1:0;
+  const syntaxHeight=()=>props.picker.commandColumns?(baseWidth()<64?2:1):0;
+  const showPreview=()=>Boolean(props.picker.searchable&&!props.picker.commandColumns);
 
   createEffect(() => {
     if (props.picker.placement !== "anchor" || !props.anchor) return;
@@ -83,31 +92,24 @@ export function PickerOverlay(props: {
     onCleanup(() => clearInterval(interval));
   });
 
-  const layout = createMemo(() => {
-    positionTick();
-    const placement = props.picker.placement ?? "bottom";
-    const parent = props.anchor?.parent;
-    return pickerOverlayLayout({
-      anchor: placement === "anchor" && props.anchor && !props.anchor.isDestroyed ? pickerAnchorFrame(props.anchor) : undefined,
-      parent: parent ? { x: parent.x, y: parent.y, width: parent.width } : undefined,
-      terminal: dimensions(),
-      itemCount: props.picker.options.length*optionHeight(),
-      maxRows: (props.picker.maxRows??10)*optionHeight(),
-      minWidth: props.picker.minWidth,
-      placement,
-      chromeRows: 4 + (props.picker.subtitle ? 1 : 0) + (props.picker.searchable ? 4 : 0) + syntaxHeight(),
-    });
-  });
+  const layout = createMemo(() => pickerOverlayLayout({
+    ...geometry(),
+    itemCount:props.picker.options.length*optionHeight(),
+    maxRows:(props.picker.maxRows??10)*optionHeight(),
+    chromeRows:4+(props.picker.subtitle?1:0)+(props.picker.searchable?1:0)+(showPreview()?3:0)+syntaxHeight(),
+  }));
 
   createEffect(() => {
-    if (!scroll || scroll.isDestroyed) return;
     const selected = clamp(props.selection, 0, Math.max(0, props.picker.options.length - 1));
+    const scroll=scrollRef();
+    const viewport=layout().height;
+    if (!scroll || scroll.isDestroyed) return;
     const row=selected*optionHeight();
     if (row < scroll.scrollTop) {
       scroll.scrollTo(row);
       return;
     }
-    const viewportHeight = Math.max(1, scroll.height || layout().height);
+    const viewportHeight = Math.max(1, scroll.height || viewport);
     if (row+optionHeight() > scroll.scrollTop + viewportHeight) {
       scroll.scrollTo(row - viewportHeight + optionHeight());
     }
@@ -215,9 +217,7 @@ export function PickerOverlay(props: {
           fallback={optionRows()}
         >
           <scrollbox
-            ref={(ref: ScrollBoxRenderable) => {
-              scroll = ref;
-            }}
+            ref={(ref: ScrollBoxRenderable) => setScrollRef(ref)}
             height={layout().height}
             backgroundColor={props.theme.panel}
             verticalScrollbarOptions={{
@@ -232,7 +232,7 @@ export function PickerOverlay(props: {
           </scrollbox>
         </Show>
       </Show>
-      <Show when={props.picker.searchable && props.picker.options[props.selection]}>
+      <Show when={showPreview() && props.picker.options[props.selection]}>
         <box height={3} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
           <text fg={props.theme.primary} wrapMode="none"><b>{tr(locale(),"SELECTED")}</b></text>
           <text fg={props.theme.text} wrapMode="none">{truncateAscii(props.picker.options[props.selection]?.preview??props.picker.options[props.selection]?.label??"",layout().rowWidth)}</text>
@@ -240,8 +240,10 @@ export function PickerOverlay(props: {
         </box>
       </Show>
       <Show when={props.picker.commandColumns}>
-        <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
-          <text fg={props.theme.text} wrapMode="none">{truncateAscii(tr(locale(),"Usage")+": "+(props.picker.options[props.selection]?.syntax??""),layout().rowWidth)}</text>
+        <box height={syntaxHeight()} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
+          <For each={wrapLinesByCellWidth([tr(locale(),"Usage")+": "+(props.picker.options[props.selection]?.syntax??"")],Math.max(2,layout().rowWidth)).slice(0,syntaxHeight())}>
+            {line=><text fg={props.theme.text} wrapMode="none">{line}</text>}
+          </For>
         </box>
       </Show>
       <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
@@ -352,7 +354,7 @@ function finiteFloor(value: number, fallback: number): number {
 export function pickerLabelWidth(options:readonly AgentPickerOption[],width:number):number{
   const max=options.reduce((n,o)=>Math.max(n,displayCellWidth(o.label)),0);
   if(!options.some(o=>o.description||o.footer))return Math.max(1,width);
-  return Math.max(1,Math.min(max,Math.floor(width*0.47),Math.max(1,width-18)));
+  return Math.max(1,Math.min(max,Math.floor(width*0.47),Math.max(1,width-16)));
 }
 export function pickerRowMode(options:readonly AgentPickerOption[],width:number,height:number,searchable=false):"columns"|"stacked"{
   const hasDetails=options.some(o=>o.description||o.footer);

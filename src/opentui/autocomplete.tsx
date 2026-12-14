@@ -4,7 +4,7 @@ import { useTuiLocale } from "./i18n-context.js";
 import { tr } from "../tui-i18n.js";
 import type { SlashCommandSuggestion } from "../tui-commands.js";
 import type { AgentTuiTheme } from "./theme";
-import { PickerOverlay, pickerOverlayLayout, truncateAscii, type PickerFrame, type PickerLayout } from "./picker";
+import { PickerOverlay, pickerOverlayLayout, truncateAscii, alignedPickerRow, type PickerFrame, type PickerLayout } from "./picker";
 
 export type AutocompleteFrame = PickerFrame;
 export type AutocompleteLayout = PickerLayout;
@@ -70,6 +70,6 @@ export function autocompleteOverlayLayout(input: {
 }
 
 export function formatSuggestionRow(input: Pick<SlashCommandSuggestion, "usage" | "description">, width: number): string {
-  const text = input.description ? `${input.usage}  ${input.description}` : input.usage;
-  return truncateAscii(text, Math.max(1, Math.floor(width)));
+  const label=input.usage.split(" ")[0]??input.usage;
+  return alignedPickerRow({id:label,label,description:input.description},Math.max(1,Math.min(20,Math.floor(width*0.44))),Math.max(1,Math.floor(width)));
 }

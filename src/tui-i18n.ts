@@ -23,6 +23,7 @@ export const languageNames: Record<TuiLanguage,string> = {"en":"English","zh-CN"
 type Pair = readonly [zh:string,ja:string];
 const ui: Readonly<Record<string,Pair>> = {
   "FILE":["文件","ファイル"],"unchanged lines hidden":["行未修改内容已隐藏","行の未変更部分を非表示"],"end code":["代码结束","コード終了"],"code":["代码","コード"],"SOURCE":["源码","ソース"],
+  "Type filter · ↑↓ Select · Enter insert · Esc close":["输入筛选 · ↑↓ 选择 · Enter 插入 · Esc 关闭","絞り込み · ↑↓ 選択 · Enter 挿入 · Esc 閉じる"],
   "Ready":["就绪","準備完了"],"Connected":["已连接","接続済み"],"Connecting":["连接中","接続中"],"Running":["运行中","実行中"],"Error":["错误","エラー"],"Waiting for input":["等待输入","入力待ち"],"attach":["附加","接続"],
   "Help":["帮助","ヘルプ"],"Keyboard shortcuts":["快捷键","キーボードショートカット"],"Close":["关闭","閉じる"],"Cancel":["取消","キャンセル"],"Reset":["重置","リセット"],"UI Error":["界面错误","UI エラー"],
   "Details":["详情","詳細"],"Raw/cards":["原始记录／卡片","ログ／カード"],"Fold tools":["折叠工具","ツールを折りたたむ"],"Sessions":["会话","セッション"],"Agents":["代理","エージェント"],"Activity":["活动","アクティビティ"],"Send":["发送","送信"],"New line":["换行","改行"],"Stop/close":["停止／关闭","停止／閉じる"],"Scroll":["滚动","スクロール"],"Copy":["复制","コピー"],"History":["历史","履歴"],"Commands":["命令","コマンド"],

@@ -32,7 +32,7 @@ import {
 } from "./settings.js";
 import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
 import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload, type RunSessionSummary } from "./run-sessions.js";
-import { canonicalSlashCommandName, slashHelpText, type SlashCommandSuggestion } from "./tui-commands.js";
+import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
@@ -139,7 +139,9 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     // Two shortcut pairs on wide dialogs, one left-aligned pair on narrow dialogs.
     const column=Math.max(...lines.map(displayCellWidth))+3;
     const pairs=Array.from({length:Math.ceil(lines.length/2)},(_,i)=>padRightCells(lines[i*2]??"",column)+(lines[i*2+1]??""));
-    return {id:"workspace-help",title:t("Keyboard shortcuts"),kind:"info",size:"large",body:pairs.join("\n"),actions:[{id:"close",label:t("Close"),variant:"primary"}]};
+    const bodyWidth=Math.min(88,dimensions().width-4)-6;
+    const body=(column+Math.max(...lines.map(displayCellWidth))<=bodyWidth?pairs:lines).join("\n");
+    return {id:"workspace-help",title:t("Keyboard shortcuts"),kind:"info",size:"large",body,actions:[{id:"close",label:t("Close"),variant:"primary"}]};
   });
   const dialogs = createMemo(() => currentInteraction() ? (props.dialogs??[]) : helpOpen() ? [...(props.dialogs??[]),helpDialog()] : (props.dialogs??[]));
   const toggleHelp=()=>{if(!currentInteraction()&&!props.picker&&!props.dialogs?.length&&!inspectorOpen()&&dimensions().width>=42&&dimensions().height>=18)setHelpOpen(v=>!v);};
@@ -1499,6 +1501,7 @@ function OpenTuiRuntime(props: {
   const [status, setStatus] = createSignal<JsonObject>({});
   const [tuiConfig, setTuiConfig] = createSignal<AgentTuiConfig>(props.initialTuiConfig??{});
   const [selectedLanguage,setSelectedLanguage]=createSignal<TuiLanguage|undefined>();
+  let promptInput:TextareaRenderable|undefined;
   const locale=()=>selectedLanguage()?resolveTuiLocale(selectedLanguage()!):tuiConfig().locale??"en";
   const t=(source:string)=>tr(locale(),source);
   const [interactions, setInteractions] = createSignal<InteractionRecord[]>([]);
@@ -1926,6 +1929,11 @@ function OpenTuiRuntime(props: {
       return;
     }
     if(current.id==="tui-language") { await changeLanguage(optionId); return; }
+    if(current.id==="command-help") {
+      const command=slashCommandSuggestions("/",1,locale()).find(s=>s.name===optionId);
+      if(command&&promptInput&&!promptInput.isDestroyed)await chooseCommand(command,promptInput,false);
+      return;
+    }
     if (current.id === "resume-sessions") {
       await resumeSavedRun(optionId);
       return;
@@ -1969,6 +1977,9 @@ function OpenTuiRuntime(props: {
   };
   const submitCommand = async (commandLine: string) => {
     const parsed=parseSlashCommand(commandLine);
+    if(parsed.command==="help"||parsed.command===""){
+      openPicker(commandHelpPicker(locale()));return;
+    }
     if(parsed.command==="language"){
       if(!parsed.arg){openPicker(languagePicker(selectedLanguage()??tuiConfig().language??"auto"));return;}
       await changeLanguage(parsed.arg);
@@ -2029,6 +2040,7 @@ function OpenTuiRuntime(props: {
       transcript={transcriptLines()}
       messages={transcriptMessages()}
       tuiConfig={tuiConfig()}
+      promptInputReady={input=>{promptInput=input;}}
       status={status()}
       interactions={presentedInteractions()}
       dialogs={dialogs()}
@@ -2341,6 +2353,13 @@ function summarizeOpenTuiInteraction(interaction: InteractionRecord): JsonObject
   };
 }
 
+function commandHelpPicker(locale:TuiLocale):AgentPickerRecord{
+  const commands=slashCommandSuggestions("/",1,locale);
+  const english=slashCommandSuggestions("/");
+  return {id:"command-help",title:"Slash commands",searchable:true,commandColumns:true,
+    options:commands.map(c=>({id:c.name,label:"/"+c.name,syntax:c.usage,description:c.description,searchText:[c.usage,...(c.aliases??[]),english.find(e=>e.name===c.name)?.description??""].join(" ")})),
+    placement:"bottom",minWidth:64,maxRows:14,footerText:"Type filter · ↑↓ Select · Enter insert · Esc close"};
+}
 function languagePicker(current:TuiLanguage):AgentPickerRecord{
   return {id:"tui-language",title:"Language",subtitle:"Select interface language",currentId:current,
     options:tuiLanguages.map(id=>({id,label:languageNames[id],description:id==="auto"?"Follow system language":id})),

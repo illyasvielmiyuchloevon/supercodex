@@ -1,3 +1,4 @@
+import { displayCellWidth, shortenByCellWidth, wrapLinesByCellWidth } from "../display-width.js";
 import { RGBA } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { For, Show } from "solid-js";
@@ -19,9 +20,12 @@ export function DialogHost(props: {
   const dialogWidth = () => {
     const dialog = current();
     const requested = dialog?.size === "xlarge" ? 116 : dialog?.size === "large" ? 88 : 60;
-    return Math.max(32, Math.min(requested, dimensions().width - 4));
+    return Math.max(12, Math.min(requested, dimensions().width - 4));
   };
 
+  const bodyLines=()=>wrapLinesByCellWidth((current()?.body??"").split(/\r?\n/),Math.max(2,dialogWidth()-6));
+  const bodyHeight=()=>Math.max(1,Math.min(bodyLines().length,dimensions().height-8));
+  const dialogTop=()=>Math.max(0,Math.floor((dimensions().height-bodyHeight()-7)/2));
   return (
     <Show when={current()}>
       {(dialog) => (
@@ -32,7 +36,7 @@ export function DialogHost(props: {
           left={0}
           width={dimensions().width}
           height={dimensions().height}
-          paddingTop={Math.max(1, Math.floor(dimensions().height / 4))}
+          paddingTop={dialogTop()}
           alignItems="center"
           backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
           onMouseUp={() => props.onClose?.(dialog())}
@@ -51,16 +55,18 @@ export function DialogHost(props: {
           >
             <box flexDirection="row" justifyContent="space-between" height={1}>
               <text fg={dialogBorder(dialog().kind, props.theme)} wrapMode="none">
-                {dialog().title}
+                {shortenByCellWidth(dialog().title,Math.max(1,dialogWidth()-12))}
               </text>
               <text fg={props.theme.muted} wrapMode="none" onMouseUp={() => props.onClose?.(dialog())}>
                 esc
               </text>
             </box>
             <box paddingTop={1} paddingBottom={1}>
-              <text fg={props.theme.text} wrapMode="word">
-                {dialog().body}
-              </text>
+              <Show when={bodyLines().length>bodyHeight()} fallback={
+                <For each={bodyLines()}>{line=><text fg={props.theme.text} wrapMode="none">{line||" "}</text>}</For>
+              }>
+                <scrollbox height={bodyHeight()}><For each={bodyLines()}>{line=><text fg={props.theme.text} wrapMode="none">{line||" "}</text>}</For></scrollbox>
+              </Show>
             </box>
             <box flexDirection="row" justifyContent="flex-end" gap={1}>
               <For each={dialogActions(dialog())}>

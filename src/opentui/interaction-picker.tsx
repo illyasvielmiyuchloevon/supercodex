@@ -1,3 +1,4 @@
+import { useTuiLocale } from "./i18n-context.js";
 import type { InteractionRecord } from "../interactions.js";
 import { interactionPickerRecord } from "./interaction-picker-record.js";
 import type { AgentTuiTheme } from "./theme";
@@ -12,7 +13,8 @@ export function InteractionChoicePicker(props: {
   onSelect?: (index: number) => void;
   onChoose?: (choiceId: string) => void | Promise<void>;
 }) {
-  const record = () => interactionPickerRecord(props.interaction);
+  const locale=useTuiLocale();
+  const record = () => interactionPickerRecord(props.interaction,locale());
   return (
     <PickerOverlay
       picker={record()}
