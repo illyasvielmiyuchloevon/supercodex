@@ -48,6 +48,7 @@ export class TuiMessageProjection {
   private lastCommandId: string | null = null;
   private lastFileChangeId: string | null = null;
   private readonly outputCounters = new Map<string, { chars: number; lines: number; kind: "command" | "file" }>();
+  private previewChars = 0;
 
   constructor(options: { maxMessages?: number } = {}) {
     this.maxMessages = Math.max(100, Math.floor(options.maxMessages ?? 20_000));
@@ -62,6 +63,7 @@ export class TuiMessageProjection {
     this.lastCommandId = null;
     this.lastFileChangeId = null;
     this.outputCounters.clear();
+    this.previewChars = 0;
   }
 
   snapshot(): TuiMessageProjectionSnapshot {
@@ -136,6 +138,14 @@ export class TuiMessageProjection {
     }
     if(method==="thread/goal/updated" || method==="thread/goal/cleared" || method==="turn/plan/updated") {
       this.appendSystem("codex "+method,compactJson(params),params);
+      return;
+    }
+    if (method === "turn/diff/updated" && typeof params.diff === "string") {
+      const id = this.normalizeId("native-diff-" + String(params.turnId ?? "current"));
+      const item = this.byId.get(id) ?? this.createMessage(id, "file", "Native turn diff");
+      item.metadata = {...params, diff: params.diff};
+      item.status = "updated";
+      if (!item.parts.length) this.appendPart(item, "status", "Native turn diff · expand to inspect");
       return;
     }
     if (method === "thread/compacted") {
@@ -262,6 +272,16 @@ export class TuiMessageProjection {
     counter.kind = kind;
     this.outputCounters.set(message.id, counter);
     this.upsertStatus(message, compactOutputStatus(counter), "output-summary");
+    if (kind === "command") {
+      const existing = message.parts.find(part=>part.type === "command-output" && part.status === "preview");
+      const limit = Math.min(16000 - (existing?.text.length ?? 0), 512000 - this.previewChars);
+      if (limit > 0) {
+        const preview = delta.slice(0,limit);
+        if (existing) existing.text += preview;
+        else this.appendPart(message,"command-output",preview,{status:"preview"});
+        this.previewChars += preview.length;
+      }
+    }
   }
 
   private appendSystem(title: string, text: string, metadata?: JsonObject): void {
@@ -275,8 +295,8 @@ export class TuiMessageProjection {
   }
 
   private upsertStatus(message: TuiMessage, text: string, status: string): void {
-    const last = message.parts.at(-1);
-    if (last?.type === "status" && last.status === status) {
+    const last = message.parts.find(part=>part.type === "status" && part.status === status);
+    if (last) {
       last.text = text;
       return;
     }
@@ -286,7 +306,10 @@ export class TuiMessageProjection {
   private ensureItemMessage(item: JsonObject, role: TuiMessageRole, title: string): TuiMessage {
     const id = typeof item.id === "string" ? item.id : `${role}-${this.sequence + 1}`;
     const existing = this.byId.get(id);
-    if (existing) return existing;
+    if (existing) {
+      existing.metadata = {...existing.metadata, ...item};
+      return existing;
+    }
     const message = this.createMessage(id, role, title);
     message.metadata = item;
     return message;
@@ -381,6 +404,8 @@ export class TuiMessageProjection {
     const removed = this.messages.splice(0, overflow);
     for (const message of removed) {
       this.byId.delete(message.id);
+      this.outputCounters.delete(message.id);
+      this.previewChars -= message.parts.filter(p=>p.type==="command-output"&&p.status==="preview").reduce((sum,p)=>sum+p.text.length,0);
     }
     this.truncatedMessages += overflow;
   }
@@ -484,7 +509,7 @@ function countVisibleLines(text: string): number {
 
 function compactOutputStatus(counter: { chars: number; lines: number; kind: "command" | "file" }): string {
   const label = counter.kind === "command" ? "output" : "file output";
-  return `${label} hidden (${counter.lines} line${counter.lines === 1 ? "" : "s"}, ${counter.chars} chars; see Codex logs for full text)`;
+  return `${label} hidden (${counter.lines} line${counter.lines === 1 ? "" : "s"}, ${counter.chars} chars; expand for bounded preview, see Codex logs for full text)`;
 }
 
 function cloneMessage(message: TuiMessage): TuiMessage {
