@@ -54,7 +54,7 @@ export function isInteractionRequest(message: JsonObject): boolean {
   return (typeof message.id === "number" || typeof message.id === "string") && typeof message.method === "string" && interactionMethods.has(message.method);
 }
 
-export function interactionsRoot(project: string, runId?: string | null): string {
+function interactionsRoot(project: string, runId?: string | null): string {
   return join(supercodexDataRoot(project, runId), "interactions");
 }
 

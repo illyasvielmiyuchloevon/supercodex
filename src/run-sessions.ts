@@ -7,7 +7,7 @@ import { copySessionPreferences, defaultRunId, sanitizeRunId, supercodexDataRoot
 import type { JsonObject } from "./types.js";
 import { loadNativeSessionState, saveSessionRecord, sessionRecordPath, runtimeRecordPath } from "./workspace.js";
 
-export type RunSessionSource = "supercodex" | "codex";
+type RunSessionSource = "supercodex" | "codex";
 
 export interface RunSessionSummary {
   runId: string;
@@ -28,7 +28,7 @@ export interface RunSessionSummary {
   name?: string | null;
 }
 
-export interface RunSessionsPayload {
+interface RunSessionsPayload {
   count: number;
   resumableCount: number;
   sessions: RunSessionSummary[];
@@ -188,7 +188,7 @@ export function formatRunSessions(sessions: RunSessionSummary[], maxRows = 12): 
   return lines.join("\n");
 }
 
-export function formatRunSession(session: RunSessionSummary): string {
+function formatRunSession(session: RunSessionSummary): string {
   const thread = session.threadId ? `thread ${shortId(session.threadId)}` : "no saved thread";
   const status = session.classification ?? session.status ?? "unknown";
   const updated = session.updatedAt ?? (session.mtimeMs > 0 ? new Date(session.mtimeMs).toISOString() : "unknown time");
@@ -301,7 +301,7 @@ async function readCodexSessionForProject(project: string, filePath: string): Pr
   };
 }
 
-export function sessionPreview(value: string | null | undefined): string | null {
+function sessionPreview(value: string | null | undefined): string | null {
   if (!value?.trim()) return null;
   return value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240) || null;
 }

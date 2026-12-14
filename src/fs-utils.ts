@@ -130,15 +130,6 @@ function normalizeLockPath(path: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-export async function writeTextIfMissing(path: string, content: string): Promise<boolean> {
-  if (await pathExists(path)) {
-    return false;
-  }
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content, "utf8");
-  return true;
-}
-
 export async function appendLog(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await appendFile(path, content, "utf8");
@@ -159,25 +150,5 @@ export async function appendLogBestEffort(path: string, content: string, fallbac
     } catch {
       // Logging must never block recovery.
     }
-  }
-}
-
-export async function ensureDir(path: string): Promise<boolean> {
-  if (await pathExists(path)) {
-    return false;
-  }
-  await mkdir(path, { recursive: true });
-  return true;
-}
-
-export async function removeIfExists(path: string): Promise<boolean> {
-  try {
-    await rm(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
-    }
-    throw error;
   }
 }

@@ -5,9 +5,9 @@ import { listJsonFiles, nowIso, pathExists, readJson, writeJsonAtomic } from "./
 import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 
-export type ControlAction = "interrupt" | "pause" | "resume" | "steer" | "rpc" | "close_session";
+type ControlAction = "interrupt" | "pause" | "resume" | "steer" | "rpc" | "close_session";
 const nativeActions = new Set<ControlAction>(["interrupt", "pause", "resume", "steer", "rpc", "close_session"]);
-export type ControlStatus = "handled" | "observed" | "pending";
+type ControlStatus = "handled" | "observed" | "pending";
 
 export interface ControlRequest extends JsonObject {
   id: string;
@@ -21,7 +21,7 @@ export interface ControlRequest extends JsonObject {
   handledAt: string | null;
 }
 
-export function controlQueueRoot(project: string, runId?: string | null): string {
+function controlQueueRoot(project: string, runId?: string | null): string {
   return join(supercodexDataRoot(project, runId), "control");
 }
 
@@ -90,7 +90,7 @@ export async function readControl(project: string, runId?: string | null): Promi
   };
 }
 
-export type QueuedControl = ControlRequest & { path: string };
+type QueuedControl = ControlRequest & { path: string };
 
 export async function readPendingControls(project: string, runId?: string | null): Promise<QueuedControl[]> {
   const pendingDir = controlPendingDir(project, runId);

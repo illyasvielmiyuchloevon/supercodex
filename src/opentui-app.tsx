@@ -878,28 +878,20 @@ export function OpenTuiRuntime(props: {
         kind !== "history" ? source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)}) : Promise.resolve(false),
       readNativeSessionInfo(props.project,run,session.thread_id??runtime.thread_id),
     ]);
-    if (!stillCurrent()) {
-      if (logChanged && !disposed && source === transcript) publishTranscript();
-      return;
-    }
-    let transcriptChanged = logChanged;
+    if (logChanged && !disposed && source === transcript) publishTranscript();
+    if (!stillCurrent()) return;
+    let transcriptChanged = false;
     if(!catalog.currentScope()||observedAccount!==account){
       const changed=observedAccount!==undefined&&observedAccount!==account;
       observedAccount=account;await catalog.syncScope();
       if(changed&&!owned&&props.mode==="managed")discoverCatalog(true);
     }
-    if (!stillCurrent()) {
-      if (logChanged && !disposed && source === transcript) publishTranscript();
-      return;
-    }
+    if (!stillCurrent()) return;
     if(owned){
       if(modelRecord&&modelRecord.scope!==catalog.currentScope()?.key)await catalog.syncScope();
       catalog.observe(modelRecord);
     }
-    if (!stillCurrent()) {
-      if (logChanged && !disposed && source === transcript) publishTranscript();
-      return;
-    }
+    if (!stillCurrent()) return;
     setInteractions(pending);
     for (const question of pending) {
       if (question.method === "item/tool/requestUserInput" && !question.choices.length && !shownQuestions.has(question.id)) {

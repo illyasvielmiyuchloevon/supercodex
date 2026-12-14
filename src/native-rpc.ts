@@ -22,7 +22,7 @@ export function validateNativeRpc(method: string, params?: unknown): { method: s
   if (!params || typeof params !== "object" || Array.isArray(params)) throw new Error("RPC params must be a JSON object.");
   return { method, params: params as JsonObject };
 }
-export interface NativeRpcResult {
+interface NativeRpcResult {
   id: string;
   method: string;
   result?: unknown;
