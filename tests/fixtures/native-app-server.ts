@@ -1,3 +1,4 @@
+import {appendFileSync} from "node:fs";
 import {createInterface} from "node:readline";
 type Obj=Record<string,unknown>;
 const input=createInterface({input:process.stdin});
@@ -20,6 +21,11 @@ function finishTurn(turn:Obj){
 }
 input.on("line",line=>{
   const m=JSON.parse(line) as Obj;
+  const catalogIndex=process.argv.indexOf("--catalog-only");
+  if(catalogIndex>=0){
+    appendFileSync(process.argv[catalogIndex+1]!,String(m.method)+"\n","utf8");
+    if(!["initialize","initialized","model/list"].includes(String(m.method))){emit({id:m.id,error:{code:-32601,message:"metadata-only fixture forbids execution"}});return;}
+  }
   const p=(m.params??{}) as Obj;
   if(m.id==="questions"&&m.result){
     const answers=(m.result as Obj).answers as Obj;

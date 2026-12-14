@@ -1,3 +1,4 @@
+import { smokeOperateNativeWorkspace } from "../src/opentui-app";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
 import { slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
@@ -251,10 +252,10 @@ describe("OpenTUI frontend", () => {
     expect(result.input).toBe("");
   });
 
-  test("routes /start to active saved-run startup, not passive resume selection", async () => {
+  test("routes /start to passive history opening, never execution", async () => {
     const result = await smokeRouteOpenTuiStartCommand();
-    expect(result.started).toEqual(["saved-run"]);
-    expect(result.resumed).toEqual([]);
+    expect(result.started).toEqual([]);
+    expect(result.resumed).toEqual(["saved-run"]);
     expect(result.fresh).toEqual([]);
   });
 
@@ -461,3 +462,18 @@ test("locale changes re-render a live picker while preserving original option ID
   expect(result.ja).toContain("F1 ヘルプ");
   expect(result.choice).toBe("zh-CN");
 });
+
+
+test("production workspace opens settings on home and only executes an explicitly submitted history continuation",async()=>{
+  const result=await smokeOperateNativeWorkspace();
+  expect(result.home).toContain("New session");
+  expect(result.model).toContain("gpt-5.4-mini");
+  expect(result.changed).toContain("Model set for next turn: gpt-5.4-mini");
+  expect(result.history).toContain("Saved conversation content");
+  expect(result.newHome).toContain("New session");
+  expect(result.menus).toHaveLength(7);
+  expect(result.launches).toBe(1);
+  expect(result.continuedThread).toBe("saved-native-thread");
+  expect(result.oldPending).toBe(1);
+  expect(result.newPending).toEqual(["Continue explicitly"]);
+},30000);

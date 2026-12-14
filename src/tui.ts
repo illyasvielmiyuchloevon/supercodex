@@ -173,6 +173,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
         if (resumeRequest !== null) {
           const selector = resumeRequest.trim();
           if (selector === "current" || selector === "--current") {
+            if(!supervisorPromise){console.log("No live native session. Send a message to continue.");continue;}
             await requestResume(project,activeRunId);
             console.log("[supercodex] Native goal resume requested.");
             continue;

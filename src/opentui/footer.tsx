@@ -17,7 +17,7 @@ export function compactSessionFields(status:JsonObject,locale:TuiLocale="en"):{i
   const t=(source:string)=>tr(locale,source);
   const warnings=[sandbox==="danger-full-access"?t("Full access"):"",approval==="never"?t("No approval"):""].filter(Boolean);
   const permission=warnings.length?"":sandbox==="read-only"?t("Read only"):sandbox==="workspace-write"?t("Workspace"):"";
-  return {items:[known(settings.model??effective.model??status.catalogDefault),t(known(settings.reasoningEffort??effective.reasoningEffort)),known(status.activeAuth),permission].filter(Boolean),warning:warnings.join(" · ")};
+  return {items:[known(settings.model??effective.model??status.catalogDefault),t(known(settings.reasoningEffort??effective.reasoningEffort??status.catalogDefaultEffort)),known(status.activeAuth),permission].filter(Boolean),warning:warnings.join(" · ")};
 }
 
 type Control={command:string;label:string;warning?:boolean};
@@ -27,7 +27,7 @@ export function composerControls(status:JsonObject,locale:TuiLocale):Control[]{
   const t=(s:string)=>tr(locale,s);
   const fields=compactSessionFields(status,locale);
   const model=known(settings.model??effective.model??status.catalogDefault)||t("Model");
-  const effort=t(known(settings.reasoningEffort??effective.reasoningEffort))||t("Reasoning");
+  const effort=t(known(settings.reasoningEffort??effective.reasoningEffort??status.catalogDefaultEffort))||t("Reasoning");
   const account=known(status.activeAuth)||t("Account");
   const permission=fields.warning|| (known(settings.sandbox??effective.sandbox)==="read-only"?t("Read only"):known(settings.sandbox??effective.sandbox)==="workspace-write"?t("Workspace"):t("Permissions"));
   return [{command:"/model",label:model},{command:"/reasoning",label:effort},{command:"/permissions",label:permission,warning:!!fields.warning},{command:"/auth",label:account},{command:"/settings",label:t("Settings")}];

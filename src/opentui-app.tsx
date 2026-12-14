@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCliRenderer, type CliRendererConfig, type KeyEvent, type TextareaRenderable } from "@opentui/core";
@@ -6,7 +8,7 @@ import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } f
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, queryNativeModelCatalog, type AppServerOptions } from "./app-server.js";
-import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession } from "./control.js";
+import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModels, type NativeModel } from "./native-models.js";
 import { nativeSlashCall } from "./native-commands.js";
@@ -15,6 +17,7 @@ import { questionView, questionStep, advanceQuestion, nativeQuestions, type Ques
 import { recentNativeEvents } from "./native-events.js";
 import {
   answerInteraction,
+  captureInteractionRequest,
   chooseInteraction,
   readPendingInteractions,
   type InteractionRecord,
@@ -36,7 +39,7 @@ import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
 import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload, type RunSessionSummary } from "./run-sessions.js";
 import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { loadNativeSessionState, loadSupervisorRuntime, saveSupervisorSession } from "./workspace.js";
+import { loadNativeSessionState, loadSupervisorRuntime, saveSupervisorSession, saveSupervisorRuntime } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
 import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
@@ -869,7 +872,7 @@ export async function smokeRenderOpenTuiSecondaryCommandPicker(): Promise<string
       tuiConfig={{ theme: "opencode", themeMode: "dark", resolvedMode: "dark" }}
       status={{ mode: "execution", phase: "execution", settings: { model: "gpt-5.5", reasoningEffort: "medium" }, runtimeStatus: "idle" }}
       interactions={[]}
-      picker={reasoningEffortPicker("medium")}
+      picker={reasoningEffortPicker("medium",fixtureCatalog()[0])}
       pickerSelection={2}
     />
   ), { width: 96, height: 30 });
@@ -877,6 +880,10 @@ export async function smokeRenderOpenTuiSecondaryCommandPicker(): Promise<string
   const frame = setup.captureCharFrame();
   setup.renderer.destroy();
   return frame;
+}
+
+function fixtureCatalog():NativeModel[]{
+  return ["gpt-5.5","gpt-5.4-mini"].map((model,i)=>({id:model,model,displayName:model,description:"Fixture model",defaultReasoningEffort:"medium",isDefault:i===0,efforts:[{id:"medium",description:"Balanced"},{id:"high",description:"High"},{id:"xhigh",description:"Extra high"},{id:"persistent",description:"Persistent"}]}));
 }
 
 export async function smokeRenderOpenTuiModelPicker(): Promise<string> {
@@ -889,7 +896,7 @@ export async function smokeRenderOpenTuiModelPicker(): Promise<string> {
       tuiConfig={{ theme: "opencode", themeMode: "dark", resolvedMode: "dark" }}
       status={{ mode: "execution", phase: "execution", settings: { model: "gpt-5.5" }, runtimeStatus: "idle" }}
       interactions={[]}
-      picker={modelPicker("gpt-5.5")}
+      picker={modelPicker("gpt-5.5",fixtureCatalog())}
       pickerSelection={0}
     />
   ), { width: 96, height: 30 });
@@ -1541,6 +1548,76 @@ export async function smokeRenderOpenTuiTranscriptUpdateBurst(): Promise<{ frame
   return { frame, durationMs };
 }
 
+/** Test the production runtime, not a standalone picker. No real model calls. */
+export async function smokeOperateNativeWorkspace():Promise<{home:string;model:string;changed:string;history:string;newHome:string;menus:string[];launches:number;continuedThread:string;oldPending:number;newPending:string[]}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-workspace-render-"));
+  const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  let prompt:TextareaRenderable|undefined;
+  let launches=0,continuedThread="";
+  let newPending:string[]=[];
+  let setup:Awaited<ReturnType<typeof testRender>>|undefined;
+  try{
+    await saveTuiLanguage(project,"en");
+    const history=join(project,"history.jsonl");
+    await writeFile(history,JSON.stringify({type:"response_item",payload:{type:"message",role:"assistant",content:[{type:"output_text",text:"Saved conversation content"}]}})+"\n","utf8");
+    await saveSupervisorSession(project,{thread_id:"saved-native-thread",nativeSessionPath:history,goal_status:"active"},"saved-run");
+    await saveSupervisorRuntime(project,{status:"running",thread_id:"saved-native-thread",turn_id:"stale-turn"},"saved-run");
+    await requestSteer(project,"OLD pending instruction","saved-run");
+    await captureInteractionRequest(project,{id:8,method:"item/commandExecution/requestApproval",params:{command:"old approval",threadId:"saved-native-thread",turnId:"stale-turn"}},"saved-run");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} catalogLoader={async()=>fixtureCatalog()}
+      sessionRunner={async input=>{launches++;const state=await loadNativeSessionState(project,input.runId);continuedThread=String(state.session.thread_id??"");newPending=(await readPendingControls(project,input.runId)).map(c=>String(c.message??""));return 0;}}/>,{width:120,height:36});
+    const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
+    const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
+      const start=Date.now();let frame="";
+      while(Date.now()-start<5000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
+      throw new Error("Workspace fixture timeout: "+label+"\n"+frame);
+    };
+    const enter=async(value:string)=>{
+      if(!prompt)throw Error("Missing workspace composer");
+      prompt.setText(value);prompt.gotoBufferEnd();prompt.focus();
+      await render();setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));await render();
+    };
+    const down=async()=>{setup!.mockInput.pressArrow("down");await render();};
+    const choose=async()=>{setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));await render();};
+    const home=await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"initial native catalog");
+    await enter("/model");
+    const model=await wait(f=>f.includes("Slash commands > /model")&&f.includes("gpt-5.4-mini"),"model picker");
+    await down();await choose();
+    const changed=await wait(f=>f.includes("Model set for next turn: gpt-5.4-mini")&&!f.includes("Slash commands > /model"),"selected model feedback");
+    const menus:string[]=[];
+    for(const [command,title] of [["/reasoning","Slash commands > /reasoning"],["/permissions","Slash commands > /permissions"],["/sandbox","Slash commands > /sandbox"],["/approval","Slash commands > /approval"],["/persistent","Persistent"],["/route","Account routing"],["/language","Select interface language"]]){
+      await enter(command!);
+      await wait(f=>f.includes(title!),command!+" opens");
+      menus.push(command!);
+      // Apply the current valid selection rather than introducing test-only
+      // keyboard APIs; each menu must close after one Enter.
+      await choose();
+      await wait(f=>!f.includes(title!)||command==="/persistent"||command==="/route",command!+" closes");
+    }
+    await enter("/start saved-run");
+    const historyFrame=await wait(f=>f.includes("Saved conversation content")&&f.includes("Saved session"),"passive history");
+    if(launches!==0)throw Error("Home or history executed a native session");
+    if(historyFrame.includes("old approval")||historyFrame.includes("Command Approval"))throw Error("Stale interaction visible in history");
+    await enter("/new");
+    const newHome=await wait(f=>f.includes("New session")&&!f.includes("Saved conversation content"),"blank new workspace");
+    if(launches!==0)throw Error("Blank /new executed a session");
+    await enter("/sessions");
+    await wait(f=>f.includes("Resume Sessions")&&f.includes("saved-run"),"history picker");
+    await choose();
+    await wait(f=>f.includes("Saved conversation content")&&f.includes("Saved session"),"history selection");
+    await enter("Continue explicitly");
+    await wait(()=>launches===1,"explicit continuation");
+    const oldPending=(await readPendingControls(project,"saved-run")).length;
+    return {home,model,changed,history:historyFrame,newHome,menus,launches,continuedThread,oldPending,newPending};
+  }finally{
+    setup?.renderer.destroy();
+    await new Promise(r=>setTimeout(r,30));
+    await rm(project,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
 function OpenTuiRuntime(props: {
   project: string;
   initialRunId: string;
@@ -1550,6 +1627,7 @@ function OpenTuiRuntime(props: {
   appServerOptions: AppServerOptions;
   onExit: () => void | Promise<void>;
   catalogLoader?:()=>Promise<NativeModel[]>;
+  onPromptReady?:(input:TextareaRenderable)=>void;
   sessionRunner?:(input:Parameters<typeof startSupervisor>[0])=>Promise<number>;
 }) {
   const renderer = useRenderer();
@@ -1571,6 +1649,7 @@ function OpenTuiRuntime(props: {
   let catalogProbe:Promise<void>|null=null;
   let catalogAccount:string|null|undefined;
   let disposed=false;
+  let draftReady:Promise<void>=Promise.resolve();
   const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
   const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
@@ -1644,7 +1723,7 @@ function OpenTuiRuntime(props: {
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
     const [settings,effective,account,models,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModels(props.project,run):Promise.resolve([]),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
-    if(disposed||run!==runId()||source!==transcript)return;
+    if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(supervisorTask())))return;
     if(owned&&models.length){setNativeModels(models);setCatalogState("ready");catalogAccount=account;}
     if(catalogAccount!==undefined&&catalogAccount!==account&&!owned){setNativeModels([]);setCatalogState("idle");catalogAccount=account;}
     setNativeAgents(info.agents ?? []);
@@ -1697,7 +1776,7 @@ function OpenTuiRuntime(props: {
 
   onMount(() => {
     publishTranscript();
-    void (async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();if(props.mode==="managed"&&!supervisorTask())void discoverCatalog();})().catch(error=>showToast(formatError(error),"error"));
+    draftReady=(async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();if(props.mode==="managed"&&!supervisorTask())void discoverCatalog();})().catch(error=>{showToast(formatError(error),"error");});
     let polling=false;
     const timer = setInterval(() => {
       if(polling)return;
@@ -1767,6 +1846,7 @@ function OpenTuiRuntime(props: {
   const submit = async (rawValue: string) => {
     const value = rawValue.trim();
     if (!value) return;
+    await draftReady;
     const pending = interactions()[0];
     try {
       if (pending?.method === "item/tool/requestUserInput" && (!value.startsWith("/") || value.startsWith("/answer "))) {
@@ -2092,6 +2172,7 @@ function OpenTuiRuntime(props: {
     showToast(t("Language saved"),"success");
   };
   const submitCommand = async (commandLine: string) => {
+    await draftReady;
     const parsed=parseSlashCommand(commandLine);
     const ctx=commandContext();
     if(parsed.command==="settings"){openPicker(settingsPicker(locale()));return;}
@@ -2166,7 +2247,7 @@ function OpenTuiRuntime(props: {
       transcript={transcriptLines()}
       messages={transcriptMessages()}
       tuiConfig={tuiConfig()}
-      promptInputReady={input=>{promptInput=input;}}
+      promptInputReady={input=>{promptInput=input;props.onPromptReady?.(input);}}
       status={status()}
       interactions={presentedInteractions()}
       dialogs={dialogs()}
@@ -2529,16 +2610,9 @@ function toggleSettingPicker(id:string,on:boolean):AgentPickerRecord{
     options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}],placement:"bottom",minWidth:48};
 }
 function modelPicker(current: string | null, catalog?:NativeModel[],state:"idle"|"loading"|"ready"|"error"="ready"): AgentPickerRecord {
-  const models = withCurrentOption([
-    "gpt-5.5",
-    "gpt-5.4",
-    "gpt-5.4-mini",
-    "gpt-5.3-codex",
-    "gpt-5.3-codex-spark",
-    "gpt-5.2",
-  ], current);
-  const options = catalog === undefined ? models.map(model=>({id:model,label:model,description:model===current?"current":"fixture model"})) : catalog.map(model=>({id:model.model,label:model.displayName,description:model.description||model.model}));
-  if(catalog!==undefined){if(current&&!options.some(m=>m.id===current))options.unshift({id:current,label:current,description:"Current configured model"});options.push({id:"__manual_model__",label:"Enter model ID",description:"Use an explicit model ID"});}
+  const options = (catalog??[]).map(model=>({id:model.model,label:model.displayName,description:model.description||model.model}));
+  if(current&&!options.some(m=>m.id===current))options.unshift({id:current,label:current,description:"Current configured model"});
+  options.push({id:"__manual_model__",label:"Enter model ID",description:"Use an explicit model ID"});
   return {
     id: "codex-model",
     title: "Slash commands > /model",
@@ -2553,7 +2627,7 @@ function modelPicker(current: string | null, catalog?:NativeModel[],state:"idle"
 }
 
 function reasoningEffortPicker(current: string | null, model?:NativeModel,state?:"idle"|"loading"|"ready"|"error"): AgentPickerRecord {
-  const efforts = model?.efforts.length ? model.efforts.map(e=>e.id) : state===undefined?["none","minimal","low","medium","high","xhigh","max","persistent"]:current?[current]:[];
+  const efforts = model?.efforts.length ? model.efforts.map(e=>e.id) : current?[current]:[];
   return {
     id: "reasoning-effort",
     title: "Slash commands > /reasoning",
@@ -2563,7 +2637,7 @@ function reasoningEffortPicker(current: string | null, model?:NativeModel,state?
       id: effort,
       label: effort,
       description: effort === "persistent" ? "native persistent execution (model-dependent)" : effort === "max" ? "maximum reasoning (model-dependent)" : effort === "xhigh" ? "extra high reasoning" : effort === "high" ? "deeper reasoning" : effort === "medium" ? "balanced default" : "faster response",
-    })).concat(state!==undefined&&!model?.efforts.length?[{id:"__manual_effort__",label:"Enter effort ID",description:"Use an explicit reasoning effort"}]:[]),
+    })).concat(!model?.efforts.length?[{id:"__manual_effort__",label:"Enter effort ID",description:"Use an explicit reasoning effort"}]:[]),
     footerText: "Up/Down select | Enter apply | Esc close",
     placement: "anchor",
     minWidth: 56,
@@ -2823,7 +2897,7 @@ function isRuntimeActive(status: JsonObject): boolean {
 function activityStatus(status: JsonObject, supervisorActive: boolean): { label: string; kind: "running" | "starting" | "idle" | "error"; running: boolean } {
   const runtime = String(status.runtimeStatus ?? "idle");
   if (runtime === "connected") return { label: "Connected", kind: "idle", running: false };
-  if(runtime==="history")return {label:"History",kind:"idle",running:false};
+  if(runtime==="history")return {label:"Saved session",kind:"idle",running:false};
   const running = supervisorActive || isActiveRuntimeStatus(runtime);
   if (running) {
     const starting=runtime==="starting"||runtime==="thread-started";

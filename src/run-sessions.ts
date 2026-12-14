@@ -335,6 +335,7 @@ function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions
     if (threadId && seenThreadIds.has(threadId)) {
       const existing = result.find(item => (item.threadId ?? item.sessionId) === threadId);
       if (existing && !existing.preview && session.preview) existing.preview = session.preview;
+      if (existing && !existing.nativePath && session.nativePath) existing.nativePath=session.nativePath;
       return;
     }
     seenRunIds.add(runId);
