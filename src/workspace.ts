@@ -6,10 +6,6 @@ import { appendLogBestEffort, nowIso, readJson, readText, writeJsonAtomic } from
 
 const supercodexGitignoreRules = [".supercodex/"] as const;
 
-export async function ensureSupervisorGitignore(project: string): Promise<boolean> {
-  return ensureSupercodexGitignore(project);
-}
-
 export async function ensureSupercodexGitignore(project: string): Promise<boolean> {
   const gitignore = join(project, ".gitignore");
   const existing = await readText(gitignore, "");

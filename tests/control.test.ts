@@ -16,7 +16,6 @@ import {
   parseStartRequest,
   resumeSelectionMessage,
   renderFrameDiff,
-  managedPlainTextAction,
   shouldTreatRawInputAsPaste,
 } from "../src/tui.js";
 import { controlPath, readPendingControls, requestSteer, markControlHandled } from "../src/control.js";
@@ -324,14 +323,6 @@ test("fresh managed sessions use sanitized unique run IDs", () => {
   const second = createFreshRunId();
   assert.match(first, /^session-[A-Za-z0-9_.-]+$/);
   assert.notEqual(first, second);
-});
-
-test("managed plain input stays on its current native thread until /new", () => {
-  for (const activeRunIsResume of [false,true]) {
-    assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:true,activeRunIsResume}), "steer");
-  }
-  assert.equal(managedPlainTextAction({supervisorRunning:false,activeRunStarted:false,activeRunIsResume:false}),"initial_message");
-  assert.equal(managedPlainTextAction({supervisorRunning:true,activeRunStarted:true,activeRunIsResume:false}),"steer");
 });
 
 test("input viewport keeps long pasted text on one rendered row with visible cursor", () => {

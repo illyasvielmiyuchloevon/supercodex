@@ -38,7 +38,7 @@ import {
   readSupervisorSettings,
   sanitizeRunId,
 } from "./settings.js";
-import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
+import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
 import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
 import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
@@ -46,7 +46,6 @@ import { loadNativeSessionState, loadSupervisorRuntime, saveSupervisorSession, s
 import { SUPERCODEX_VERSION } from "./version.js";
 import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
-import { managedPlainTextAction } from "./managed-input.js";
 import { readAgentTuiConfig, saveTuiLanguage, type AgentTuiConfig } from "./opentui/config";
 import { tr, languageNames, normalizeTuiLanguage, resolveTuiLocale, translateStatus, type TuiLocale, type TuiLanguage, tuiLanguages } from "./tui-i18n.js";
 import { TuiLocaleContext, useTuiLocale } from "./opentui/i18n-context.js";
@@ -89,7 +88,7 @@ export interface OpenTuiViewProps {
   inputValue?: string;
   promptInputId?: string;
   promptInputReady?: (textarea: TextareaRenderable) => void;
-  supervisorActive?: boolean;
+  sessionActive?: boolean;
   home?:boolean;
   commandContext?:CommandContext;
   onSettingCommand?:(command:string)=>void;
@@ -120,7 +119,7 @@ export interface OpenTuiViewProps {
   onExit?: () => void | Promise<void>;
 }
 
-export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
+export function NativeWorkspaceView(props: OpenTuiViewProps) {
   return <TuiLocaleContext.Provider value={()=>props.tuiConfig?.locale??resolveTuiLocale(props.tuiConfig?.language??"en")}>
     <LocalizedOpenTuiView {...props}/>
   </TuiLocaleContext.Provider>;
@@ -138,7 +137,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   const [pickerSelection, setPickerSelection] = createSignal(props.pickerSelection ?? 0);
 
   const theme = createMemo(() => themeForStatus(props.status, props.tuiConfig));
-  const activity = createMemo(() => activityStatus(props.status, Boolean(props.supervisorActive)));
+  const activity = createMemo(() => activityStatus(props.status, Boolean(props.sessionActive)));
   const [paletteOpen,setPaletteOpen]=createSignal(false);
   const [structured, setStructured] = createSignal(Boolean(props.structuredByDefault));
   const [expandTools, setExpandTools] = createSignal(false);
@@ -655,7 +654,7 @@ export async function smokeOperateActivityInspector(width:number):Promise<{initi
   const Fixture=()=>{
     const [requests,updateRequests]=createSignal<InteractionRecord[]>([]);
     setRequests=updateRequests;
-    return <AgentSupervisorOpenTuiView project="C:/work/studio" runId="activity-fixture" mode="managed"
+    return <NativeWorkspaceView project="C:/work/studio" runId="activity-fixture" mode="managed"
       transcript={["canonical fallback"]} messages={sample} structuredByDefault={true} activityInspectorByDefault={true}
       status={{runtimeStatus:"connected",settings:{model:"fixture-model",reasoningEffort:"high"}}}
       tuiConfig={{theme:"studio",themeMode:"dark",resolvedMode:"dark"}}
@@ -679,7 +678,7 @@ export async function smokeOperateActivityInspector(width:number):Promise<{initi
 }
 
 export async function smokeLocalizedCommands(width:number,locale:TuiLocale,help=false):Promise<string>{
-  const setup=await testRender(()=><AgentSupervisorOpenTuiView
+  const setup=await testRender(()=><NativeWorkspaceView
     project="C:/work/中文と日本語" runId="locale-fixture" mode="managed"
     transcript={["Codex native fixture"]} status={{runtimeStatus:"connected",settings:{model:"fixture-model",reasoningEffort:"high"}}}
     interactions={[]} tuiConfig={{locale,language:locale,theme:"studio"}}
@@ -699,7 +698,7 @@ export async function smokeLocalizedSwitch():Promise<{zh:string;ja:string;choice
   const Fixture=()=>{
     const [locale,setLocale]=createSignal<TuiLocale>("zh-CN");
     change=setLocale;
-    return <AgentSupervisorOpenTuiView project="C:/work/locale" runId="locale-switch" mode="managed"
+    return <NativeWorkspaceView project="C:/work/locale" runId="locale-switch" mode="managed"
       transcript={["Original output 日本語 / English / 中文"]} status={{runtimeStatus:"connected"}}
       tuiConfig={{locale:locale(),language:locale()}} interactions={[]}
       picker={languagePicker(locale())} onPickerChoice={id=>{chosen=id;}}/>;
@@ -751,7 +750,7 @@ export async function smokeDockedSelectors():Promise<{frames:number;sample:strin
     const [requests,updateRequests]=createSignal<InteractionRecord[]>([]);
     const [locale,updateLocale]=createSignal<TuiLocale>("en");
     setMenu=updateMenu;setRequests=updateRequests;setLocale=updateLocale;
-    return <AgentSupervisorOpenTuiView project="C:/work/selector-layout" runId="dock" mode="managed"
+    return <NativeWorkspaceView project="C:/work/selector-layout" runId="dock" mode="managed"
       transcript={Array.from({length:60},(_,i)=>"Conversation line "+i)}
       status={{runtimeStatus:"connected",settings:{model:"dock-model",reasoningEffort:"high"},nativeGoal:{objective:"Native goal",status:"active"}}}
       sessionTabs={[{id:"dock",label:"Current",threadId:null,state:"connected",pending:0},{id:"other",label:"Other",threadId:null,state:"idle",pending:0}]}
@@ -824,7 +823,7 @@ export async function smokeDockedSelectors():Promise<{frames:number;sample:strin
 export async function smokeRenderOpenTuiStudio(width:number):Promise<string>{
   const patch="diff --git a/demo.ts b/demo.ts\n--- a/demo.ts\n+++ b/demo.ts\n@@ -1,2 +1,2 @@\n-const oldValue = 1;\n+const newValue = 2;\n // context";
   const setup=await testRender(()=>(
-    <AgentSupervisorOpenTuiView project="C:/work/studio" runId="studio" mode="managed"
+    <NativeWorkspaceView project="C:/work/studio" runId="studio" mode="managed"
       transcript={["canonical transcript fallback"]} structuredByDefault={true}
       messages={[
         {id:"answer",role:"assistant",title:"assistant",status:"completed",parts:[{id:"answer-part",type:"text",text:"## Native result\n- Review output\n~~~ts\nconst value = 1;\n~~~"}]},
@@ -843,7 +842,7 @@ export async function smokeRenderOpenTuiWorkbench(): Promise<{wide: string; narr
   const frames: string[] = [];
   for (const size of [{width: 140, height: 42}, {width: 60, height: 22}]) {
     const setup = await testRender(() => (
-      <AgentSupervisorOpenTuiView
+      <NativeWorkspaceView
         project="C:/work/中文项目/supercodex"
         runId="workbench-smoke"
         mode="managed"
@@ -871,7 +870,7 @@ export async function smokeRenderOpenTuiWorkbench(): Promise<{wide: string; narr
 
 export async function smokeRenderOpenTui(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -879,7 +878,7 @@ export async function smokeRenderOpenTui(): Promise<string> {
       tuiConfig={{ theme: "opencode", themeMode: "dark", resolvedMode: "dark" }}
       status={{ mode: "execution", phase: "execution", settings: { model: "gpt-5.5" }, runtimeStatus: "running" }}
       interactions={[]}
-      supervisorActive={true}
+      sessionActive={true}
     />
   ), { width: 100, height: 30 });
   await setup.renderOnce();
@@ -890,7 +889,7 @@ export async function smokeRenderOpenTui(): Promise<string> {
 
 export async function smokeRenderOpenTuiPanels(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -926,7 +925,7 @@ export async function smokeRenderOpenTuiPanels(): Promise<string> {
 
 export async function smokeRenderOpenTuiResumePicker(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="default"
       mode="managed"
@@ -949,7 +948,7 @@ export async function smokeRenderOpenTuiResumePicker(): Promise<string> {
 
 export async function smokeRenderOpenTuiSecondaryCommandPicker(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="default"
       mode="managed"
@@ -973,7 +972,7 @@ function fixtureCatalog():NativeModel[]{
 
 export async function smokeRenderOpenTuiModelPicker(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="default"
       mode="managed"
@@ -993,7 +992,7 @@ export async function smokeRenderOpenTuiModelPicker(): Promise<string> {
 
 export async function smokeRenderOpenTuiPermissionsPicker(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="default"
       mode="managed"
@@ -1048,7 +1047,7 @@ export async function smokeRouteOpenTuiStartCommand(): Promise<{ started: string
     authManager,
     transcript,
     publishTranscript: () => {},
-    supervisorTask: null,
+    currentSessionTask: null,
     status: {},
     interactions: [],
     startSavedRun: async (runId) => {
@@ -1071,7 +1070,7 @@ async function smokeChooseSlashCommandInputWithEnter(inputValue: string): Promis
   let command = "";
   let submit = false;
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="default"
       mode="managed"
@@ -1126,7 +1125,7 @@ export async function smokeSubmitOpenTuiPromptMultiline(): Promise<string> {
   let submitted = "";
   let prompt: TextareaRenderable | undefined;
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1165,7 +1164,7 @@ export async function smokeRenderOpenTuiLongTranscript(): Promise<string> {
       : `[codex item] transcript line ${index.toString().padStart(2, "0")}`,
   );
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1183,7 +1182,7 @@ export async function smokeRenderOpenTuiLongTranscript(): Promise<string> {
 
 export async function smokeRenderOpenTuiStructuredMessages(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1235,7 +1234,7 @@ export async function smokeRenderOpenTuiStructuredMessages(): Promise<string> {
 export async function smokeRenderOpenTuiMixedWidthAssistantText(): Promise<string> {
   const text = "对齐结果里有一个实际不一致：`.supercodex` 已标记交付并记录 commit/push，但三份要求严格遵守的架构/迁移文档仍写着 S18-T4 “open/pending”。这不是重新规划问题，是交付状态回写漏项；我会把这些文档和 FINAL_GOAL 澄清段同步到当前状态，然后跑边界/文档卫生验证。";
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="mixed-width"
       mode="managed"
@@ -1262,7 +1261,7 @@ export async function smokeRenderOpenTuiMixedWidthAssistantText(): Promise<strin
 
 export async function smokeRenderOpenTuiResponsiveMetadata(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1299,7 +1298,7 @@ export async function smokeRenderOpenTuiResponsiveMetadata(): Promise<string> {
 
 export async function smokeRenderOpenTuiPrefersCanonicalTranscriptLines(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1326,7 +1325,7 @@ export async function smokeRenderOpenTuiPrefersCanonicalTranscriptLines(): Promi
 
 export async function smokeRenderOpenTuiDialogHost(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1356,7 +1355,7 @@ export async function smokeRenderOpenTuiDialogHost(): Promise<string> {
 
 export async function smokeRenderOpenTuiToastsAndErrorBoundary(): Promise<string> {
   const toastSetup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1372,7 +1371,7 @@ export async function smokeRenderOpenTuiToastsAndErrorBoundary(): Promise<string
   toastSetup.renderer.destroy();
 
   const errorSetup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1391,7 +1390,7 @@ export async function smokeRenderOpenTuiToastsAndErrorBoundary(): Promise<string
 
 export async function smokeRenderOpenTuiCustomTheme(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="smoke"
       mode="managed"
@@ -1424,7 +1423,7 @@ export async function smokeRenderOpenTuiViewportMatrix(): Promise<string> {
   ];
   for (const size of sizes) {
     const setup = await testRender(() => (
-      <AgentSupervisorOpenTuiView
+      <NativeWorkspaceView
         project="C:\\repo"
         runId={`matrix-${size.width}x${size.height}`}
         mode="managed"
@@ -1470,7 +1469,7 @@ export async function smokeRenderOpenTuiViewportMatrix(): Promise<string> {
 
 export async function smokeRenderOpenTuiRunningControls(): Promise<string> {
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="running-controls"
       mode="managed"
@@ -1481,10 +1480,10 @@ export async function smokeRenderOpenTuiRunningControls(): Promise<string> {
         phase: "execution",
         settings: { model: "gpt-5.5", reasoningEffort: "xhigh" },
         runtimeStatus: "running",
-        supervisorActive: true,
+        sessionActive: true,
       }}
       interactions={[]}
-      supervisorActive={true}
+      sessionActive={true}
       picker={stopConfirmationPicker()}
     />
   ), { width: 110, height: 32 });
@@ -1497,7 +1496,7 @@ export async function smokeRenderOpenTuiRunningControls(): Promise<string> {
 export async function smokeOperateStopPickerWithKeyboard(): Promise<{ action: string; frame: string }> {
   let action = "";
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="running-controls"
       mode="managed"
@@ -1508,10 +1507,10 @@ export async function smokeOperateStopPickerWithKeyboard(): Promise<{ action: st
         phase: "execution",
         settings: { model: "gpt-5.5", reasoningEffort: "xhigh" },
         runtimeStatus: "running",
-        supervisorActive: true,
+        sessionActive: true,
       }}
       interactions={[]}
-      supervisorActive={true}
+      sessionActive={true}
       picker={stopConfirmationPicker()}
       onPickerChoice={(optionId) => {
         action = optionId;
@@ -1533,7 +1532,7 @@ export async function smokeOperateStopPickerWithKeyboard(): Promise<{ action: st
 export async function smokeOperateCodexInteractionPickerWithKeyboard(): Promise<{ choice: string; frame: string }> {
   let choice = "";
   const setup = await testRender(() => (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project="C:\\repo"
       runId="interaction-controls"
       mode="managed"
@@ -1544,7 +1543,7 @@ export async function smokeOperateCodexInteractionPickerWithKeyboard(): Promise<
         phase: "execution",
         settings: { model: "gpt-5.5", reasoningEffort: "xhigh" },
         runtimeStatus: "running",
-        supervisorActive: true,
+        sessionActive: true,
       }}
       interactions={[
         {
@@ -1565,7 +1564,7 @@ export async function smokeOperateCodexInteractionPickerWithKeyboard(): Promise<
           handledAt: null,
         },
       ]}
-      supervisorActive={true}
+      sessionActive={true}
       onInteractionChoice={(choiceId) => {
         choice = choiceId;
       }}
@@ -1592,7 +1591,7 @@ export async function smokeRenderOpenTuiTranscriptUpdateBurst(): Promise<{ frame
     setLines = updateLines;
     setMessages = updateMessages;
     return (
-      <AgentSupervisorOpenTuiView
+      <NativeWorkspaceView
         project="C:\\repo"
         runId="burst"
         mode="managed"
@@ -1894,7 +1893,7 @@ function OpenTuiRuntime(props: {
   onExit: () => void | Promise<void>;
   catalogLoader?:(signal?:AbortSignal)=>Promise<NativeModel[]>;
   onPromptReady?:(input:TextareaRenderable)=>void;
-  sessionRunner?:(input:Parameters<typeof startSupervisor>[0])=>Promise<number>;
+  sessionRunner?:(input:Parameters<typeof startNativeSession>[0])=>Promise<number>;
   metadataReader?:(method:string,params:JsonObject)=>Promise<JsonObject>;
 }) {
   const renderer = useRenderer();
@@ -1932,7 +1931,7 @@ function OpenTuiRuntime(props: {
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
   let answeringQuestion=false;
   const [sessionTasks,setSessionTasks]=createSignal<ReadonlyMap<string,Promise<number>>>(new Map());
-  const supervisorTask=()=>sessionTasks().get(runId())??null;
+  const currentSessionTask=()=>sessionTasks().get(runId())??null;
   const [tabOrder,setTabOrder]=createSignal([runId()]);
   const [tabLabel,setTabLabel]=createSignal<string|null>(null);
   const parked=new Map<string,ParkedSession>();
@@ -1959,7 +1958,7 @@ function OpenTuiRuntime(props: {
   // run and transcript. Switching is UI navigation, never a lifecycle command.
   const parkCurrent=()=>{
     const id=runId();
-    if(!activeRunStarted()&&!supervisorTask()&&!promptInput?.plainText.trim()){
+    if(!activeRunStarted()&&!currentSessionTask()&&!promptInput?.plainText.trim()){
       parked.delete(id);setTabOrder(order=>order.filter(key=>key!==id));return;
     }
     parked.set(id,{transcript,nativeHistoryLoaded,title:threadTitle(),label:tabLabel(),started:activeRunStarted(),resume:activeRunIsResume(),
@@ -2007,15 +2006,14 @@ function OpenTuiRuntime(props: {
     }));
     if(!disposed)syncParkedRows();
   };
-  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(supervisorTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus)&&status().runtimeStatus!=="connected",goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
-  const launchSession=(input:Parameters<typeof startSupervisor>[0])=>{
+  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(currentSessionTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus)&&status().runtimeStatus!=="connected",goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
+  const launchSession=(input:Parameters<typeof startNativeSession>[0])=>{
     const owner=input.runId,source=input.transcript;
     const pending=catalog.suspend();
     const task=(async()=>{
       await pending;
-      return (props.sessionRunner??startSupervisor)({...input,
-        publishTranscript:()=>{if(!disposed&&runId()===owner&&transcript===source)publishTranscript();},
-        clearTask:()=>{}});
+      return (props.sessionRunner??startNativeSession)({...input,
+        publishTranscript:()=>{if(!disposed&&runId()===owner&&transcript===source)publishTranscript();}});
     })().finally(()=>{
       setSessionTasks(old=>{if(old.get(owner)!==task)return old;const next=new Map(old);next.delete(owner);return next;});
       if(!sessionTasks().size)catalog.resume();
@@ -2060,7 +2058,7 @@ function OpenTuiRuntime(props: {
   // store. Release an idle connection only when starting a different thread;
   // browsing and switching tabs never stops any turn.
   const prepareConnection=async()=>{
-    if(supervisorTask()||!sessionTasks().size||!(await props.authManager.listAccounts()).length)return true;
+    if(currentSessionTask()||!sessionTasks().size||!(await props.authManager.listAccounts()).length)return true;
     const others=[...sessionTasks().keys()].filter(id=>id!==runId());
     const runtimes=await Promise.all(others.map(id=>loadSupervisorRuntime(props.project,id)));
     if(runtimes.some(runtime=>runtime.status!=="connected")){
@@ -2097,7 +2095,7 @@ function OpenTuiRuntime(props: {
     await refreshBackgroundTabs();
     if(disposed)return;
     const run=runId(),source=transcript;
-    const owned=props.mode==="attach"||Boolean(supervisorTask());
+    const owned=props.mode==="attach"||Boolean(currentSessionTask());
     const snapshot = await loadNativeSessionState(props.project, run);
     const {runtime, session} = snapshot;
     const nativeSessionPath = firstString(session.nativeSessionPath, runtime.nativeSessionPath);
@@ -2110,7 +2108,7 @@ function OpenTuiRuntime(props: {
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
     const info = await readNativeSessionInfo(props.project,run);
     const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
-    if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(supervisorTask())))return;
+    if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(currentSessionTask())))return;
     if(!catalog.currentScope()||observedAccount!==account){
       const changed=observedAccount!==undefined&&observedAccount!==account;
       observedAccount=account;await catalog.syncScope();
@@ -2142,7 +2140,7 @@ function OpenTuiRuntime(props: {
       hasEventLog:Boolean(eventLogPath),
       classification: runtime.classification ?? session.lastClassification ?? null,
       runtimeStatus: !owned?(activeRunIsResume()?"history":"idle"):runtime.status ?? (activeRunStarted() ? "starting" : "idle"),
-      supervisorActive: Boolean(supervisorTask()),
+      sessionActive: Boolean(currentSessionTask()),
       threadId: session.thread_id??runtime.thread_id??null,
       threadTitle:threadTitle(),
       turnId: owned?runtime.turn_id??null:null,
@@ -2228,7 +2226,7 @@ function OpenTuiRuntime(props: {
   // continues, create a new local run bound to the same native thread, without
   // touching the old pending instructions or approvals.
   const bindHistoryForExecution=async()=>{
-    if(!activeRunIsResume()||supervisorTask())return;
+    if(!activeRunIsResume()||currentSessionTask())return;
     const previous=runId();
     const {session,runtime}=await loadNativeSessionState(props.project,previous);
     const thread=firstString(session.thread_id,runtime.thread_id,session.session_id);
@@ -2273,44 +2271,21 @@ function OpenTuiRuntime(props: {
     if(!tabLabel()&&!threadTitle())setTabLabel(brief(value,48));
     appendUser(transcript,publishTranscript,value);
     if (props.mode === "managed") {
-      const action = managedPlainTextAction({
-        supervisorRunning: Boolean(supervisorTask()),
-        activeRunStarted: activeRunStarted(),
-        activeRunIsResume: activeRunIsResume(),
-      });
-      if (action === "initial_message") {
-        setActiveRunStarted(true);
-        launchSession({
-          project: props.project,
-          runId: runId(),
-          goalOrInstruction: value,
-          operatorIntervention: true,
-          authManager: props.authManager,
-          appServerOptions: props.appServerOptions,
-          transcript,
-          publishTranscript,
-          clearTask: () => {},
-        });
-        return;
-      }
       await requestSteer(props.project, value, runId());
       setActiveRunStarted(true);
-      if (!supervisorTask()) {
+      if (!currentSessionTask()) {
         launchSession({
           project: props.project,
           runId: runId(),
-          goalOrInstruction: "",
-          operatorIntervention: true,
           authManager: props.authManager,
           appServerOptions: props.appServerOptions,
           transcript,
           publishTranscript,
-          clearTask: () => {},
         });
       }
       return;
     }
-    const request = await requestSteer(props.project, value, runId());
+    await requestSteer(props.project, value, runId());
     // The submitted user message is already visible.
   };
 
@@ -2355,7 +2330,7 @@ function OpenTuiRuntime(props: {
   const requestMetadata=async(method:string,params:JsonObject):Promise<JsonObject>=>{
     if(props.metadataReader)return props.metadataReader(method,params);
     if(sessionTasks().size||props.mode==="attach"){
-      const owner=supervisorTask()||props.mode==="attach"?runId():sessionTasks().keys().next().value!;
+      const owner=currentSessionTask()||props.mode==="attach"?runId():sessionTasks().keys().next().value!;
       const request=await requestNativeRpc(props.project,method,params,owner);
       metadataRequests.add(request.id);
       const deadline=Date.now()+16000;
@@ -2413,14 +2388,14 @@ function OpenTuiRuntime(props: {
 
   // Only an explicit /resume current or /goal resume reaches this path.
   const startSavedRun=async(selectedRunId:string)=>{
-    if(props.mode!=="managed"||supervisorTask())return;
+    if(props.mode!=="managed"||currentSessionTask())return;
     if(selectedRunId!==runId())return;
     const saved=await loadNativeSessionState(props.project,runId());
     if(!saved.session.thread_id&&!saved.runtime.thread_id)throw Error(t("Open a saved session first."));
     if(!await prepareConnection())return;
     await bindHistoryForExecution();
-    launchSession({project:props.project,runId:runId(),goalOrInstruction:"",operatorIntervention:false,
-      authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript,clearTask:()=>{}});
+    launchSession({project:props.project,runId:runId(),
+      authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript});
   };
 
   const startFreshSession = async (prompt = "") => {
@@ -2435,17 +2410,16 @@ function OpenTuiRuntime(props: {
     if(!await prepareConnection()){if(promptInput){promptInput.setText(value);promptInput.gotoBufferEnd();}return;}
     setTabLabel(brief(value,48));
     appendUser(transcript, publishTranscript, value);
+    await requestSteer(props.project, value, nextRunId);
     setActiveRunStarted(true);
     launchSession({
       project: props.project,
       runId: nextRunId,
-      goalOrInstruction: value,
-      operatorIntervention: true,
       authManager: props.authManager,
       appServerOptions: props.appServerOptions,
       transcript,
       publishTranscript,
-      clearTask: () => {},
+
     });
   };
 
@@ -2464,14 +2438,12 @@ function OpenTuiRuntime(props: {
     launchSession({
       project: props.project,
       runId: nextRunId,
-      goalOrInstruction: value,
-      operatorIntervention: false,
-      goalMode: true,
+      goal: value,
       authManager: props.authManager,
       appServerOptions: props.appServerOptions,
       transcript,
       publishTranscript,
-      clearTask: () => {},
+
     });
   };
 
@@ -2538,7 +2510,7 @@ function OpenTuiRuntime(props: {
     if (!current) return;
     if(optionId==="__refresh_catalog__"){discoverCatalog(true);return;}
     closePicker();
-    if (current.id === "stop-supervisor") {
+    if (current.id === "stop-native-turn") {
       if (optionId !== "stop") {
         return;
       }
@@ -2626,7 +2598,7 @@ function OpenTuiRuntime(props: {
     }
     if(parsed.command==="auth"&&parsed.arg){
       await catalog.cancel();
-      if(!supervisorTask()&&sessionTasks().size){
+      if(!currentSessionTask()&&sessionTasks().size){
         const owners=[...sessionTasks().keys()];
         const runtimes=await Promise.all(owners.map(id=>loadSupervisorRuntime(props.project,id)));
         if(runtimes.some(runtime=>runtime.status!=="connected"))throw Error(t("Shared account connection is busy"));
@@ -2643,7 +2615,7 @@ function OpenTuiRuntime(props: {
       authManager: props.authManager,
       transcript,
       publishTranscript,
-      supervisorTask: supervisorTask(),
+      currentSessionTask: currentSessionTask(),
       status: status(),
       interactions: interactions(),
       startSavedRun,
@@ -2669,7 +2641,7 @@ function OpenTuiRuntime(props: {
   };
 
   const requestStop = () => {
-    if (status().runtimeStatus === "connected" || (!isRuntimeActive(status()) && !supervisorTask())) {
+    if (status().runtimeStatus === "connected" || (!isRuntimeActive(status()) && !currentSessionTask())) {
       showToast(t("No active Codex turn is running."), "info");
       return;
     }
@@ -2686,7 +2658,7 @@ function OpenTuiRuntime(props: {
   };
 
   return (
-    <AgentSupervisorOpenTuiView
+    <NativeWorkspaceView
       project={props.project}
       runId={runId()}
       mode={props.mode}
@@ -2700,7 +2672,7 @@ function OpenTuiRuntime(props: {
       picker={picker()}
       pickerSelection={pickerSelection()}
       toasts={toasts()}
-      supervisorActive={Boolean(supervisorTask())}
+      sessionActive={Boolean(currentSessionTask())}
       structuredByDefault={true}
       home={props.mode==="managed"&&!activeRunStarted()}
       commandContext={commandContext()}
@@ -2736,7 +2708,7 @@ async function handleOpenTuiCommand(input: {
   authManager: CodexAuthManager;
   transcript: TuiTranscriptSource;
   publishTranscript: () => void;
-  supervisorTask: Promise<number> | null;
+  currentSessionTask: Promise<number> | null;
   status: JsonObject;
   interactions: InteractionRecord[];
   resumeSavedRun: (runId: string) => void | Promise<void>;
@@ -2760,7 +2732,7 @@ async function handleOpenTuiCommand(input: {
   const parsed = parseSlashCommand(input.commandLine);
   const t=(source:string)=>tr(input.locale??"en",source);
   const feedback=(message:string,variant:AgentToastRecord["variant"]="success")=>input.notify?input.notify(message,variant):appendLocal(input.transcript,input.publishTranscript,message);
-  const live=Boolean(input.supervisorTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isRuntimeActive(input.status)||input.status.runtimeStatus==="connected");
+  const live=Boolean(input.currentSessionTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isRuntimeActive(input.status)||input.status.runtimeStatus==="connected");
   const native = nativeSlashCall(parsed.command,parsed.arg,input.project);
   if(native){
     if(!live)throw Error(t("Command is not available in this session."));
@@ -2897,7 +2869,7 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, JSON.stringify({ accounts, active }, null, 2));
         return;
       }
-      if (shouldApplyAuthImmediately(input.supervisorTask, input.status)) {
+      if (shouldApplyAuthImmediately(input.currentSessionTask, input.status)) {
         await input.authManager.useAccount(parsed.arg);
         await patchSupervisorSettings(input.project, { pendingAuthName: null }, input.runId);
         feedback(t("Account switched")+": "+(await input.authManager.activeAccount()));
@@ -3146,7 +3118,7 @@ function approvalPolicyPicker(current: string): AgentPickerRecord {
 
 function stopConfirmationPicker(): AgentPickerRecord {
   return {
-    id: "stop-supervisor",
+    id: "stop-native-turn",
     title: "Stop current turn?",
     subtitle: "Stop interrupts the active Codex turn through the SuperCodex control channel.",
     options: [
@@ -3231,36 +3203,26 @@ function shortId(value: string): string {
   return value.length <= 12 ? value : `${value.slice(0, 8)}...${value.slice(-4)}`;
 }
 
-function startSupervisor(input: {
+function startNativeSession(input: {
   project: string;
   runId: string;
-  goalOrInstruction: string;
-  operatorIntervention: boolean;
-  goalMode?: boolean;
+  goal?: string;
   authManager: CodexAuthManager;
   appServerOptions: AppServerOptions;
   transcript: TuiTranscriptSource;
   publishTranscript: () => void;
-  clearTask: () => void;
 }): Promise<number> {
   const config = {
-    ...defaultSupervisorConfig(input.project),
-    goal: input.operatorIntervention ? "" : input.goalOrInstruction,
-    goalMode: Boolean(input.goalMode),
+    ...defaultNativeSessionConfig(input.project),
+    initialPrompt: input.goal ?? "",
+    goalMode: Boolean(input.goal),
     runId: input.runId,
     authManager: input.authManager,
-    operatorIntervention: input.operatorIntervention,
     appServerOptions: { ...input.appServerOptions, streamConsole: false },
-    supervisorConsole: false,
+    sessionConsole: false,
     keepAlive: true,
   };
-  const task = (async () => {
-    const instruction = input.goalOrInstruction.trim();
-    if (input.operatorIntervention && instruction) {
-      await requestSteer(input.project, instruction, input.runId);
-    }
-    return await new Supervisor(config).run();
-  })()
+  return new NativeSession(config).run()
     .then((code) => {
       if(code!==0&&code!==130)appendLocal(input.transcript,input.publishTranscript,`Codex exited (${code}).`);
       return code;
@@ -3268,9 +3230,7 @@ function startSupervisor(input: {
     .catch((error) => {
       appendLocal(input.transcript, input.publishTranscript, `[supercodex] run failed: ${formatError(error)}`);
       return 1;
-    })
-    .finally(input.clearTask);
-  return task;
+    });
 }
 
 function createFreshRunId(): string {
@@ -3297,8 +3257,8 @@ function parseSlashCommand(line: string): { command: string; arg: string } {
   return { command: canonicalSlashCommandName(trimmed.slice(0, space)), arg: trimmed.slice(space).trim() };
 }
 
-function shouldApplyAuthImmediately(supervisorTask: Promise<number> | null, status: JsonObject): boolean {
-  if (supervisorTask) {
+function shouldApplyAuthImmediately(currentSessionTask: Promise<number> | null, status: JsonObject): boolean {
+  if (currentSessionTask) {
     return false;
   }
   return !isActiveRuntimeStatus(status.runtimeStatus);
@@ -3309,14 +3269,14 @@ function isActiveRuntimeStatus(value: unknown): boolean {
 }
 
 function isRuntimeActive(status: JsonObject): boolean {
-  return Boolean(status.supervisorActive) || isActiveRuntimeStatus(status.runtimeStatus);
+  return Boolean(status.sessionActive) || isActiveRuntimeStatus(status.runtimeStatus);
 }
 
-function activityStatus(status: JsonObject, supervisorActive: boolean): { label: string; kind: "running" | "starting" | "idle" | "error"; running: boolean } {
+function activityStatus(status: JsonObject, sessionActive: boolean): { label: string; kind: "running" | "starting" | "idle" | "error"; running: boolean } {
   const runtime = String(status.runtimeStatus ?? "idle");
   if (runtime === "connected") return { label: "Connected", kind: "idle", running: false };
   if(runtime==="history")return {label:"Saved session",kind:"idle",running:false};
-  const running = supervisorActive || isActiveRuntimeStatus(runtime);
+  const running = sessionActive || isActiveRuntimeStatus(runtime);
   if (running) {
     const starting=runtime==="starting"||runtime==="thread-started";
     return {label:starting?"Connecting": "Running",kind:starting?"starting":"running",running:true};

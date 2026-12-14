@@ -8,7 +8,7 @@ import { CodexAuthManager, defaultCodexHome, defaultSupervisorHome, readEffectiv
 import { defaultAppServerOptions, resolveCodexInvocation, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestInterrupt } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
-import { Supervisor, type SupervisorConfig, shouldResumeStoredThread, resumableThreadId } from "./supervisor.js";
+import { NativeSession, type NativeSessionConfig, shouldResumeStoredThread, resumableThreadId } from "./native-session.js";
 import { ensureSupercodexGitignore, loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
 import { parseReasoningEffort, readSupervisorSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
@@ -162,17 +162,17 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
   const dryRun = booleanFlag(args, "dry-run");
   const clarification = stringFlag(args, "clarify", "").trim();
   const goal = clarification ? "/clarify " + clarification : stringFlag(args, "goal", "");
-  const config: SupervisorConfig = {
+  const config: NativeSessionConfig = {
     project,
-    goal,
+    initialPrompt: goal,
     dryRun,
     appServerOptions: appServerOptionsFromArgs(args),
     authManager: authManagerFromArgs(args),
     goalMode: !clarification && Boolean(goal.trim()),
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
-    supervisorConsole: !booleanFlag(args, "quiet-supercodex"),
+    sessionConsole: !booleanFlag(args, "quiet-supercodex"),
   };
-  return await new Supervisor(config).run();
+  return await new NativeSession(config).run();
 }
 
 async function cmdTui(args: ParsedArgs): Promise<number> {

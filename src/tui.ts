@@ -11,7 +11,7 @@ import { requestSteer, requestTurnInterrupt, requestResume, requestPause } from 
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
-import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
+import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
 import {
   answerInteraction,
   chooseInteraction,
@@ -33,7 +33,6 @@ import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolve
 import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
 import { canonicalSlashCommandName, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { managedPlainTextAction } from "./managed-input.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
 import { isTextareaNewlineKey } from "./opentui/textarea-keybindings.js";
 import type { JsonObject } from "./types.js";
@@ -65,12 +64,21 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   const project = resolve(options.project);
   const resumeRunId = sanitizeRunId(options.runId);
   let activeRunId = options.managed ? createFreshRunId() : resumeRunId;
-  let activeRunStarted = !options.managed;
-  let activeRunIsResume = false;
   let tail = new LogTail();
   let currentEventLog: string | null = null;
   let currentStderrLog: string | null = null;
-  let supervisorPromise: Promise<number> | null = null;
+  let sessionTask: Promise<number> | null = null;
+  const launchSession = (goal?: string) => {
+    const task = startLineSession({
+      project,
+      runId: activeRunId,
+      goal,
+      authManager: options.authManager,
+      appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
+    });
+    sessionTask = task;
+    void task.finally(() => { if (sessionTask === task) sessionTask = null; });
+  };
 
   console.log(`SuperCodex · ${project} · /help`);
 
@@ -101,7 +109,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
       if (options.managed) {
         const goalRequest = parseGoalRequest(line);
         if (goalRequest !== null) {
-          if (supervisorPromise) {
+          if (sessionTask) {
             console.log("[supercodex] run is already active; interrupt or wait before starting a new goal.");
             continue;
           }
@@ -110,39 +118,24 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             continue;
           }
           activeRunId = createFreshRunId();
-          activeRunStarted = true;
-          activeRunIsResume = false;
+
+
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
-          const started = await startManagedSupervisor({
-            project,
-            runId: activeRunId,
-            goalOrInstruction: goalRequest,
-            operatorIntervention: false,
-            goalMode: true,
-            authManager: options.authManager,
-            appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-            current: supervisorPromise,
-          });
-          supervisorPromise = started.task;
-          void started.task?.finally(() => {
-            if (supervisorPromise === started.task) {
-              supervisorPromise = null;
-            }
-          });
+          launchSession(goalRequest);
           continue;
         }
         const newRequest = parseNewRequest(line);
         if (newRequest !== null) {
-          if (supervisorPromise) {
+          if (sessionTask) {
             console.log("[supercodex] run is already active; interrupt or wait before starting a new session.");
             continue;
           }
           const previousRunId = activeRunId;
           activeRunId = createFreshRunId();
-          activeRunStarted = false;
-          activeRunIsResume = false;
+
+
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
@@ -151,29 +144,16 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           if (!newRequest.trim()) {
             continue;
           }
-          activeRunStarted = true;
-          const started = await startManagedSupervisor({
-            project,
-            runId: activeRunId,
-            goalOrInstruction: newRequest,
-            operatorIntervention: true,
-            authManager: options.authManager,
-            appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-            current: supervisorPromise,
-          });
-          supervisorPromise = started.task;
-          void started.task?.finally(() => {
-            if (supervisorPromise === started.task) {
-              supervisorPromise = null;
-            }
-          });
+
+          await requestSteer(project, newRequest.trim(), activeRunId);
+          launchSession();
           continue;
         }
         const resumeRequest = parseResumeRequest(line) ?? parseStartRequest(line);
         if (resumeRequest !== null) {
           const selector = resumeRequest.trim();
           if (selector === "current" || selector === "--current") {
-            if(!supervisorPromise){console.log("No live native session. Send a message to continue.");continue;}
+            if(!sessionTask){console.log("No live native session. Send a message to continue.");continue;}
             await requestResume(project,activeRunId);
             console.log("[supercodex] Native goal resume requested.");
             continue;
@@ -189,14 +169,14 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             console.log(formatRunSessions(sessions));
             continue;
           }
-          if (supervisorPromise) {
+          if (sessionTask) {
             console.log("[supercodex] run is already active; wait for it to stop or interrupt it before switching sessions.");
             continue;
           }
           const prepared = await prepareRunSessionForResume(project, selected);
           activeRunId = prepared.runId;
-          activeRunStarted = true;
-          activeRunIsResume = true;
+
+
           currentEventLog = null;
           currentStderrLog = null;
           tail = new LogTail();
@@ -205,54 +185,13 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           continue;
         }
         if (line.trim() && !line.trim().startsWith("/")) {
-          const action = managedPlainTextAction({
-            supervisorRunning: Boolean(supervisorPromise),
-            activeRunStarted,
-            activeRunIsResume,
-          });
-          if (action === "initial_message") {
-            activeRunStarted = true;
-            const started = await startManagedSupervisor({
-              project,
-              runId: activeRunId,
-              goalOrInstruction: line.trim(),
-              operatorIntervention: true,
-              authManager: options.authManager,
-              appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-              current: supervisorPromise,
-            });
-            supervisorPromise = started.task;
-            void started.task?.finally(() => {
-              if (supervisorPromise === started.task) {
-                supervisorPromise = null;
-              }
-            });
-            continue;
-          }
           const request = await requestSteer(project, line.trim(), activeRunId);
-          activeRunStarted = true;
-          console.log(`[supercodex] queued operator message ${request.id}`);
-          if (!supervisorPromise) {
-            const started = await startManagedSupervisor({
-              project,
-              runId: activeRunId,
-              goalOrInstruction: "",
-              operatorIntervention: true,
-              authManager: options.authManager,
-              appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-              current: supervisorPromise,
-            });
-            supervisorPromise = started.task;
-            void started.task?.finally(() => {
-              if (supervisorPromise === started.task) {
-                supervisorPromise = null;
-              }
-            });
-          }
+          console.log(`[supercodex] queued user message ${request.id}`);
+          if (!sessionTask) launchSession();
           continue;
         }
       }
-      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { supervisorRunning: Boolean(supervisorPromise) });
+      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { supervisorRunning: Boolean(sessionTask) });
       if (shouldExit) {
         return 0;
       }
@@ -263,51 +202,31 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   }
 }
 
-async function startManagedSupervisor(input: {
+async function startLineSession(input: {
   project: string;
   runId: string;
-  goalOrInstruction: string;
+  goal?: string;
   authManager: CodexAuthManager;
   appServerOptions: AppServerOptions;
-  current: Promise<number> | null;
-  operatorIntervention?: boolean;
-  goalMode?: boolean;
-  report?: (message: string) => void;
-}): Promise<{ task: Promise<number> | null }> {
-  const report = input.report ?? ((message: string) => console.log(message));
-  if (input.current) {
-    report("[supercodex] run is already active; plain text will steer the active turn.");
-    if (input.goalOrInstruction.trim()) {
-      await requestSteer(input.project, input.goalOrInstruction.trim(), input.runId);
-    }
-    return { task: input.current };
-  }
-  const instruction = input.goalOrInstruction.trim();
-  if (instruction && input.operatorIntervention) {
-    await requestSteer(input.project, instruction, input.runId);
-  }
+}): Promise<number> {
   const config = {
-    ...defaultSupervisorConfig(input.project),
-    goal: input.operatorIntervention ? "" : instruction,
-    goalMode: Boolean(input.goalMode),
+    ...defaultNativeSessionConfig(input.project),
+    initialPrompt: input.goal ?? "",
+    goalMode: Boolean(input.goal),
     runId: input.runId,
     authManager: input.authManager,
-    operatorIntervention: Boolean(input.operatorIntervention),
     appServerOptions: { ...input.appServerOptions, streamConsole: false },
-    supervisorConsole: false,
+    sessionConsole: false,
   };
-  report(input.operatorIntervention ? `[supercodex] starting fresh session ${input.runId}.` : `[supercodex] starting/resuming run ${input.runId}.`);
-  const promise = (async () => {
-    try {
-      const code = await new Supervisor(config).run();
-      report(`[supercodex] run stopped with code=${code}`);
-      return code;
-    } catch (error) {
-      report(`[supercodex] run failed: ${error instanceof Error ? error.message : String(error)}`);
-      return 1;
-    }
-  })();
-  return { task: promise };
+  console.log(`[supercodex] starting/resuming native session ${input.runId}.`);
+  try {
+    const code = await new NativeSession(config).run();
+    console.log(`[supercodex] session stopped with code=${code}`);
+    return code;
+  } catch (error) {
+    console.log(`[supercodex] session failed: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
 }
 
 export function parseStartRequest(rawLine: string): string | null {
@@ -375,7 +294,6 @@ export function createFreshRunId(): string {
   return sanitizeRunId(`session-${stamp}-${randomUUID().slice(0, 8)}`);
 }
 
-export { managedPlainTextAction } from "./managed-input.js";
 
 export async function handleAttachInput(
   projectInput: string,

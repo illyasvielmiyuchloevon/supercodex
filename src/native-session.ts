@@ -3,7 +3,7 @@ import { CodexAuthManager } from "./auth.js";
 import { defaultAppServerOptions, AppServerRunner, type AppServerOptions } from "./app-server.js";
 import { markControlHandled, readPendingControls } from "./control.js";
 import {
-  ensureSupervisorGitignore,
+  ensureSupercodexGitignore,
   loadRecoverableSupervisorSession,
   recordProgress,
   saveSupervisorSession,
@@ -19,16 +19,15 @@ import type { CodexRunResult } from "./types.js";
 import { runWithAccountRouting } from "./account-router.js";
 
 
-export interface SupervisorConfig {
+export interface NativeSessionConfig {
   project: string;
-  goal: string;
+  initialPrompt: string;
   dryRun: boolean;
   appServerOptions: AppServerOptions;
   authManager?: CodexAuthManager | null;
-  operatorIntervention?: boolean;
   goalMode?: boolean;
   runId?: string | null;
-  supervisorConsole: boolean;
+  sessionConsole: boolean;
   keepAlive?: boolean;
 }
 
@@ -48,17 +47,16 @@ export interface Runner {
   }): Promise<CodexRunResult>;
 }
 
-export function defaultSupervisorConfig(project: string): SupervisorConfig {
+export function defaultNativeSessionConfig(project: string): NativeSessionConfig {
   return {
     project,
-    goal: "",
+    initialPrompt: "",
     dryRun: false,
     appServerOptions: defaultAppServerOptions,
     authManager: null,
-    operatorIntervention: false,
     goalMode: false,
     runId: "default",
-    supervisorConsole: true,
+    sessionConsole: true,
   };
 }
 
@@ -104,11 +102,11 @@ export class DryRunRunner implements Runner {
   }
 }
 
-export class Supervisor {
+export class NativeSession {
   private readonly injectedRunner?: Runner;
 
   constructor(
-    private readonly config: SupervisorConfig,
+    private readonly config: NativeSessionConfig,
     runner?: Runner,
   ) {
     this.injectedRunner = runner;
@@ -119,13 +117,13 @@ export class Supervisor {
   async run(): Promise<number> {
     const project = resolve(this.config.project);
     const runId = sanitizeRunId(this.config.runId);
-    await ensureSupervisorGitignore(project);
+    await ensureSupercodexGitignore(project);
     const pending = await this.handleQueuedControlsBeforeTurn(project, runId);
     const saved = await loadRecoverableSupervisorSession(project, runId);
-    const goal = this.config.goal.trim();
+    const initialPrompt = this.config.initialPrompt.trim();
     const storedThreadId = resumableThreadId(saved);
-    const prompt = pending?.trim() || (this.config.goalMode && goal ? "/goal " + goal : goal);
-    const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && goal && saved.goal_objective !== goal) ? null : storedThreadId;
+    const prompt = pending?.trim() || (this.config.goalMode && initialPrompt ? "/goal " + initialPrompt : initialPrompt);
+    const threadId = prompt.startsWith("/clarify ") || (this.config.goalMode && initialPrompt && saved.goal_objective !== initialPrompt) ? null : storedThreadId;
     const resumeOnly = !prompt && (Boolean(threadId) || Boolean(this.config.keepAlive));
     if (!prompt && !resumeOnly) {
       await recordProgress(project, "idle", "No saved Codex thread or pending input.");
@@ -149,7 +147,7 @@ export class Supervisor {
       }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,
       async (from,to) => {
         await recordProgress(project,"account-route","Account route: " + from + " -> " + to + "; reconnecting native thread");
-        if (this.config.supervisorConsole) console.log("[supercodex] account route: " + from + " -> " + to);
+        if (this.config.sessionConsole) console.log("[supercodex] account route: " + from + " -> " + to);
       });
     } finally { await release?.(); }
     await saveSupervisorSession(project, {
@@ -157,7 +155,7 @@ export class Supervisor {
       session_id: result.threadId ?? threadId ?? null,
       nativeSessionPath: result.threadId===threadId?saved.nativeSessionPath:undefined,
       turn_id: result.turnId ?? null,
-      goal_objective: this.config.goalMode && goal ? goal : saved.goal_objective,
+      goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : saved.goal_objective,
       goal_status: result.goalStatus ?? null,
       lastClassification: result.classification,
       lastReturnCode: result.returnCode,
