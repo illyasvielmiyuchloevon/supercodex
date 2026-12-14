@@ -114,11 +114,13 @@ export class TuiTranscriptSource {
 
   private async syncPaths(paths:TuiTranscriptPaths):Promise<boolean>{
     let changed = false;
-    if (paths.nativeSessionPath) {
-      changed = (await this.pollPath(paths.nativeSessionPath, "native")) || changed;
-    }
+    // A live event log is the authoritative incremental source. Native
+    // session JSONL is a history fallback, not a second live event stream.
     if (paths.eventLogPath) {
       changed = (await this.pollPath(paths.eventLogPath, "event")) || changed;
+    }
+    if (paths.nativeSessionPath&&(!paths.eventLogPath||!this.cursors.has(paths.eventLogPath))) {
+      changed = (await this.pollPath(paths.nativeSessionPath, "native")) || changed;
     }
     if (paths.stderrPath) {
       changed = (await this.pollPath(paths.stderrPath, "stderr")) || changed;
