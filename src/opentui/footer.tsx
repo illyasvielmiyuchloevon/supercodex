@@ -7,7 +7,7 @@ import type { JsonObject } from "../types.js";
 import type { AgentTuiTheme } from "./theme";
 
 function object(value:unknown):value is JsonObject {return !!value&&typeof value==="object"&&!Array.isArray(value);}
-function known(value:unknown):string {return typeof value==="string"&&value.trim()&&!["unknown","unset","none"].includes(value)?value.trim():"";}
+function known(value:unknown):string {return typeof value==="string"&&value.trim()&&!["unknown","unset"].includes(value)?value.trim():"";}
 
 export function compactSessionFields(status:JsonObject,locale:TuiLocale="en"):{items:string[];warning:string} {
   const settings=object(status.settings)?status.settings:{};

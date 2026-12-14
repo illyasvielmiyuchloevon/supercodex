@@ -1,6 +1,6 @@
 /**
  * Workspace-owned model metadata. This module never opens threads or sends turns.
- * A snapshot describes the last model/list response, not account entitlement.
+ * The model/list response is the source of the selectable models and efforts.
  */
 import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
@@ -108,7 +108,7 @@ export class WorkspaceModelCatalog {
     await this.drain;
     if(this.stopped||this.suspended||!this.scope)return;
     if(this.flight)return this.flight.promise;
-    if(!force&&(this.state.models.length>0||this.state.failed))return;
+    if(!force&&this.state.models.length>0&&!this.state.failed)return;
     const scope=this.scope;
     const generation=this.generation;
     const controller=new AbortController();
@@ -117,9 +117,8 @@ export class WorkspaceModelCatalog {
       try{
         const models=normalizeNativeModels(await this.query(controller.signal));
         if(controller.signal.aborted||this.stopped||generation!==this.generation)return;
-        const after=await this.resolveScope();
-        if(after.key!==scope.key){await this.syncScope();return;}
-        if(controller.signal.aborted||this.stopped||generation!==this.generation)return;
+        // A credential refresh during a successful RPC must not discard its result.
+        // Explicit account changes cancel the old probe before switching.
         if(!models.length)throw Error("Empty model catalog");
         const fetchedAt=Date.now();
         this.update({models,source:"native",refreshing:false,failed:false,fetchedAt});
