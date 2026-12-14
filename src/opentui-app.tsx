@@ -573,6 +573,36 @@ export async function runOpenTuiFromEnvironment(): Promise<void> {
   }
 }
 
+export async function smokeRenderOpenTuiWorkbench(): Promise<{wide: string; narrow: string}> {
+  const frames: string[] = [];
+  for (const size of [{width: 140, height: 42}, {width: 60, height: 22}]) {
+    const setup = await testRender(() => (
+      <AgentSupervisorOpenTuiView
+        project="C:/work/中文项目/supercodex"
+        runId="workbench-smoke"
+        mode="managed"
+        transcript={["[operator] inspect the native Goal", "[assistant] Native continuation stays visible."]}
+        status={{
+          runtimeStatus: "connected",
+          settings: {model: "mock-model", reasoningEffort: "persistent", sandbox: "read-only", approvalPolicy: "on-request"},
+          nativeGoal: {status: "active", objective: "Verify native UI"},
+          nativeAgentCount: 1,
+          nativeAgents: [{name: "Explorer", status: "running"}],
+          nativePlan: [{step: "Inspect layout", status: "completed"}],
+        }}
+        interactions={[]}
+      />
+    ), size);
+    try {
+      await setup.renderOnce();
+      frames.push(setup.captureCharFrame());
+    } finally {
+      setup.renderer.destroy();
+    }
+  }
+  return {wide: frames[0]!, narrow: frames[1]!};
+}
+
 export async function smokeRenderOpenTui(): Promise<string> {
   const setup = await testRender(() => (
     <AgentSupervisorOpenTuiView
