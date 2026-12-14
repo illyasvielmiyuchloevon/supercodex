@@ -17,6 +17,8 @@ export function StatusSidebar(props: {
   lineCount?: number;
   tuiConfig?: AgentTuiConfig;
   theme: AgentTuiTheme;
+  onInspectAgent?: (id:string)=>void|Promise<void>;
+  onShowAgents?: ()=>void|Promise<void>;
 }) {
   const contentWidth = createMemo(() => Math.max(1, (props.width ?? 40) - 4));
   const labelWidth = createMemo(() => Math.min(10, Math.max(9, Math.floor(contentWidth() * 0.45))));
@@ -92,12 +94,17 @@ export function StatusSidebar(props: {
                   <For each={goalPreview()}>{(line) => <text fg={props.theme.muted} wrapMode="none">{line}</text>}</For>
                 </Show>
                 <Show when={index() === 0 && agents().length}>
-                  <text fg={props.theme.muted} wrapMode="none">Native agents · /agents</text>
-                  <For each={agents()}>{(agent) => (
-                    <text fg={props.theme[statusTone(String(agent.status ?? "unknown"))]} wrapMode="none">
-                      {shortenByCellWidth(String(agent.name ?? agent.id ?? "agent") + " · " + String(agent.status ?? "unknown"), contentWidth())}
-                    </text>
-                  )}</For>
+                  <box paddingTop={1}>
+                    <text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowAgents?.()}><b>AGENT TEAM</b> · F6</text>
+                    <For each={agents()}>{(agent) => (
+                      <box flexShrink={0} paddingBottom={1} onMouseUp={()=>{if(typeof agent.id==="string")void props.onInspectAgent?.(agent.id);}}>
+                        <text fg={props.theme[statusTone(String(agent.status ?? "unknown"))]} wrapMode="none">
+                          {shortenByCellWidth((agent.status==="running"||agent.status==="active"?"[>] ":agent.status==="completed"||agent.status==="complete"?"[x] ":"[-] ")+String(agent.name??agent.id??"agent"),contentWidth())}
+                        </text>
+                        <text fg={props.theme.muted} wrapMode="none">{shortenByCellWidth([agent.status,agent.role,agent.model,agent.effort].filter(Boolean).join(" · "),contentWidth())}</text>
+                      </box>
+                    )}</For>
+                  </box>
                 </Show>
                 <Show when={index() === 0 && plan().length}>
                   <text fg={props.theme.muted} wrapMode="none">Native plan</text>
