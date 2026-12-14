@@ -16,6 +16,8 @@ export function SessionTranscript(props: {
   messages?: TuiMessage[];
   theme: AgentTuiTheme;
   contentWidth?: number;
+  structured?: boolean;
+  expandTools?: boolean;
   ref?: (handle: SessionTranscriptHandle | undefined) => void;
 }) {
   let scroll: ScrollBoxRenderable | undefined;
@@ -61,22 +63,22 @@ export function SessionTranscript(props: {
       }}
     >
       <box height={1} />
-      <ShowStructuredMessages messages={props.messages ?? []} lines={props.lines} theme={props.theme} contentWidth={props.contentWidth ?? 80} />
+      <ShowStructuredMessages messages={props.messages ?? []} lines={props.lines} theme={props.theme} contentWidth={props.contentWidth ?? 80} structured={props.structured} expandTools={props.expandTools} />
     </scrollbox>
   );
 }
 
-function ShowStructuredMessages(props: { messages: TuiMessage[]; lines: string[]; theme: AgentTuiTheme; contentWidth: number }) {
+function ShowStructuredMessages(props: { messages: TuiMessage[]; lines: string[]; theme: AgentTuiTheme; contentWidth: number; structured?: boolean; expandTools?: boolean }) {
   return (
     <Show
-      when={props.messages.length > 0 && props.lines.length === 0}
+      when={props.messages.length > 0 && (props.structured || props.lines.length === 0)}
       fallback={
         <For each={props.lines.length > 0 ? props.lines : ["Waiting for Codex app-server events..."]}>
           {(line, index) => <TranscriptLine line={line} previousLine={props.lines[index() - 1]} index={index()} theme={props.theme} contentWidth={props.contentWidth} />}
         </For>
       }
     >
-      <MessageList messages={props.messages} theme={props.theme} contentWidth={props.contentWidth} />
+      <MessageList messages={props.messages} theme={props.theme} contentWidth={props.contentWidth} expandTools={props.expandTools} />
     </Show>
   );
 }
