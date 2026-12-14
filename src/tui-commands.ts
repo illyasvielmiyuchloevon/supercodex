@@ -59,6 +59,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     usage: "/runs",
     description: "List saved Codex/SuperCodex sessions for this project.",
   },
+  { name: "sessions", usage: "/sessions [query]", description: "Search saved sessions and inspect a local preview (F5)." },
   {
     name: "model",
     usage: "/model <name>",
