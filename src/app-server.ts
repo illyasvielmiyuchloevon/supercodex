@@ -306,9 +306,6 @@ export class AppServerRunner {
     threadId?: string | null;
     resume?: boolean;
     runId?: string | null;
-    stageId?: string | null;
-    taskId?: string | null;
-    workKind?: string | null;
     reactivateGoal?: "user" | "automatic";
     resumeOnly?: boolean;
     clarify?: boolean;
@@ -372,9 +369,6 @@ export class AppServerRunner {
           stderrPath,
           promptPath,
           command: formatCommand(command),
-          stage_id: input.stageId ?? null,
-          task_id: input.taskId ?? null,
-          work_kind: input.workKind ?? null,
           startedAt: nowIso(),
         },
         input.runId,
@@ -455,9 +449,6 @@ export class AppServerRunner {
           stderrPath,
           promptPath,
           command: formatCommand(command),
-          stage_id: input.stageId ?? null,
-          task_id: input.taskId ?? null,
-          work_kind: input.workKind ?? null,
           startedAt: nowIso(),
         },
         input.runId,
@@ -482,8 +473,7 @@ export class AppServerRunner {
           await saveSupervisorRuntime(project, {
             status: "running", thread_id: activeThreadId, turn_id: turnId,
             eventLogPath, stderrPath, promptPath, command: formatCommand(command),
-            stage_id: input.stageId ?? null, task_id: input.taskId ?? null,
-            work_kind: input.workKind ?? null, startedAt: nowIso(),
+            startedAt: nowIso(),
           }, input.runId);
         };
         const setOperator = (message: string | null, id: string | null) => {
@@ -576,7 +566,7 @@ export class AppServerRunner {
         await saveSupervisorRuntime(project, {
           status: "connected", classification, goal_status: goalStatus,
           thread_id: activeThreadId, turn_id: null, eventLogPath, stderrPath, promptPath,
-          command: formatCommand(command), work_kind: input.workKind ?? null,
+          command: formatCommand(command),
         }, input.runId);
         const action = await this.waitForIdleAction({
           client, project, runId: input.runId, threadId: activeThreadId,

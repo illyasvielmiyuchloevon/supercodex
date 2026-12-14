@@ -9,7 +9,7 @@ import { defaultAppServerOptions, resolveCodexInvocation, type AppServerOptions 
 import { clearControl, readControl, requestInterrupt } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
 import { Supervisor, type SupervisorConfig, shouldResumeStoredThread, resumableThreadId } from "./supervisor.js";
-import { chooseNextWork, ensureSupercodexGitignore, loadSnapshotForRun, loadSupervisorRuntime } from "./workspace.js";
+import { ensureSupercodexGitignore, loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
 import { parseReasoningEffort, readSupervisorSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
 
@@ -43,7 +43,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       case "run":
         return await cmdRun(parsed);
       case "once":
-        return await cmdRun({ ...parsed, flags: { ...parsed.flags, "max-cycles": "1" } });
+        return await cmdRun(parsed);
       case "attach":
         return await cmdAttach(parsed);
       case "interrupt":
@@ -76,22 +76,18 @@ async function cmdInit(args: ParsedArgs): Promise<number> {
 async function cmdStatus(args: ParsedArgs): Promise<number> {
   const project = await projectFromArgs(args);
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
-  const snapshot = await loadSnapshotForRun(project, runId);
-  const work = chooseNextWork(snapshot);
+  const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
   const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
-  const nextThread = resumableThreadId(snapshot.supervisorSession);
-  const nextResume = shouldResumeStoredThread(snapshot.supervisorSession);
+  const nextThread = resumableThreadId(snapshot.session);
+  const nextResume = shouldResumeStoredThread(snapshot.session);
   console.log(
     JSON.stringify(
       {
         project,
-        done: snapshot.done,
-        mode: "native",
-        goalStatus: snapshot.supervisorSession.goal_status ?? null,
-        sessionStatus: snapshot.state.phase,
-        sessionLabel: work.title,
-        supercodexSession: snapshot.supervisorSession,
+        goalStatus: snapshot.goalStatus,
+        sessionStatus: snapshot.status,
+        supercodexSession: snapshot.session,
         supercodexSessionResumable: Boolean(nextThread),
         authRotation: {
           root: authManager.root,
@@ -120,7 +116,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
   const project = await projectFromArgs(args);
   const runId = sanitizeRunId(stringFlag(args, "run-id", "default"));
   const codexBin = stringFlag(args, "codex-bin", "codex");
-  const snapshot = await loadSnapshotForRun(project, runId);
+  const snapshot = await loadNativeSessionState(project, runId);
   const authManager = authManagerFromArgs(args);
   const appServerOptions = applySettingsToAppServerOptions(appServerOptionsFromArgs(args), await readSupervisorSettings(project, runId));
   const codexInvocation = resolveCodexInvocation(codexBin);
@@ -146,7 +142,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
           launch: `${bunBin} --preload @opentui/solid/preload src/opentui-app.tsx`,
         },
         gitAvailable: gitStatus.status === 0,
-        nativeSession: snapshot.supervisorSession,
+        nativeSession: snapshot.session,
         authManagerRoot: authManager.root,
         codexHome: authManager.codexHome,
         authAccounts: await authManager.listAccounts(),
@@ -167,19 +163,11 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
 async function cmdRun(args: ParsedArgs): Promise<number> {
   const project = await projectFromArgs(args);
   const dryRun = booleanFlag(args, "dry-run");
-  const explicitMaxCycles = optionalNumberFlag(args, "max-cycles");
   const clarification = stringFlag(args, "clarify", "").trim();
   const goal = clarification ? "/clarify " + clarification : stringFlag(args, "goal", "");
   const config: SupervisorConfig = {
     project,
     goal,
-    maxCycles: explicitMaxCycles ?? (dryRun ? 1 : Number.POSITIVE_INFINITY),
-    maxRetries: numberFlag(args, "max-retries", 10),
-    networkTransientMaxRetries: numberFlag(args, "network-transient-max-retries", 10),
-    remoteCompactionMaxRetries: numberFlag(args, "remote-compaction-max-retries", 20),
-    sameSessionRetryLimit: numberFlag(args, "same-session-retry-limit", 10),
-    retryBaseSeconds: numberFlag(args, "retry-base-seconds", 5),
-    retryMaxSeconds: numberFlag(args, "retry-max-seconds", 60),
     dryRun,
     appServerOptions: appServerOptionsFromArgs(args),
     authManager: authManagerFromArgs(args),
@@ -386,11 +374,6 @@ function stringFlag(args: ParsedArgs, name: string, fallback: string): string {
     return value;
   }
   return fallback;
-}
-
-function numberFlag(args: ParsedArgs, name: string, fallback: number): number {
-  const value = Number(stringFlag(args, name, String(fallback)));
-  return Number.isFinite(value) ? value : fallback;
 }
 
 function optionalNumberFlag(args: ParsedArgs, name: string): number | null {
