@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { supercodexDataRoot } from "./settings.js";
-import type { JsonObject } from "./types.js";
+import { isNativeGoalStatus, type JsonObject } from "./types.js";
+import { readNativeSessionInfo } from "./native-session-info.js";
 import { appendLogBestEffort, nowIso, readJson, readText, writeJsonAtomic } from "./fs-utils.js";
 
 const supercodexGitignoreRules = [".supercodex/"] as const;
@@ -38,8 +39,13 @@ export async function loadNativeSessionState(projectInput: string, runId?: strin
   ]);
   const session = recoverSession(saved, runtime);
   const sameThread = !runtime.thread_id || runtime.thread_id === session.thread_id;
-  return { session, runtime, goalStatus: sameThread && runtime.goal_status !== undefined ? runtime.goal_status : session.goal_status ?? null,
-    status: runtime.status ?? "idle" };
+  const nativeInfo = await readNativeSessionInfo(project, runId, session.thread_id ?? runtime.thread_id);
+  // A native clear event is an explicit absence, not a missing cache entry.
+  const fallback = sameThread && runtime.goal_status !== undefined ? runtime.goal_status : session.goal_status;
+  const goalStatus = nativeInfo.goal === null ? null :
+    isNativeGoalStatus(nativeInfo.goal?.status) ? nativeInfo.goal.status :
+    isNativeGoalStatus(fallback) ? fallback : null;
+  return { session, runtime, nativeInfo, goalStatus, status: runtime.status ?? "idle" };
 }
 
 export function sessionRecordPath(project: string, runId?: string | null): string {
@@ -81,7 +87,6 @@ function recoverSession(session: JsonObject, runtime: JsonObject): JsonObject {
     ...metadata,
     thread_id: runtimeThread,
     turn_id: firstRuntimeString(runtime.turn_id),
-    ...(runtime.goal_status !== undefined ? { goal_status: runtime.goal_status } : {}),
   };
 }
 

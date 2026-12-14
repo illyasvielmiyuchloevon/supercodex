@@ -6,13 +6,13 @@ import { render, useKeyboard, useRenderer, useTerminalDimensions } from "@opentu
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, queryNativeModelCatalog, withNativeMetadata, type AppServerOptions } from "./app-server.js";
-import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession } from "./control.js";
+import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume } from "./control.js";
 import { parseNativeRpc, readNativeRpcResult, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
 import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
 import { modelPreference, effortPreference, preferredEffort } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
-import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
+import type { NativeAgentInfo } from "./native-session-info.js";
 import { questionView, questionStep, advanceQuestion, nativeQuestions, type QuestionDraft } from "./native-question-flow.js";
 import { recentNativeEvents } from "./native-events.js";
 import {
@@ -33,7 +33,7 @@ import {
   readSessionSettings,
   sanitizeRunId,
 } from "./settings.js";
-import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
+import { closeOwnedSession, terminalSessionConfig, NativeSession } from "./native-session.js";
 import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
 import { parseSlashCommand, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
@@ -762,7 +762,7 @@ export function OpenTuiRuntime(props: {
     }));
     if(!disposed)syncParkedRows();
   };
-  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isLiveRuntimeStatus(status().runtimeStatus):Boolean(currentSessionTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus),goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
+  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isLiveRuntimeStatus(status().runtimeStatus):Boolean(currentSessionTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus),goal:Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
   const launchSession=(goal?:string)=>{
     const owner=runId(),source=transcript;
     const input={project:props.project,runId:owner,goal,authManager:props.authManager,
@@ -810,7 +810,7 @@ export function OpenTuiRuntime(props: {
 
   const closeConnection=async(id:string)=>{
     const task=sessionTasks().get(id);
-    if(task){await requestCloseSession(props.project,id);await task;}
+    if(task)await closeOwnedSession(props.project,id,task);
   };
   // The existing saved-account router owns a single writable Codex credential
   // store. Release an idle connection only when starting a different thread;
@@ -870,16 +870,13 @@ export function OpenTuiRuntime(props: {
     const stillCurrent = () => !disposed && run === runId() && source === transcript &&
       owned === (props.mode === "attach" || Boolean(currentSessionTask()));
     if (!stillCurrent()) return;
-    const {runtime, session} = snapshot;
+    const {runtime, session, nativeInfo: info} = snapshot;
     const nativeSessionPath = firstString(session.nativeSessionPath, runtime.nativeSessionPath);
     const eventLogPath = firstString(runtime.eventLogPath, session.lastEventLog);
     const stderrPath = firstString(runtime.stderrPath, session.lastStderrLog);
     // A native history snapshot already contains the saved turns.
-    const [logChanged, info] = await Promise.all([
-      !historyLoaded ? source.sync({nativeSessionPath,eventLogPath,stderrPath}) :
-        kind !== "history" ? source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)}) : Promise.resolve(false),
-      readNativeSessionInfo(props.project,run,session.thread_id??runtime.thread_id),
-    ]);
+    const logChanged = !historyLoaded ? await source.sync({nativeSessionPath,eventLogPath,stderrPath}) :
+      kind !== "history" ? await source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)}) : false;
     if (logChanged && !disposed && source === transcript) publishTranscript();
     if (!stillCurrent()) return;
     let transcriptChanged = false;
@@ -958,7 +955,7 @@ export function OpenTuiRuntime(props: {
     disposed=true;
     // Normal /exit awaits every owned connection. Also request shutdown when
     // the renderer is destroyed by its host rather than the explicit command.
-    if(props.mode==="managed")for(const id of sessionTasks().keys())void requestCloseSession(props.project,id).catch(()=>{});
+    if(props.mode==="managed")for(const id of sessionTasks().keys())void closeConnection(id).catch(()=>{});
     catalog.close();
     if (pollTimer) clearInterval(pollTimer);
     for (const toastTimer of toastTimers.values()) {
@@ -1950,15 +1947,7 @@ function startNativeSession(input: {
   transcript: TuiTranscriptSource;
   publishTranscript: () => void;
 }): Promise<number> {
-  const config = {
-    ...defaultNativeSessionConfig(input.project),
-    initialPrompt: input.goal?.trim() ? "/goal " + input.goal.trim() : "",
-    runId: input.runId,
-    authManager: input.authManager,
-    appServerOptions: { ...input.appServerOptions, streamConsole: false },
-    sessionConsole: false,
-    keepAlive: true,
-  };
+  const config = terminalSessionConfig(input, true);
   return new NativeSession(config).run()
     .then((code) => {
       if(code!==0&&code!==130)appendLocal(input.transcript,input.publishTranscript,`Codex exited (${code}).`);

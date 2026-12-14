@@ -86,7 +86,7 @@ RPC calls share the active connection; results and errors appear once in the tra
 
 ## Persistent mode, live connection and account routing
 
-The home screen queries `model/list` without starting a thread or turn. Both frontends open history passively and bind the same native thread to a fresh local control channel when explicitly continuing. The OpenTUI connection stays open between turns.
+The home screen queries `model/list` without starting a thread or turn. Both frontends open history passively and bind the same native thread to a fresh local control channel when explicitly continuing. The OpenTUI connection stays open between turns. Closing an owned session drains native replies, logs and pending connection work before marking it finished.
 
 - `/model` and `/reasoning` directly display the models and selected model’s supported reasoning efforts returned by model/list. Switching models keeps a compatible effort or selects the new model’s default. If discovery fails, keep the last successful list and allow retry. Select settings through `/settings` or the clickable footer; changes apply to the next turn and confirmation appears as a toast. Home preferences are saved per project in `.supercodex/workspace-preferences.json`. `/effort` is an alias. `/persistent on|off|status` (alias `/continuous`) selects native persistent reasoning for future turns; off restores the saved previous effort or inherits the native default when none was saved. Support depends on the model.
 - Native commands: `/compact`, `/review [instructions]`, `/rename`, `/skills`, `/mcp`, `/apps`, `/plugins`, `/usage [thread]`, `/limits`, `/config`, `/goal status`.
@@ -96,7 +96,7 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. Invalid cached fields, old scheduler data and unscoped projections are ignored.
+`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. CLI status and TUI share a thread-scoped snapshot; native Goal observations, including clearing a goal, take precedence over fallback records.
 
 `supercodex init` initializes local runtime storage and adds `.supercodex/` to `.gitignore`. `supercodex status` and `supercodex doctor` inspect without writing project files. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach. The legacy shell command `supercodex interrupt --message "text"` queues a user message; use TUI `/interrupt` to stop the current turn.
 

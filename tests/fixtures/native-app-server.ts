@@ -108,6 +108,12 @@ input.on("line",line=>{
       notify("item/agentMessage/delta",{threadId,turnId:turn.id,itemId:"reply",delta:"continued"});
       finishTurn(turn);break;
     }
+    case "test/exit-reply":
+      process.stderr.write("final stderr one\nfinal stderr two\n",()=>{
+        notify("test/final",{threadId});
+        process.stdout.write(JSON.stringify({id:m.id,result:{finished:true}})+"\n",()=>process.exit(0));
+      });
+      break;
     case "test/ping":reply(m.id,{pid:process.pid,threadId,turnCount,goalStatus:goal?.status});break;
     default:if(m.id!==undefined)emit({id:m.id,error:{code:-32601,message:"unknown method"}});
   }

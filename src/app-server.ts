@@ -19,6 +19,7 @@ import {
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { consumePendingAuthName, readSessionSettings, type SessionSettings } from "./settings.js";
+import { isNativeGoalStatus } from "./types.js";
 import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject, NativeGoalStatus, NativeRunInput, NativeRpcClient, ReasoningEffort } from "./types.js";
 import { saveRuntimeRecord } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
@@ -28,6 +29,7 @@ import { loadNativeModels, saveNativeModels, type NativeModel } from "./native-m
 import { catalogScope, writeCatalogCache } from "./model-catalog.js";
 import { NativeSessionProjection, saveNativeSessionInfo } from "./native-session-info.js";
 import { redactNativeValue } from "./native-events.js";
+import { SUPERCODEX_VERSION } from "./version.js";
 
 export { summarizeAppServerNotification } from "./app-server-events.js";
 
@@ -80,6 +82,9 @@ export class AppServerClient {
   private nextId = 1;
   private pending = new Map<RequestId, PendingRequest>();
   private lineQueue: Promise<void> = Promise.resolve();
+  private stderrQueue: Promise<void> = Promise.resolve();
+  private closed: Promise<void> | null = null;
+  private stopping: Promise<void> | null = null;
   private notificationHandlers: Array<(message: JsonObject) => void> = [];
   private serverRequestHandlers: Array<(message: JsonObject) => void | Promise<void>> = [];
   private exited = false;
@@ -120,21 +125,27 @@ export class AppServerClient {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.process = proc;
+    // Process exit is not stdio closure. Final replies and log lines may still
+    // arrive after exit; settle them before rejecting unanswered requests.
+    this.closed = new Promise<void>(resolveClose => {
+      proc.once("close", () => {
+        this.exited = true;
+        void Promise.all([this.lineQueue, this.stderrQueue]).finally(() => {
+          this.rejectPending(new Error(`codex app-server exited before completing request. ${this.exitSummary()}\n${this.stderrText()}`));
+          resolveClose();
+        });
+      });
+    });
     proc.stdin.on("error",()=>undefined);
     proc.on("error", error => {
       this.exited = true;
-      for (const pending of this.pending.values()) { clearTimeout(pending.timeout); pending.reject(error); }
-      this.pending.clear();
+      this.rejectPending(error);
     });
     proc.on("exit", (code, signal) => {
       this.exited = true;
       this.exitCode = code;
       this.exitSignal = signal;
-      for (const pending of this.pending.values()) {
-        clearTimeout(pending.timeout);
-        pending.reject(new Error(`codex app-server exited before completing request. ${this.exitSummary()}\n${this.stderrText()}`));
-      }
-      this.pending.clear();
+
     });
 
     createInterface({ input: proc.stdout }).on("line", (line) => {
@@ -150,7 +161,7 @@ export class AppServerClient {
         this.recordActivity("stderr");
         this.recordStderrLine(line);
       }
-      void appendLog(this.stderrPath, `${line}\n`).catch(() => undefined);
+      this.stderrQueue = this.stderrQueue.then(() => appendLog(this.stderrPath, `${line}\n`)).catch(() => undefined);
       if (this.options.streamConsole && !suppress) {
         console.error(`[codex app-server] ${line}`);
       }
@@ -159,7 +170,7 @@ export class AppServerClient {
     const init = await this.request(
       "initialize",
       {
-        clientInfo: { name: "supercodex", title: "SuperCodex", version: "0.2.0" },
+        clientInfo: { name: "supercodex", title: "SuperCodex", version: SUPERCODEX_VERSION },
         capabilities: { experimentalApi: true },
       },
       (this.options.startupTimeoutSeconds ?? 180) * 1000,
@@ -177,18 +188,26 @@ export class AppServerClient {
   }
 
   request(method: string, params?: unknown, timeoutMs = 300_000): Promise<JsonObject> {
-    if (this.exited || !this.process?.stdin.writable) {
+    if (this.exited || this.stopping || !this.process?.stdin.writable) {
       return Promise.reject(new Error("codex app-server is not running"));
     }
     const id = this.nextId++;
     const payload = params === undefined ? { method, id } : { method, id, params };
+    const line = JSON.stringify(payload) + "\n";
     return new Promise((resolvePromise, reject) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Timed out waiting for app-server response to ${method}`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolvePromise, reject, timeout });
-      this.process!.stdin.write(`${JSON.stringify(payload)}\n`);
+      this.process!.stdin.write(line, error => {
+        if (!error) return;
+        const pending = this.pending.get(id);
+        if (!pending) return;
+        clearTimeout(pending.timeout);
+        this.pending.delete(id);
+        pending.reject(error);
+      });
     });
   }
 
@@ -211,27 +230,34 @@ export class AppServerClient {
     if (this.process?.stdin.writable) this.process.stdin.write(JSON.stringify({ id, error: { code, message } }) + "\n");
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
     const proc = this.process;
-    if (!proc) {
-      return;
+    if (!proc) return Promise.resolve();
+    this.stopping = this.stopProcess(proc);
+    return this.stopping;
+  }
+
+  private async stopProcess(proc: ChildProcessWithoutNullStreams): Promise<void> {
+    // Close stdin gracefully, retaining the existing bounded process teardown.
+    // All callers share the same shutdown and await actual stdio closure.
+    const timer = setTimeout(() => {
+      if (proc.exitCode === null && proc.signalCode === null && !this.exited) proc.kill("SIGKILL");
+    }, 3000);
+    try {
+      if (!proc.stdin.destroyed && !proc.stdin.writableEnded) proc.stdin.end();
+      await this.closed;
+    } finally {
+      clearTimeout(timer);
+      this.process = null;
+      this.rejectPending(new Error("Codex app-server connection closed"));
     }
-    // A routed account must not overwrite credentials while the old host is
-    // still shutting down. Close stdin first, then terminate if necessary.
-    if (!this.exited && proc.exitCode === null && proc.signalCode === null) {
-      await new Promise<void>((done) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const finish = () => { clearTimeout(timer); proc.removeListener("close", finish); done(); };
-        proc.once("close", finish);
-        timer = setTimeout(() => { if (!this.exited) proc.kill("SIGKILL"); }, 3000);
-        proc.stdin.end();
-      });
-    }
-    await this.lineQueue;
-    this.process = null;
+  }
+
+  private rejectPending(error: Error): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
-      pending.reject(new Error("Codex app-server connection closed"));
+      pending.reject(error);
     }
     this.pending.clear();
   }
@@ -270,7 +296,10 @@ export class AppServerClient {
       }
       return;
     }
-    await appendLog(this.eventLogPath, JSON.stringify(redactNativeValue(message))+"\n");
+    // A failed diagnostic write must not swallow a native protocol response.
+    await appendLog(this.eventLogPath, JSON.stringify(redactNativeValue(message))+"\n").catch(error => {
+      if (this.options.streamConsole) console.error("[supercodex] event log:", error instanceof Error ? error.message : String(error));
+    });
     this.recordActivity(typeof message.method === "string" ? message.method : typeof message.id === "number" ? "response" : "stdout-json");
     if (typeof message.id === "number" || typeof message.id === "string") {
       // Server-initiated requests have an independent ID space.
@@ -313,15 +342,11 @@ export class AppServerClient {
  * Metadata-only connection for the empty workspace. Never start/resume a
  * thread, send a turn, set a goal, or write Codex configuration.
  */
-export interface NativeMetadataClient {
-  request(method:string,params?:unknown,timeoutMs?:number):Promise<JsonObject>;
-}
-export async function withNativeMetadata<T>(project:string,options:AppServerOptions,manager:CodexAuthManager|null|undefined,read:(client:NativeMetadataClient)=>Promise<T>,signal?:AbortSignal):Promise<T>{
+export async function withNativeMetadata<T>(project:string,options:AppServerOptions,manager:CodexAuthManager|null|undefined,read:(client:NativeRpcClient)=>Promise<T>,signal?:AbortSignal):Promise<T>{
   const dir=await mkdtemp(join(tmpdir(),"supercodex-native-metadata-"));
   let release:(()=>Promise<void>)|null=null;
   let client:AppServerClient|undefined;
-  let shutdown:Promise<void>|undefined;
-  const stop=()=>shutdown??=(client?.stop()??Promise.resolve());
+  const stop=()=>client?.stop()??Promise.resolve();
   const abort=()=>{void stop().catch(()=>{});};
   try{
     signal?.throwIfAborted();
@@ -335,7 +360,9 @@ export async function withNativeMetadata<T>(project:string,options:AppServerOpti
     return await read(client);
   }finally{
     signal?.removeEventListener("abort",abort);
-    try{await stop();}finally{await release?.();await rm(dir,{recursive:true,force:true}).catch(()=>undefined);}
+    try{await stop();}finally{
+      try{await release?.();}finally{await rm(dir,{recursive:true,force:true}).catch(()=>undefined);}
+    }
   }
 }
 
@@ -471,8 +498,8 @@ export class AppServerRunner {
         throw new Error("app-server did not return a thread id");
       }
       nativeInfo.setRoot(activeThreadId);
+      infoWrite = infoWrite.then(()=>saveNativeSessionInfo(project,input.runId,nativeInfo.snapshot())).catch(()=>undefined);
       await infoWrite;
-      await saveNativeSessionInfo(project,input.runId,nativeInfo.snapshot());
       await saveRuntimeRecord(
         project,
         {
@@ -622,6 +649,12 @@ export class AppServerRunner {
       }
       returnCode = classification === "session_not_found" ? 2 : 1;
     } finally {
+      // A run is finished only after the host and connection-owned work stop.
+      await client.stop();
+      await modelLoad;
+      await infoWrite;
+      await Promise.allSettled([...rpcTasks]);
+      await expireInteractionRequests(project, input.runId).catch(() => undefined);
       await saveRuntimeRecord(
         project,
         {
@@ -639,11 +672,6 @@ export class AppServerRunner {
         },
         input.runId,
       ).catch(() => undefined);
-      await client.stop();
-      await modelLoad;
-      await infoWrite;
-      await Promise.allSettled([...rpcTasks]);
-      await expireInteractionRequests(project, input.runId).catch(() => undefined);
     }
 
     return {
@@ -1140,19 +1168,17 @@ function textTurnInput(text: string): JsonObject[] {
 
 type NativeGoal = { threadId: string; objective: string; status: NativeGoalStatus };
 
-const nativeGoalStatuses = new Set<NativeGoalStatus>(["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]);
-
 function decodeNativeGoal(response: JsonObject, threadId: string, objective?: string): NativeGoal | null {
   if (response.goal === null) return null;
   const goal = response.goal;
   if (!isPlainObject(goal) || goal.threadId !== threadId || typeof goal.objective !== "string" ||
-      typeof goal.status !== "string" || !nativeGoalStatuses.has(goal.status as NativeGoalStatus)) {
+      !isNativeGoalStatus(goal.status)) {
     throw new Error("Native goal protocol: malformed thread goal response");
   }
   if (objective !== undefined && goal.objective.trim() !== objective.trim()) {
     throw new Error("Native goal conflict: stored objective differs from requested objective");
   }
-  return { threadId, objective: goal.objective, status: goal.status as NativeGoalStatus };
+  return { threadId, objective: goal.objective, status: goal.status };
 }
 
 async function goalRpc(client: NativeRpcClient, method: string, params: JsonObject): Promise<JsonObject> {
