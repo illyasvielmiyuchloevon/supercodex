@@ -1130,7 +1130,12 @@ export function OpenTuiRuntime(props: {
     setThreadTitle(firstString(history?.name,prepared.name,prepared.preview));
     setTabLabel(prepared.runId);
     if(history)transcript.loadThreadHistory(history);
-    else await transcript.sync({nativeSessionPath:prepared.nativePath});
+    else{
+      await transcript.sync({nativeSessionPath:prepared.nativePath});
+      // A successfully rendered local history is also a snapshot; don't
+      // replay its old event log or tail the history during continuation.
+      nativeHistoryLoaded=transcript.snapshot().messages.length>0;
+    }
     publishTranscript();
     await refresh();
   };

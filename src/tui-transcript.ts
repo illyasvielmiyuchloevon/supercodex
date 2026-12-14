@@ -1,4 +1,4 @@
-import { open, stat } from "node:fs/promises";
+import { LogTail } from "./log-tail.js";
 import { isBulkOutputMethod, summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { TuiMessageProjection, type TuiMessage, type TuiMessagePartType, type TuiMessageRole } from "./opentui/message-projection.js";
@@ -22,14 +22,17 @@ interface TuiTranscriptSnapshot {
   sources: string[];
 }
 
+type TranscriptEntry = string | TuiMessage;
+
 export class TuiTranscriptSource {
   private readonly maxLines: number;
-  private readonly offsets = new Map<string, number>();
+  private readonly tail=new LogTail();
+  private syncQueue: Promise<unknown> = Promise.resolve();
   private readonly sources: string[] = [];
-  private readonly entries: string[] = [];
+  private readonly entries: TranscriptEntry[] = [];
+  private assistantEntries = new WeakSet<TuiMessage>();
   private readonly projection: TuiMessageProjection;
   private readonly nativeCallRoles = new Map<string, TuiMessageRole>();
-  private readonly pendingLineFragments = new Map<string, string>();
   private currentLineOpen = false;
   private truncatedLines = 0;
 
@@ -40,23 +43,26 @@ export class TuiTranscriptSource {
 
   snapshot(): TuiTranscriptSnapshot {
     const projection = this.projection.snapshot();
-    const prefix = this.truncatedLines > 0 ? [`[supercodex] transcript truncated ${this.truncatedLines} earlier lines`] : [];
+    const lines = this.entries.flatMap(entryLines);
+    const overflow = Math.max(0,lines.length-this.maxLines);
+    const truncatedLines = this.truncatedLines+overflow;
+    const prefix = truncatedLines > 0 ? [`[supercodex] transcript truncated ${truncatedLines} earlier lines`] : [];
     return {
-      lines: [...prefix, ...this.entries],
+      lines: [...prefix, ...lines.slice(overflow)],
       messages: projection.messages,
-      totalLines: this.entries.length + this.truncatedLines,
-      truncatedLines: this.truncatedLines,
+      totalLines: lines.length + this.truncatedLines,
+      truncatedLines,
       sources: [...this.sources],
     };
   }
 
   reset(): void {
-    this.offsets.clear();
+    this.tail.reset();
+    this.assistantEntries=new WeakSet();
     this.sources.splice(0, this.sources.length);
     this.entries.splice(0, this.entries.length);
     this.projection.reset();
     this.nativeCallRoles.clear();
-    this.pendingLineFragments.clear();
     this.currentLineOpen = false;
     this.truncatedLines = 0;
   }
@@ -85,21 +91,27 @@ export class TuiTranscriptSource {
         if(item.type==="userMessage"){
           const text=nativeContentText(item.content);
           if(text)this.appendText("[user] "+text+"\n",{inline:false});
-        }else if(item.type==="agentMessage"&&typeof item.text==="string"){
-          this.appendText("[assistant] "+item.text+"\n",{inline:false});
         }
       }
       if(turn.status==="failed"||turn.status==="interrupted")this.appendEventLine(JSON.stringify({method:"turn/completed",params:{threadId:thread.id,turn}}));
     }
   }
 
-  async sync(paths: TuiTranscriptPaths): Promise<boolean> {
+  sync(paths: TuiTranscriptPaths): Promise<boolean> {
+    const job=this.syncQueue.then(()=>this.syncPaths(paths));
+    this.syncQueue=job.catch(()=>{});
+    return job;
+  }
+
+  private async syncPaths(paths:TuiTranscriptPaths):Promise<boolean>{
     let changed = false;
-    if (paths.nativeSessionPath) {
-      changed = (await this.pollPath(paths.nativeSessionPath, "native")) || changed;
-    }
+    // A live event log is the authoritative incremental source. Native
+    // session JSONL is a history fallback, not a second live event stream.
     if (paths.eventLogPath) {
       changed = (await this.pollPath(paths.eventLogPath, "event")) || changed;
+    }
+    if (paths.nativeSessionPath&&(!paths.eventLogPath||!this.tail.has(paths.eventLogPath))) {
+      changed = (await this.pollPath(paths.nativeSessionPath, "native")) || changed;
     }
     if (paths.stderrPath) {
       changed = (await this.pollPath(paths.stderrPath, "stderr")) || changed;
@@ -107,75 +119,28 @@ export class TuiTranscriptSource {
     return changed;
   }
 
-  private async pollPath(path: string, kind: "event" | "native" | "stderr"): Promise<boolean> {
-    let size: number;
-    try {
-      size = (await stat(path)).size;
-    } catch {
-      return false;
-    }
-    const previousOffset = this.offsets.get(path) ?? 0;
-    const start = size < previousOffset ? 0 : previousOffset;
-    if (size < previousOffset) {
-      this.pendingLineFragments.delete(path);
-    }
-    if (size <= start) {
-      this.offsets.set(path, size);
-      this.addSource(path);
-      return false;
-    }
-
-    const text = await readFileRange(path, start, size - start);
-    this.offsets.set(path, size);
-    this.addSource(path);
-    if (!text) {
-      return false;
-    }
-    this.consumeLogText(path, text, kind);
-    return true;
-  }
-
-  private consumeLogText(path: string, text: string, kind: "event" | "native" | "stderr"): void {
-    for (const line of this.completeLogLines(path, text)) {
-      if (!line && kind === "stderr") {
-        continue;
-      }
-      if (kind === "event") {
-        this.appendEventLine(line);
-      } else if (kind === "native") {
-        this.appendNativeSessionLine(line);
-      } else {
-        if (shouldSuppressCodexStderr(line)) {
-          continue;
-        }
+  private async pollPath(path:string,kind:"event"|"native"|"stderr"):Promise<boolean>{
+    const changed=await this.tail.poll(path,line=>{
+      if(kind==="event")this.appendEventLine(line,path);
+      else if(kind==="native")this.appendNativeSessionLine(path,line);
+      else if(line&&!shouldSuppressCodexStderr(line)){
         this.projection.appendStderr(line);
-        this.appendText(`[codex app-server] ${line}\n`, { inline: false });
+        this.appendText(`[codex app-server] ${line}\n`,{inline:false});
       }
-    }
+    });
+    if(this.tail.has(path))this.addSource(path);
+    return changed;
   }
 
-  private completeLogLines(path: string, text: string): string[] {
-    const combined = `${this.pendingLineFragments.get(path) ?? ""}${text}`;
-    if (!combined) {
-      return [];
-    }
-    const lines = combined.split(/\r?\n/);
-    if (combined.endsWith("\n")) {
-      this.pendingLineFragments.delete(path);
-      if (lines.at(-1) === "") lines.pop();
-      return lines;
-    }
-    this.pendingLineFragments.set(path, lines.pop() ?? "");
-    return lines;
-  }
-
-  private appendNativeSessionLine(line: string): void {
+  private appendNativeSessionLine(source:string,line: string): void {
     if (!line.trim()) {
       return;
     }
     let event: JsonObject;
     try {
-      event = JSON.parse(line) as JsonObject;
+      const value:unknown=JSON.parse(line);
+      if(!isPlainObject(value))throw Error("Invalid native history record");
+      event=value;
     } catch {
       this.projection.appendStderr(line);
       this.appendText(`[codex session] ${line}\n`, { inline: false });
@@ -189,15 +154,15 @@ export class TuiTranscriptSource {
     const item = event.payload;
     const itemType = typeof item.type === "string" ? item.type : "";
     if (itemType === "message") {
-      this.appendNativeMessageItem(item);
+      this.appendNativeMessageItem(source,item);
       return;
     }
     if (itemType === "function_call") {
-      this.appendNativeFunctionCall(item);
+      this.appendNativeFunctionCall(source,item);
       return;
     }
     if (itemType === "function_call_output") {
-      this.appendNativeFunctionOutput(item);
+      this.appendNativeFunctionOutput(source,item);
       return;
     }
     if (itemType === "reasoning") {
@@ -205,6 +170,7 @@ export class TuiTranscriptSource {
       if (text) {
         this.appendNativeProjection({
           id: firstString(item.id),
+          source,
           role: "reasoning",
           title: "reasoning",
           partType: "reasoning",
@@ -215,7 +181,7 @@ export class TuiTranscriptSource {
     }
   }
 
-  private appendNativeMessageItem(item: JsonObject): void {
+  private appendNativeMessageItem(source:string,item: JsonObject): void {
     const role = nativeMessageRole(item.role);
     if (!role) {
       return;
@@ -227,6 +193,7 @@ export class TuiTranscriptSource {
     const phase = typeof item.phase === "string" ? item.phase : "";
     this.appendNativeProjection({
       id: firstString(item.id),
+      source,
       role,
       title: nativeMessageTitle(role, phase),
       partType: "text",
@@ -235,7 +202,7 @@ export class TuiTranscriptSource {
     });
   }
 
-  private appendNativeFunctionCall(item: JsonObject): void {
+  private appendNativeFunctionCall(source:string,item: JsonObject): void {
     const name = firstString(item.name) ?? "tool";
     const callId = firstString(item.call_id, item.id);
     const args = parseNativeArguments(item.arguments);
@@ -244,10 +211,11 @@ export class TuiTranscriptSource {
     const text = command ?? `${name} ${nativeContentText(args) || compactNativeValue(item.arguments)}`.trim();
     const role = isShell ? "command" : "tool";
     if (callId) {
-      this.nativeCallRoles.set(callId, role);
+      this.nativeCallRoles.set(JSON.stringify([source,callId]), role);
     }
     this.appendNativeProjection({
       id: callId,
+      source,
       role,
       title: isShell ? "command" : name,
       partType: isShell ? "command" : "tool",
@@ -256,16 +224,17 @@ export class TuiTranscriptSource {
     });
   }
 
-  private appendNativeFunctionOutput(item: JsonObject): void {
+  private appendNativeFunctionOutput(source:string,item: JsonObject): void {
     const callId = firstString(item.call_id, item.id);
     const text = nativeContentText(item.output) || nativeContentText(item.content);
     if (!text) {
       return;
     }
-    const role = callId ? this.nativeCallRoles.get(callId) ?? "tool" : "tool";
+    const role = callId ? this.nativeCallRoles.get(JSON.stringify([source,callId])) ?? "tool" : "tool";
     const visibleText = role === "command" || role === "tool" ? compactNativeToolOutput(text) : text;
     this.appendNativeProjection({
       id: callId,
+      source,
       role,
       title: "tool output",
       partType: role === "command" ? "command-output" : "tool",
@@ -276,6 +245,7 @@ export class TuiTranscriptSource {
 
   private appendNativeProjection(input: {
     id?: string | null;
+    source?: string;
     role: TuiMessageRole;
     title: string;
     partType: TuiMessagePartType;
@@ -283,29 +253,36 @@ export class TuiTranscriptSource {
     status?: string;
     metadata?: JsonObject;
   }): void {
-    this.projection.appendExternalPart(input);
+    const message=this.projection.appendExternalPart(input);
+    if(input.role==="assistant"&&message){
+      this.appendAssistantEntry(message);
+      return;
+    }
     this.closeOpenLine();
     for (const line of splitTextLines(input.text)) {
       this.appendText(`${nativeTranscriptPrefix(input.role)}${line ? ` ${line}` : ""}\n`, { inline: false });
     }
   }
 
-  private appendEventLine(line: string): void {
+  private appendEventLine(line: string,source?:string): void {
     if (!line.trim()) {
       return;
     }
     let message: JsonObject;
     try {
-      message = JSON.parse(line) as JsonObject;
+      const value:unknown=JSON.parse(line);
+      if(!isPlainObject(value))throw Error("Invalid native event record");
+      message=value;
     } catch {
       this.projection.appendStderr(line);
       this.appendText(`[codex app-server] ${line}\n`, { inline: false });
       return;
     }
 
-    this.projection.consumeEvent(message);
+    const assistant=this.projection.consumeEvent(message,source);
+    if(assistant)this.appendAssistantEntry(assistant);
     const method = typeof message.method === "string" ? message.method : "";
-    if (isBulkOutputMethod(method)) {
+    if (isBulkOutputMethod(method)||method==="item/agentMessage/delta") {
       return;
     }
 
@@ -313,6 +290,15 @@ export class TuiTranscriptSource {
     if (summary) {
       this.appendText(summary.text, { inline: Boolean(summary.inline) });
     }
+  }
+
+  // Both live deltas and the final snapshot refer to one mutable item. The
+  // compact view anchors it once and renders its current text at snapshot.
+  private appendAssistantEntry(message:TuiMessage):void{
+    if(this.assistantEntries.has(message))return;
+    this.assistantEntries.add(message);
+    this.closeOpenLine();
+    this.pushEntry(message);
   }
 
   private appendText(text: string, options: { inline: boolean }): void {
@@ -338,8 +324,9 @@ export class TuiTranscriptSource {
   }
 
   private appendFragment(fragment: string): void {
-    if (this.currentLineOpen && this.entries.length > 0) {
-      this.entries[this.entries.length - 1] = `${this.entries[this.entries.length - 1] ?? ""}${fragment}`;
+    const last=this.entries.at(-1);
+    if (this.currentLineOpen && typeof last==="string") {
+      this.entries[this.entries.length - 1] = last+fragment;
       return;
     }
     this.pushLine(fragment);
@@ -351,11 +338,14 @@ export class TuiTranscriptSource {
   }
 
   private pushLine(line: string): void {
-    this.entries.push(line);
-    if (this.entries.length > this.maxLines) {
-      const overflow = this.entries.length - this.maxLines;
-      this.entries.splice(0, overflow);
-      this.truncatedLines += overflow;
+    this.pushEntry(line);
+  }
+
+  private pushEntry(entry:TranscriptEntry):void{
+    this.entries.push(entry);
+    if(this.entries.length>this.maxLines){
+      const removed=this.entries.splice(0,this.entries.length-this.maxLines);
+      this.truncatedLines+=removed.reduce((sum,value)=>sum+entryLines(value).length,0);
     }
   }
 
@@ -489,25 +479,10 @@ function defaultMaxTranscriptLines(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 20_000;
 }
 
-async function readFileRange(path: string, start: number, length: number): Promise<string> {
-  if (length <= 0) {
-    return "";
-  }
-  const handle = await open(path, "r");
-  try {
-    const buffer = Buffer.alloc(length);
-    let total = 0;
-    while (total < length) {
-      const result = await handle.read(buffer, total, length - total, start + total);
-      if (result.bytesRead === 0) {
-        break;
-      }
-      total += result.bytesRead;
-    }
-    return buffer.subarray(0, total).toString("utf8");
-  } finally {
-    await handle.close();
-  }
+function entryLines(entry:TranscriptEntry):string[]{
+  if(typeof entry==="string")return [entry];
+  const text=entry.parts.filter(part=>part.type==="text").map(part=>part.text).join("");
+  return text?splitTextLines(text).map(line=>line?"[assistant] "+line:""):[];
 }
 
 function isPlainObject(value: unknown): value is JsonObject {
