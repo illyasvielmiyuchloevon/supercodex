@@ -65,12 +65,8 @@ export async function readNativeModelRecord(project:string,runId?:string|null):P
   const models=normalizeNativeModels(value.models);
   return {scope:value.scope,fetchedAt:value.fetchedAt,models};
 }
-export async function readNativeModels(project:string,runId?:string|null):Promise<NativeModel[]>{
-  const value=await readJson<unknown>(path(project,runId),null);
-  return normalizeNativeModels(object(value)?value.models:value);
-}
-export async function saveNativeModels(project:string,runId:string|null|undefined,models:NativeModel[],scope?:string):Promise<void>{
-  await writeJsonAtomic(path(project,runId),scope?{scope,fetchedAt:Date.now(),models:normalizeNativeModels(models)}:normalizeNativeModels(models));
+export async function saveNativeModels(project:string,runId:string|null|undefined,models:NativeModel[],scope:string):Promise<void>{
+  await writeJsonAtomic(path(project,runId),{scope,fetchedAt:Date.now(),models:normalizeNativeModels(models)});
 }
 export function findNativeModel(models:NativeModel[],selected?:string|null):NativeModel|undefined {
   return models.find(m=>m.id===selected||m.model===selected) ?? (selected?undefined:models.find(m=>m.isDefault)??models[0]);

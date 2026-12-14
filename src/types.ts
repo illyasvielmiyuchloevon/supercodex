@@ -1,5 +1,3 @@
-import type { PathLike } from "node:fs";
-
 export type JsonObject = Record<string, unknown>;
 
 // Model-dependent native protocol identifier.
@@ -27,22 +25,3 @@ export interface CodexRunResult {
   durationSeconds: number;
   command: string[];
 }
-
-export function isRunOk(result: CodexRunResult): boolean {
-  return result.returnCode === 0 && result.classification === "success";
-}
-
-export function isRecoverableClassification(classification: string): boolean {
-  return new Set([
-    "context_compaction_failed",
-    "context_window_exceeded",
-    "network_transient",
-    "remote_compaction_failed",
-    "session_not_found",
-    "startup_no_output_timeout",
-    "timeout",
-    "idle_timeout",
-  ]).has(classification);
-}
-
-export type FilePath = string | PathLike;

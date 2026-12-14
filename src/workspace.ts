@@ -33,12 +33,12 @@ export async function ensureSupercodexGitignore(project: string): Promise<boolea
 export async function loadNativeSessionState(projectInput: string, runId?: string | null) {
   const project = resolve(projectInput);
   const [saved, runtime] = await Promise.all([
-    readJson<JsonObject>(sessionRecordPath(project, runId), {}).then(nativeRecord),
+    readJson<unknown>(sessionRecordPath(project, runId), {}).then(sessionRecord),
     loadRuntimeRecord(project, runId),
   ]);
   const session = recoverSession(saved, runtime);
   const sameThread = !runtime.thread_id || runtime.thread_id === session.thread_id;
-  return { session, runtime, goalStatus: (sameThread ? runtime.goal_status : undefined) ?? session.goal_status ?? null,
+  return { session, runtime, goalStatus: sameThread && runtime.goal_status !== undefined ? runtime.goal_status : session.goal_status ?? null,
     status: runtime.status ?? "idle" };
 }
 
@@ -51,15 +51,15 @@ export function runtimeRecordPath(project: string, runId?: string | null): strin
 }
 
 export async function saveSessionRecord(project: string, data: JsonObject, runId?: string | null): Promise<void> {
-  await writeJsonAtomic(sessionRecordPath(project, runId), { ...nativeRecord(data), updatedAt: nowIso() });
+  await writeJsonAtomic(sessionRecordPath(project, runId), { ...sessionRecord(data), updatedAt: nowIso() });
 }
 
 export async function loadRuntimeRecord(project: string, runId?: string | null): Promise<JsonObject> {
-  return nativeRecord(await readJson<JsonObject>(runtimeRecordPath(project, runId), {}));
+  return runtimeRecord(await readJson<unknown>(runtimeRecordPath(project, runId), {}));
 }
 
 export async function saveRuntimeRecord(project: string, data: JsonObject, runId?: string | null): Promise<void> {
-  await writeJsonAtomic(runtimeRecordPath(project, runId), { ...nativeRecord(data), updatedAt: nowIso() });
+  await writeJsonAtomic(runtimeRecordPath(project, runId), { ...runtimeRecord(data), updatedAt: nowIso() });
 }
 
 function recoverSession(session: JsonObject, runtime: JsonObject): JsonObject {
@@ -88,22 +88,37 @@ export async function recordProgress(project: string, event: string, message: st
 function normalizeGitignoreRule(value: string): string {
   return value.trim().replaceAll("\\", "/").replace(/^\/+/, "");
 }
-// Filter abandoned state at the boundary, not by deleting the user's files.
-function nativeRecord(data: JsonObject): JsonObject {
-  const copy = { ...data };
-  // Older records called the same native thread a session. Normalize only at
-  // this storage boundary; never create a second identifier in new records.
-  const thread = firstRuntimeString(copy.thread_id, copy.session_id);
-  if (thread) copy.thread_id = thread;
-  delete copy.session_id;
-  delete copy.recoveredFromRuntime;
-  for (const key of ["mode","phase","stage","stage_id","task","task_id","work_kind","nextWork",
-    "currentStageId","currentTaskId","milestone","milestone_id","cycle","plan_review_completed",
-    "autoDevState","docsPresent","missingDocs","planTasks","phaseLocked","done"]) {
-    delete copy[key];
+// Persist only fields owned by the native-session frontend. Unknown historical
+// scheduler metadata is ignored; reading never rewrites the user's files.
+const sharedRecordFields = ["thread_id", "turn_id", "goal_status", "updatedAt"] as const;
+const sessionFields = [...sharedRecordFields, "goal_objective", "title", "name", "preview",
+  "nativeSessionPath", "originator", "lastClassification", "lastEventLog", "lastStderrLog",
+  "dryRun", "lastReturnCode", "lastPromptLog", "lastCommand"] as const;
+const runtimeFields = [...sharedRecordFields, "status", "eventLogPath", "stderrPath",
+  "promptPath", "command", "startedAt", "classification", "returnCode", "durationSeconds",
+  "nativeSessionPath"] as const;
+
+function projectRecord(value: unknown, fields: readonly string[]): JsonObject {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const input = value as JsonObject;
+  const result: JsonObject = {};
+  for (const key of fields) {
+    if (Object.hasOwn(input, key)) result[key] = input[key];
   }
-  return copy;
+  // The historical session_id alias is normalized at this boundary only.
+  const thread = firstRuntimeString(input.thread_id, input.session_id);
+  if (thread) result.thread_id = thread;
+  return result;
 }
+
+function sessionRecord(value: unknown): JsonObject {
+  return projectRecord(value, sessionFields);
+}
+
+function runtimeRecord(value: unknown): JsonObject {
+  return projectRecord(value, runtimeFields);
+}
+
 function firstRuntimeString(...values: unknown[]): string | null {
   return values.find((value): value is string => typeof value === "string" && value.trim().length > 0) ?? null;
 }

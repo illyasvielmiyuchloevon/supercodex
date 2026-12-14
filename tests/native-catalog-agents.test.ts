@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decodeModels, loadNativeModels, findNativeModel } from "../src/native-models.js";
 import { nativeSlashCall } from "../src/native-commands.js";
-import { NativeSessionProjection } from "../src/native-session-info.js";
+import { NativeSessionProjection, readNativeSessionInfo, saveNativeSessionInfo } from "../src/native-session-info.js";
 test("model catalog exposes server-provided reasoning capabilities and pagination",async()=>{
  const sample={id:"new-model",model:"model-id",displayName:"Native model",hidden:false,isDefault:true,defaultReasoningEffort:"high",supportedReasoningEfforts:[{reasoningEffort:"persistent",description:"Long running"}]};
  const calls:unknown[]=[];
@@ -26,4 +29,27 @@ test("agent projection scopes native child state to the current thread tree",()=
  assert.equal(state.snapshot().agents.length,1);assert.equal(state.snapshot().agents[0]?.status,"completed");
  state.consume({method:"thread/goal/updated",params:{threadId:"root",goal:{status:"active"}}});
  assert.equal(state.snapshot().goal?.status,"active");
+});
+
+
+test("native projections belong to one native thread and never inherit another thread's goal",async()=>{
+ const project=await mkdtemp(join(tmpdir(),"supercodex-projection-"));
+ const projection=new NativeSessionProjection();
+ assert.equal(projection.consume({method:"thread/goal/updated",params:{goal:{objective:"unscoped"}}}),false);
+ projection.setRoot("thread-a");
+ projection.consume({method:"thread/goal/updated",params:{threadId:"thread-a",goal:{objective:"A",status:"active"}}});
+ projection.consume({method:"turn/plan/updated",params:{threadId:"thread-a",plan:[{step:"A"}]}});
+ await saveNativeSessionInfo(project,"run",projection.snapshot());
+ assert.equal((await readNativeSessionInfo(project,"run","thread-a")).goal?.objective,"A");
+ assert.deepEqual(await readNativeSessionInfo(project,"run","thread-b"),{threadId:null,agents:[]});
+ projection.setRoot("thread-b");
+ assert.equal(projection.snapshot().goal,undefined);
+ assert.equal(projection.snapshot().plan,undefined);
+ const dir=join(project,".supercodex","runtime");
+ await mkdir(dir,{recursive:true});
+ const old={agents:[],goal:{objective:"old unscoped"}};
+ const file=join(dir,"native-session-info.json");
+ await writeFile(file,JSON.stringify(old));
+ assert.deepEqual(await readNativeSessionInfo(project,undefined,"thread-a"),{threadId:null,agents:[]});
+ assert.deepEqual(JSON.parse(await readFile(file,"utf8")),old);
 });
