@@ -79,27 +79,33 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
 
   console.log(`SuperCodex · ${project} · /help`);
 
+  let polling = false;
   const interval = setInterval(() => {
+    if (polling) return;
+    polling = true;
     void (async () => {
       if (viewingHistory) return;
       const run = activeRunId;
+      const currentTail = tail;
       const runtime = await loadRuntimeRecord(project, run);
       if (run !== activeRunId || viewingHistory) return;
       currentEventLog = typeof runtime.eventLogPath === "string" ? runtime.eventLogPath : currentEventLog;
       currentStderrLog = typeof runtime.stderrPath === "string" ? runtime.stderrPath : currentStderrLog;
       if (currentEventLog) {
-        await tail.poll(currentEventLog, renderEventLogLine);
+        await currentTail.poll(currentEventLog, line => {
+          if (run === activeRunId && currentTail === tail && !viewingHistory) renderEventLogLine(line);
+        });
       }
-      if (currentStderrLog) {
-        await tail.poll(currentStderrLog, (line) => {
-          if (line.trim() && !shouldSuppressCodexStderr(line)) {
+      if (currentStderrLog && run === activeRunId && currentTail === tail && !viewingHistory) {
+        await currentTail.poll(currentStderrLog, (line) => {
+          if (run === activeRunId && currentTail === tail && !viewingHistory && line.trim() && !shouldSuppressCodexStderr(line)) {
             output.write(`\n[codex app-server] ${line}\n`);
           }
         });
       }
     })().catch((error) => {
       output.write(`\n[supercodex attach] ${error instanceof Error ? error.message : String(error)}\n`);
-    });
+    }).finally(() => { polling = false; });
   }, options.pollMs ?? 1000);
 
   const rl = createInterface({ input, output });

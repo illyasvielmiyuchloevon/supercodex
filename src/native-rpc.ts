@@ -1,6 +1,5 @@
-import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readJson, writeJsonAtomic } from "./fs-utils.js";
+import { listJsonFiles, readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 import { redactNativeValue } from "./native-events.js";
@@ -23,7 +22,7 @@ export function validateNativeRpc(method: string, params?: unknown): { method: s
   if (!params || typeof params !== "object" || Array.isArray(params)) throw new Error("RPC params must be a JSON object.");
   return { method, params: params as JsonObject };
 }
-export interface NativeRpcResult {
+interface NativeRpcResult {
   id: string;
   method: string;
   result?: unknown;
@@ -32,16 +31,29 @@ export interface NativeRpcResult {
 function resultsDir(project: string, runId?: string | null): string {
   return join(supercodexDataRoot(project, runId), "rpc-results");
 }
+function validResultId(id: string): boolean {
+  return /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id);
+}
 export async function saveNativeRpcResult(project: string, runId: string | null | undefined, result: NativeRpcResult): Promise<void> {
+  if (!validResultId(result.id)) throw new Error("Invalid RPC result ID.");
   await writeJsonAtomic(join(resultsDir(project, runId), result.id + ".json"), redactNativeValue(result));
 }
-export async function readNativeRpcResults(project: string, runId?: string | null): Promise<NativeRpcResult[]> {
-  const dir = resultsDir(project, runId);
-  const entries = await readdir(dir).catch(() => []);
+
+/** Poll a particular request without enumerating or parsing unrelated results. */
+export async function readNativeRpcResult(project: string, runId: string | null | undefined, id: string): Promise<NativeRpcResult | null> {
+  if (!validResultId(id)) return null;
+  const result = await readJson<NativeRpcResult | null>(join(resultsDir(project, runId), id + ".json"), null);
+  return result?.id === id && typeof result.method === "string" && result.method ? result : null;
+}
+
+export async function readNativeRpcResults(project: string, runId?: string | null, excludedIds?: ReadonlySet<string>): Promise<NativeRpcResult[]> {
+  const entries = await listJsonFiles(resultsDir(project, runId));
   const results: NativeRpcResult[] = [];
-  for (const name of entries.filter(name => name.endsWith(".json"))) {
-    const result = await readJson<NativeRpcResult | null>(join(dir, name), null);
-    if (result?.id && result.method) results.push(result);
+  for (const name of entries) {
+    const id = name.slice(0, -5);
+    if (excludedIds?.has(id)) continue;
+    const result = await readNativeRpcResult(project, runId, id);
+    if (result) results.push(result);
   }
   return results;
 }

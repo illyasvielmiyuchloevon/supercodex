@@ -4,17 +4,17 @@ import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { TuiMessageProjection, type TuiMessage, type TuiMessagePartType, type TuiMessageRole } from "./opentui/message-projection.js";
 import type { JsonObject } from "./types.js";
 
-export interface TuiTranscriptPaths {
+interface TuiTranscriptPaths {
   nativeSessionPath?: string | null;
   eventLogPath?: string | null;
   stderrPath?: string | null;
 }
 
-export interface TuiTranscriptOptions {
+interface TuiTranscriptOptions {
   maxLines?: number;
 }
 
-export interface TuiTranscriptSnapshot {
+interface TuiTranscriptSnapshot {
   lines: string[];
   messages: TuiMessage[];
   totalLines: number;

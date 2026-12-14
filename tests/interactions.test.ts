@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -8,6 +8,7 @@ import {
   captureInteractionRequest,
   chooseInteraction,
   isInteractionRequest,
+  handledInteractionsDir,
   markInteractionHandled,
   readInteractionResponses,
   readPendingInteractions,
@@ -91,4 +92,24 @@ test("wrong approval choice never falls back to accept", async () => {
   const record=await captureInteractionRequest(project,{id:8,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["accept","decline"]}},"run");
   await assert.rejects(chooseInteraction(project,record.id,"invalid","run"),/Invalid choice/);
   assert.equal((await readInteractionResponses(project,"run")).length,0);
+});
+
+
+test("handling one native request preserves the other pending requests",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-approval-isolation-"));
+  const request=(id:number)=>({id,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["accept","decline"]}});
+  const first=await captureInteractionRequest(project,request(1),"run");
+  const second=await captureInteractionRequest(project,request(2),"run");
+  await chooseInteraction(project,first.id,"decline","run");
+  const [response]=await readInteractionResponses(project,"run");
+  assert.equal(response?.id,first.id);
+  await markInteractionHandled(project,response!,"run");
+  assert.deepEqual((await readPendingInteractions(project,"run")).map(item=>item.id),[second.id]);
+  assert.deepEqual(await readInteractionResponses(project,"run"),[]);
+  const dir=handledInteractionsDir(project,"run");
+  const files=await readdir(dir);
+  assert.equal(files.length,1);
+  const archived=JSON.parse(await readFile(join(dir,files[0]!),"utf8"));
+  assert.equal(archived.id,first.id);
+  assert.equal(archived.status,"handled");
 });

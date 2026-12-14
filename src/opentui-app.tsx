@@ -7,7 +7,7 @@ import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount }
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, queryNativeModelCatalog, withNativeMetadata, type AppServerOptions } from "./app-server.js";
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession } from "./control.js";
-import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
+import { parseNativeRpc, readNativeRpcResult, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
 import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
 import { modelPreference, effortPreference, preferredEffort } from "./model-preferences.js";
@@ -782,7 +782,7 @@ export function OpenTuiRuntime(props: {
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
   const [pickerSelection, setPickerSelection] = createSignal(0);
   const [toasts, setToasts] = createSignal<AgentToastRecord[]>([]);
-  const [pollTimer, setPollTimer] = createSignal<ReturnType<typeof setInterval> | null>(null);
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
   const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const pollMs = Number(process.env.SUPERCODEX_POLL_MS ?? "500");
   const publishTranscript = () => {
@@ -852,43 +852,62 @@ export function OpenTuiRuntime(props: {
     if(disposed)return;
     const run=runId(),source=transcript;
     const owned=props.mode==="attach"||Boolean(currentSessionTask());
-    const snapshot = await loadNativeSessionState(props.project, run);
+    const historyLoaded = nativeHistoryLoaded;
+    const kind = tabKind();
+    const excludedRpcIds = new Set([...shownRpcResults, ...metadataRequests]);
+    const [snapshot, pending, currentTuiConfig, settings, effective, account, modelRecord, rpcResults] = await Promise.all([
+      loadNativeSessionState(props.project, run),
+      owned ? readPendingInteractions(props.project, run) : Promise.resolve([]),
+      readAgentTuiConfig(props.project, run),
+      readSessionSettings(props.project, run),
+      readEffectiveCodexConfig(props.authManager),
+      props.authManager.activeAccount(),
+      owned ? readNativeModelRecord(props.project, run) : Promise.resolve(null),
+      owned ? readNativeRpcResults(props.project, run, excludedRpcIds) : Promise.resolve([]),
+    ]);
+    const stillCurrent = () => !disposed && run === runId() && source === transcript &&
+      owned === (props.mode === "attach" || Boolean(currentSessionTask()));
+    if (!stillCurrent()) return;
     const {runtime, session} = snapshot;
     const nativeSessionPath = firstString(session.nativeSessionPath, runtime.nativeSessionPath);
     const eventLogPath = firstString(runtime.eventLogPath, session.lastEventLog);
     const stderrPath = firstString(runtime.stderrPath, session.lastStderrLog);
     // A native history snapshot already contains the saved turns.
-    if(!nativeHistoryLoaded)await source.sync({nativeSessionPath,eventLogPath,stderrPath});
-    else if(tabKind()!=="history")await source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)});
-    const pending = owned?await readPendingInteractions(props.project,run):[];
-    const currentTuiConfig = await readAgentTuiConfig(props.project, run);
-    const info = await readNativeSessionInfo(props.project,run,session.thread_id??runtime.thread_id);
-    const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSessionSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
-    if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(currentSessionTask())))return;
+    const [logChanged, info] = await Promise.all([
+      !historyLoaded ? source.sync({nativeSessionPath,eventLogPath,stderrPath}) :
+        kind !== "history" ? source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)}) : Promise.resolve(false),
+      readNativeSessionInfo(props.project,run,session.thread_id??runtime.thread_id),
+    ]);
+    if (logChanged && !disposed && source === transcript) publishTranscript();
+    if (!stillCurrent()) return;
+    let transcriptChanged = false;
     if(!catalog.currentScope()||observedAccount!==account){
       const changed=observedAccount!==undefined&&observedAccount!==account;
       observedAccount=account;await catalog.syncScope();
       if(changed&&!owned&&props.mode==="managed")discoverCatalog(true);
     }
-    if(disposed||run!==runId()||source!==transcript)return;
+    if (!stillCurrent()) return;
     if(owned){
       if(modelRecord&&modelRecord.scope!==catalog.currentScope()?.key)await catalog.syncScope();
       catalog.observe(modelRecord);
     }
+    if (!stillCurrent()) return;
     setInteractions(pending);
     for (const question of pending) {
       if (question.method === "item/tool/requestUserInput" && !question.choices.length && !shownQuestions.has(question.id)) {
         shownQuestions.add(question.id);
         transcript.appendLocal("[Codex question] " + question.summary);
+        transcriptChanged = true;
       }
     }
     for (const result of rpcResults) {
       if (shownRpcResults.has(result.id)||metadataRequests.has(result.id)) continue;
       shownRpcResults.add(result.id);
       transcript.appendLocal("[RPC " + result.method + "] " + (result.error ?? JSON.stringify(result.result, null, 2)));
+      transcriptChanged = true;
     }
     setTuiConfig({...currentTuiConfig,...(selectedLanguage()?{language:selectedLanguage(),locale:locale()}: {})});
-    publishTranscript();
+    if (transcriptChanged) publishTranscript();
     setStatus({
       runId: run,
       goalStatus: snapshot.goalStatus,
@@ -926,12 +945,11 @@ export function OpenTuiRuntime(props: {
     publishTranscript();
     draftReady=(async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();if(props.mode==="managed")discoverCatalog(true);})().catch(error=>{showToast(formatError(error),"error");});
     let polling=false;
-    const timer = setInterval(() => {
+    pollTimer = setInterval(() => {
       if(polling)return;
       polling=true;
       void refresh().catch(error=>showToast(formatError(error),"error")).finally(()=>polling=false);
     }, Math.max(200,pollMs));
-    setPollTimer(timer);
   });
 
   onCleanup(() => {
@@ -940,8 +958,7 @@ export function OpenTuiRuntime(props: {
     // the renderer is destroyed by its host rather than the explicit command.
     if(props.mode==="managed")for(const id of sessionTasks().keys())void requestCloseSession(props.project,id).catch(()=>{});
     catalog.close();
-    const timer = pollTimer();
-    if (timer) clearInterval(timer);
+    if (pollTimer) clearInterval(pollTimer);
     for (const toastTimer of toastTimers.values()) {
       clearTimeout(toastTimer);
     }
@@ -1076,7 +1093,7 @@ export function OpenTuiRuntime(props: {
       metadataRequests.add(request.id);
       const deadline=Date.now()+16000;
       while(!disposed&&Date.now()<deadline){
-        const result=(await readNativeRpcResults(props.project,owner)).find(r=>r.id===request.id);
+        const result=await readNativeRpcResult(props.project,owner,request.id);
         if(result){if(result.error)throw Error(result.error);if(!isObject(result.result))throw Error("Invalid native response");return result.result;}
         await new Promise(r=>setTimeout(r,50));
       }

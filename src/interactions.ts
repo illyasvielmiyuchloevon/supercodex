@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
+import { listJsonFiles, nowIso, readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 
@@ -54,7 +54,7 @@ export function isInteractionRequest(message: JsonObject): boolean {
   return (typeof message.id === "number" || typeof message.id === "string") && typeof message.method === "string" && interactionMethods.has(message.method);
 }
 
-export function interactionsRoot(project: string, runId?: string | null): string {
+function interactionsRoot(project: string, runId?: string | null): string {
   return join(supercodexDataRoot(project, runId), "interactions");
 }
 
@@ -75,13 +75,13 @@ export function handledInteractionsDir(project: string, runId?: string | null): 
 export async function expireInteractionRequests(project: string, runId?: string | null): Promise<void> {
   const pending = pendingInteractionsDir(project, runId);
   const expired = join(interactionsRoot(project, runId), "expired");
-  const entries = await readdir(pending).catch(() => []);
+  const entries = await listJsonFiles(pending);
   if (entries.length) await mkdir(expired, { recursive: true });
-  for (const name of entries.filter(name => name.endsWith(".json"))) {
+  for (const name of entries) {
     await rename(join(pending, name), join(expired, name)).catch(() => undefined);
   }
   const responses = respondedInteractionsDir(project, runId);
-  for (const name of (await readdir(responses).catch(() => [])).filter(name => name.endsWith(".json"))) {
+  for (const name of await listJsonFiles(responses)) {
     await rm(join(responses, name), { force: true });
   }
 }
@@ -107,14 +107,7 @@ export async function captureInteractionRequest(project: string, request: JsonOb
 export async function readPendingInteractions(project: string, runId?: string | null): Promise<Array<InteractionRecord & { path: string }>> {
   const dir = pendingInteractionsDir(project, runId);
   const result: Array<InteractionRecord & { path: string }> = [];
-  if (!(await pathExists(dir))) {
-    return result;
-  }
-  const entries = (await readdir(dir, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-    .map((entry) => entry.name)
-    .sort();
-  for (const entry of entries) {
+  for (const entry of await listJsonFiles(dir)) {
     const path = join(dir, entry);
     const data = await readJson<InteractionRecord | null>(path, null);
     if (!data || data.status !== "pending" || !data.id || !data.method) {
@@ -157,14 +150,7 @@ export async function answerInteraction(project: string, answer: string, interac
 export async function readInteractionResponses(project: string, runId?: string | null): Promise<Array<InteractionResponse & { path: string }>> {
   const dir = respondedInteractionsDir(project, runId);
   const result: Array<InteractionResponse & { path: string }> = [];
-  if (!(await pathExists(dir))) {
-    return result;
-  }
-  const entries = (await readdir(dir, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-    .map((entry) => entry.name)
-    .sort();
-  for (const entry of entries) {
+  for (const entry of await listJsonFiles(dir)) {
     const path = join(dir, entry);
     const data = await readJson<InteractionResponse | null>(path, null);
     if (!data || !data.id || data.requestId === undefined || !isObject(data.response)) {
@@ -415,13 +401,8 @@ function findChoice(interaction: InteractionRecord, choiceId: string): Interacti
 
 async function findInteractionRecord(project: string, id: string, runId?: string | null): Promise<(InteractionRecord & { path: string }) | null> {
   const dir = pendingInteractionsDir(project, runId);
-  if (!(await pathExists(dir))) {
-    return null;
-  }
-  const entries = (await readdir(dir, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-    .map((entry) => entry.name);
-  for (const entry of entries) {
+  for (const entry of await listJsonFiles(dir)) {
+    if (!entry.endsWith("-" + id + ".json")) continue;
     const path = join(dir, entry);
     const data = await readJson<InteractionRecord | null>(path, null);
     if (data?.id === id) {

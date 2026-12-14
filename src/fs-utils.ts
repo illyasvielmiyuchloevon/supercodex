@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 const atomicWriteLocks = new Map<string, Promise<void>>();
@@ -27,6 +27,19 @@ export async function readText(path: string, fallback = ""): Promise<string> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return fallback;
     }
+    throw error;
+  }
+}
+
+/** Enumerate only complete JSON record files; a missing queue is empty. */
+export async function listJsonFiles(directory: string): Promise<string[]> {
+  try {
+    return (await readdir(directory, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
+      .map(entry => entry.name)
+      .sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
 }
@@ -117,15 +130,6 @@ function normalizeLockPath(path: string): string {
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-export async function writeTextIfMissing(path: string, content: string): Promise<boolean> {
-  if (await pathExists(path)) {
-    return false;
-  }
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, content, "utf8");
-  return true;
-}
-
 export async function appendLog(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await appendFile(path, content, "utf8");
@@ -146,25 +150,5 @@ export async function appendLogBestEffort(path: string, content: string, fallbac
     } catch {
       // Logging must never block recovery.
     }
-  }
-}
-
-export async function ensureDir(path: string): Promise<boolean> {
-  if (await pathExists(path)) {
-    return false;
-  }
-  await mkdir(path, { recursive: true });
-  return true;
-}
-
-export async function removeIfExists(path: string): Promise<boolean> {
-  try {
-    await rm(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
-    }
-    throw error;
   }
 }
