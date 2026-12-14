@@ -272,6 +272,12 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           onOverlayKeyDown={(event) => {
             handleOverlayKey(event);
           }}
+          onOverlayPaste={text=>{
+            if(inspectorOpen())return true;
+            if(!activePicker()?.searchable)return false;
+            setPickerQuery(q=>Array.from(q+text.replace(/[\x00-\x1f\x7f]+/g," ")).slice(0,120).join(""));
+            selectPickerOption(0);return true;
+          }}
           onSelectionCopied={props.onSelectionCopied}
           onStopRequest={props.onStopRequest}
           onExit={props.onExit}
@@ -374,10 +380,12 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
         setPickerQuery(value=>event.ctrl?"":Array.from(value).slice(0,-1).join(""));
         selectPickerOption(0);return true;
       }
-      const value=event.name==="space"?" ":event.name;
-      if (!event.ctrl && Array.from(value).length===1 && !/[\x00-\x1f\x7f]/.test(value)) {
-        consumeKey(event);setPickerQuery(q=>(q+value).slice(0,120));selectPickerOption(0);return true;
+      const sequence=event.sequence;
+      const value=event.name==="space"?" ":typeof sequence==="string"&&sequence&&!/[\x00-\x1f\x7f]/.test(sequence)?sequence:Array.from(event.name).length===1?event.name:"";
+      if (!event.ctrl && !event.meta && value && !/[\x00-\x1f\x7f]/.test(value)) {
+        consumeKey(event);setPickerQuery(q=>Array.from(q+value).slice(0,120).join(""));selectPickerOption(0);return true;
       }
+      consumeKey(event);return true;
     }
     if (/^[1-9]$/.test(event.name)) {
       const selected = picker.options[Number(event.name) - 1];
