@@ -127,7 +127,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
     body:"F2  Details     F3  Raw/cards     F4  Fold tools\nF5  Sessions    F6  Agents        F7  Activity\nEnter  Send     Shift+Enter  New line\nEsc  Stop/close   PgUp/PgDn  Scroll\nCtrl+C  Copy    Ctrl+P/N  History\n/  Commands",
     actions:[{id:"close",label:"Close",variant:"primary"}]};
   const dialogs = createMemo(() => currentInteraction() ? (props.dialogs??[]) : helpOpen() ? [...(props.dialogs??[]),helpDialog] : (props.dialogs??[]));
-  const toggleHelp=()=>{if(!currentInteraction()&&!props.picker&&!inspectorOpen()&&dimensions().width>=42&&dimensions().height>=18)setHelpOpen(v=>!v);};
+  const toggleHelp=()=>{if(!currentInteraction()&&!props.picker&&!props.dialogs?.length&&!inspectorOpen()&&dimensions().width>=42&&dimensions().height>=18)setHelpOpen(v=>!v);};
   createEffect(()=>{if(currentInteraction())setHelpOpen(false);});
   createEffect(()=>{if(currentInteraction()||dialogs().length||props.picker)setInspectorOpen(false);});
   const toggleInspector=()=>{if(!currentInteraction()&&!dialogs().length&&!props.picker&&dimensions().width>=42&&dimensions().height>=15)setInspectorOpen(v=>!v);};
@@ -1549,7 +1549,7 @@ function OpenTuiRuntime(props: {
     setNativeAgents(info.agents ?? []);
     setInteractions(pending);
     for (const question of pending) {
-      if (question.method === "item/tool/requestUserInput" && !shownQuestions.has(question.id)) {
+      if (question.method === "item/tool/requestUserInput" && !question.choices.length && !shownQuestions.has(question.id)) {
         shownQuestions.add(question.id);
         transcript.appendLocal("[Codex question] " + question.summary);
       }
@@ -1751,7 +1751,7 @@ function OpenTuiRuntime(props: {
     setActiveRunStarted(true);
     setActiveRunIsResume(true);
     transcript.reset();
-    appendLocal(transcript, publishTranscript, resumeSelectionMessage(nextRunId));
+
     await transcript.sync({ nativeSessionPath: prepared?.nativePath });
     publishTranscript();
     await refresh();
@@ -1900,7 +1900,7 @@ function OpenTuiRuntime(props: {
         return;
       }
       const request = await requestTurnInterrupt(props.project, "", runId());
-      appendLocal(transcript, publishTranscript, `[supercodex] stop requested ${request.id}`);
+
       showToast("Stop requested for the active Codex turn.", "warning");
       await refresh();
       return;
@@ -2448,7 +2448,7 @@ function approvalPolicyPicker(current: string): AgentPickerRecord {
 function stopConfirmationPicker(): AgentPickerRecord {
   return {
     id: "stop-supervisor",
-    title: "Stop Current Task?",
+    title: "Stop current turn?",
     subtitle: "Stop interrupts the active Codex turn through the SuperCodex control channel.",
     options: [
       { id: "stop", label: "Stop", description: "interrupt the active Codex turn", variant: "danger" },

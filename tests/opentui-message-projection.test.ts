@@ -128,3 +128,15 @@ test("command output preview remains bounded and native diff updates replace the
   assert.equal(changes.length,1);
   assert.equal(changes[0]?.metadata?.diff,"@@ -1 +1 @@\n-a\n+c");
 });
+
+
+test("structured transcript suppresses routine lifecycle and native plan JSON without hiding failures",()=>{
+  const projection=new TuiMessageProjection();
+  projection.consumeEvent({method:"turn/started",params:{}});
+  projection.consumeEvent({method:"thread/goal/updated",params:{goal:{status:"active",objective:"Build"}}});
+  projection.consumeEvent({method:"turn/plan/updated",params:{plan:[{step:"Inspect",status:"inProgress"}]}});
+  projection.consumeEvent({method:"turn/completed",params:{turn:{status:"completed"}}});
+  assert.equal(projection.snapshot().messages.length,0);
+  projection.consumeEvent({method:"turn/completed",params:{turn:{status:"failed",error:{message:"fixture failure"}}}});
+  assert.equal(projection.snapshot().messages[0]?.parts[0]?.text,"fixture failure");
+});

@@ -122,13 +122,16 @@ export class TuiMessageProjection {
   consumeEvent(message: JsonObject): void {
     const method = typeof message.method === "string" ? message.method : "";
     const params = asObject(message.params);
-    if (method === "turn/started") {
-      this.appendSystem("codex turn", "started", params);
-      return;
-    }
+    // The header reflects normal turn lifecycle; preserve exceptional outcomes.
+    // The canonical transcript and native event log retain every notification.
+    if (method === "turn/started") return;
     if (method === "turn/completed") {
       const turn = asObject(params.turn);
-      this.appendSystem("codex turn", `completed status=${String(turn.status ?? "unknown")}`, params);
+      if (turn.status === "failed" || turn.status === "interrupted") {
+        const error=asObject(turn.error);
+        const detail=typeof error.message==="string"?error.message:"";
+        this.appendSystem("Codex",turn.status==="failed"?(detail||"Turn failed"):"Turn interrupted",params);
+      }
       return;
     }
     if (method === "warning" || method === "error" || method === "configWarning" || method === "guardianWarning") {
@@ -136,16 +139,14 @@ export class TuiMessageProjection {
       this.appendPart(item, "error", compactJson(params), { status: method, metadata: params });
       return;
     }
-    if(method==="thread/goal/updated" || method==="thread/goal/cleared" || method==="turn/plan/updated") {
-      this.appendSystem("codex "+method,compactJson(params),params);
-      return;
-    }
+    // Native Goal/Plan have their own conditional sidebar; don't duplicate JSON here.
+    if(method==="thread/goal/updated" || method==="thread/goal/cleared" || method==="turn/plan/updated") return;
     if (method === "turn/diff/updated" && typeof params.diff === "string") {
       const id = this.normalizeId("native-diff-" + String(params.turnId ?? "current"));
       const item = this.byId.get(id) ?? this.createMessage(id, "file", "Native turn diff");
       item.metadata = {...params, diff: params.diff};
       item.status = "updated";
-      if (!item.parts.length) this.appendPart(item, "status", "Native turn diff · expand to inspect");
+      if (!item.parts.length) this.appendPart(item, "status", "Native patch");
       return;
     }
     if (method === "thread/compacted") {
@@ -153,7 +154,8 @@ export class TuiMessageProjection {
       return;
     }
     if (method === "model/rerouted") {
-      this.appendSystem("codex model", `rerouted ${compactJson(params)}`, params);
+      const target=typeof params.toModel==="string"?params.toModel:typeof params.model==="string"?params.model:"";
+      this.appendSystem("Codex",target?"Model switched to "+target:"Model rerouted",params);
       return;
     }
     if (method === "item/agentMessage/delta") {
@@ -169,8 +171,11 @@ export class TuiMessageProjection {
       return;
     }
     if (method === "item/mcpToolCall/progress") {
-      const item = this.createMessage(`mcp-progress-${this.sequence + 1}`, "tool", "codex mcp progress");
-      this.appendPart(item, "tool", compactJson(params), { metadata: params });
+      const id=typeof params.itemId==="string"?params.itemId:"mcp-progress";
+      const item=this.byId.get(this.normalizeId(id))??this.createMessage(id,"tool","MCP");
+      item.status="started";
+      const text=typeof params.message==="string"?params.message:"Working";
+      this.upsertStatus(item,text,"mcp-progress");
       return;
     }
     if (method === "item/started" || method === "item/completed") {
