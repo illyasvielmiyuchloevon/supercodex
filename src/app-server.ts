@@ -789,8 +789,9 @@ export class AppServerRunner {
 
   private async nextTurnOverrides(project: string, runId?: string | null, clarify=false): Promise<JsonObject> {
     const settings = await readSupervisorSettings(project, runId);
-    const effort = settings.reasoningEffort ?? this.options.reasoningEffort;
-    const model = settings.model ?? this.options.model;
+    // null clears SuperCodex's override; omitted fields inherit the native thread.
+    const effort = settings.reasoningEffort===null?undefined:settings.reasoningEffort??this.options.reasoningEffort;
+    const model = settings.model===null?undefined:settings.model??this.options.model;
     const sandbox=settings.sandbox??(!this.options.inheritNativePermissions?this.options.sandbox:null);
     const sandboxPolicy=clarify?{type:"readOnly",networkAccess:false}:sandbox==="danger-full-access"?{type:"dangerFullAccess"}:sandbox==="read-only"?{type:"readOnly",networkAccess:false}:sandbox==="workspace-write"?{type:"workspaceWrite",writableRoots:[project],networkAccess:false,excludeTmpdirEnvVar:false,excludeSlashTmp:false}:null;
     const approval=clarify?"never":settings.approvalPolicy??(!this.options.inheritNativePermissions?this.options.approvalPolicy:null);

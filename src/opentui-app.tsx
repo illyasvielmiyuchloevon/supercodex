@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readJson } from "./fs-utils.js";
 import { createCliRenderer, type CliRendererConfig, type KeyEvent, type TextareaRenderable } from "@opentui/core";
 import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
@@ -11,7 +12,7 @@ import { defaultAppServerOptions, queryNativeModelCatalog, type AppServerOptions
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
-import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
+import { catalogScope, emptyCatalog, WorkspaceModelCatalog, writeCatalogCache, type CatalogView } from "./model-catalog.js";
 import { modelPreference, effortPreference } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
 import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
@@ -1586,7 +1587,8 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     const home=await wait(f=>f.includes("New session")&&f.includes("Model"),"initial offline workspace");
     await enter("/model");
     const model=await wait(f=>f.includes("Slash commands > /model")&&f.includes("gpt-5.4-mini"),"model picker");
-    await down();await choose();
+    for(let i=0;i<8;i++){const frame=await render();if(frame.split("\n").some(row=>row.trimStart().startsWith("> ")&&row.includes("gpt-5.4-mini")))break;await down();}
+    await choose();
     const changed=await wait(f=>f.includes("Model set for next turn: gpt-5.4-mini")&&!f.includes("Slash commands > /model"),"selected model feedback");
     const menus:string[]=[];
     for(const [command,title] of [["/reasoning","Slash commands > /reasoning"],["/permissions","Slash commands > /permissions"],["/sandbox","Slash commands > /sandbox"],["/approval","Slash commands > /approval"],["/persistent","Persistent"],["/route","Account routing"],["/language","Select interface language"]]){
@@ -1613,6 +1615,86 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     await wait(()=>launches===1&&continuedThread==="saved-native-thread"&&newPending.includes("Continue explicitly"),"explicit continuation");
     const oldPending=(await readPendingControls(project,"saved-run")).length;
     return {home,model,changed,history:historyFrame,newHome,menus,launches,continuedThread,oldPending,newPending};
+  }finally{
+    setup?.renderer.destroy();
+    await new Promise(r=>setTimeout(r,30));
+    await rm(project,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
+/** Real renderer + local cache, with zero native sessions and no metadata call until explicit refresh. */
+export async function smokeOfflineCatalog():Promise<{home:string;model:string;effort:string;failed:string;restart:string;queries:number;launches:number;saved:JsonObject}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-offline-catalog-"));
+  const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  let prompt:TextareaRenderable|undefined;
+  let queries=0,launches=0;
+  let setup:Awaited<ReturnType<typeof testRender>>|undefined;
+  const mount=async()=>{
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} catalogLoader={async()=>{queries++;throw Error("offline fixture");}}
+      sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
+  };
+  const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
+  const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
+    const start=Date.now();let frame="";
+    while(Date.now()-start<5000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
+    throw Error("Offline catalog fixture timeout: "+label+"\n"+frame);
+  };
+  const enter=async(command:string)=>{
+    if(!prompt)throw Error("Missing workspace composer");
+    prompt.setText(command);prompt.gotoBufferEnd();prompt.focus();await render();setup!.mockInput.pressEnter();
+    await new Promise(r=>setTimeout(r,20));await render();
+  };
+  const select=async(label:string)=>{
+    for(let i=0;i<15;i++){
+      const frame=await render();
+      if(frame.split("\n").some(row=>row.trimStart().startsWith("> ")&&row.includes(label))){
+        setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));return;
+      }
+      setup!.mockInput.pressArrow("down");await render();
+    }
+    throw Error("Could not select "+label);
+  };
+  const path=join(project,".supercodex","workspace-preferences.json");
+  const prefs=()=>readJson<JsonObject>(path,{});
+  try{
+    await mkdir(manager.codexHome,{recursive:true});
+    await writeFile(manager.codexAuthPath(),JSON.stringify({OPENAI_API_KEY:"synthetic-fixture-key"}));
+    await saveTuiLanguage(project,"en");
+    await writeCatalogCache(project,await catalogScope(project,defaultAppServerOptions,manager),fixtureCatalog());
+    await mount();
+    const home=await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"cache on home");
+    if(queries||launches)throw Error("Home requested transport");
+    await enter("/model");
+    const model=await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"cached model choices");
+    await select("gpt-5.4-mini");
+    await wait(f=>f.includes("Model set for next turn: gpt-5.4-mini")&&!f.includes("Slash commands > /model"),"saved cached model");
+    await enter("/reasoning");
+    const effort=await wait(f=>f.includes("Slash commands > /reasoning")&&f.includes("persistent"),"cached reasoning choices");
+    await select("persistent");
+    await wait(f=>f.includes("Reasoning set for next turn: persistent")&&!f.includes("Slash commands > /reasoning"),"saved cached effort");
+    if(queries||launches)throw Error("Cached settings required transport");
+    await enter("/model");
+    await wait(f=>f.includes("Refresh catalog"),"refresh action");
+    await select("Refresh catalog");
+    const failed=await wait(f=>f.includes("Cached catalog · refresh failed")&&f.includes("gpt-5.4-mini"),"preserve last good catalog");
+    await select("gpt-5.4-mini");
+    await wait(f=>!f.includes("Slash commands > /model"),"close after failed refresh");
+    await enter("/model explicit-custom-model");
+    await wait(f=>f.includes("Model set for next turn: explicit-custom-model"),"offline manual model");
+    await enter("/reasoning high");
+    await wait(f=>f.includes("Reasoning set for next turn: high"),"offline manual effort");
+    const start=Date.now();let saved=await prefs();
+    while((saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")&&Date.now()-start<5000){await new Promise(r=>setTimeout(r,20));saved=await prefs();}
+    if(saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")throw Error("Offline settings not persisted");
+    setup?.renderer.destroy();setup=undefined;prompt=undefined;
+    await mount();
+    const restart=await wait(f=>f.includes("New session")&&f.includes("explicit-custom-model")&&f.includes("high"),"restart local preferences");
+    await enter("/model");
+    await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"restart cached model choices");
+    if(queries!==1||launches!==0)throw Error("Unexpected metadata/turn request");
+    return {home,model,effort,failed,restart,queries,launches,saved};
   }finally{
     setup?.renderer.destroy();
     await new Promise(r=>setTimeout(r,30));
@@ -2410,7 +2492,7 @@ async function handleOpenTuiCommand(input: {
       }
       const plan=modelPreference(parsed.arg,input.nativeModels??[],input.catalogSource??"none",readReasoningFromStatus(input.status));
       await patchSupervisorSettings(input.project,plan.patch,input.runId);
-      feedback(t("Model set for next turn")+": "+(plan.patch.model??t("default"))+(plan.adjustedEffort?" · "+t("Reasoning adjusted")+": "+(plan.patch.reasoningEffort??t("default")):"")+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
+      feedback((plan.patch.model===null?t("Model override cleared"):t("Model set for next turn")+": "+plan.patch.model)+(plan.adjustedEffort?" · "+t("Reasoning adjusted")+": "+(plan.patch.reasoningEffort??t("default")):"")+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
       return;
     case "reasoning":
       if (!parsed.arg && input.showReasoningPicker) {
@@ -2421,7 +2503,7 @@ async function handleOpenTuiCommand(input: {
         const settings = await readSupervisorSettings(input.project, input.runId);
         const plan=effortPreference(parsed.arg,findNativeModel(input.nativeModels??[],readModelFromStatus(input.status)),input.catalogSource??"none",settings,readReasoningFromStatus(input.status));
         await patchSupervisorSettings(input.project,plan.patch,input.runId);
-        feedback(t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",plan.patch.reasoningEffort??"default")+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
+        feedback((plan.patch.reasoningEffort===null?t("Reasoning override cleared"):t("Reasoning set for next turn")+": "+translateStatus(input.locale??"en",plan.patch.reasoningEffort??"default"))+(plan.unverified?" · "+t("Verify on use"):""),plan.unverified?"warning":"success");
       }
       return;
     case "persistent": {
@@ -2990,9 +3072,11 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
     if(!menu.includes(tr(locale,"Slash commands"))||rows.some(row=>row<0)||new Set(rows).size!==1)
       throw new Error("OpenTUI compiled localized command columns failed: "+locale+" "+JSON.stringify(rows));
   }
+  const offline=await smokeOfflineCatalog();
+  if(offline.queries!==1||offline.launches!==0||offline.saved.model!=="explicit-custom-model"||offline.saved.reasoningEffort!=="high")throw Error("OpenTUI compiled offline catalog regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, offline catalog and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }
