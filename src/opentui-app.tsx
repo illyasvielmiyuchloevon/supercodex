@@ -674,6 +674,49 @@ export async function smokeOperateActivityInspector(width:number):Promise<{initi
   }finally{setup.renderer.destroy();}
 }
 
+export async function smokeLocalizedCommands(width:number,locale:TuiLocale,help=false):Promise<string>{
+  const setup=await testRender(()=><AgentSupervisorOpenTuiView
+    project="C:/work/中文と日本語" runId="locale-fixture" mode="managed"
+    transcript={["Codex native fixture"]} status={{runtimeStatus:"connected",settings:{model:"fixture-model",reasoningEffort:"high"}}}
+    interactions={[]} tuiConfig={{locale,language:locale,theme:"studio"}}
+    inputValue={help?"":"/"} picker={help?commandHelpPicker(locale):null}
+    structuredByDefault={false}/>,{width,height:36});
+  try{
+    await setup.renderOnce();
+    await new Promise(resolve=>setTimeout(resolve,65));
+    await setup.renderOnce();
+    return setup.captureCharFrame();
+  }finally{setup.renderer.destroy();}
+}
+
+export async function smokeLocalizedSwitch():Promise<{zh:string;ja:string;choice:string}>{
+  let change!:(locale:TuiLocale)=>void;
+  let chosen="";
+  const Fixture=()=>{
+    const [locale,setLocale]=createSignal<TuiLocale>("zh-CN");
+    change=setLocale;
+    return <AgentSupervisorOpenTuiView project="C:/work/locale" runId="locale-switch" mode="managed"
+      transcript={["Original output 日本語 / English / 中文"]} status={{runtimeStatus:"connected"}}
+      tuiConfig={{locale:locale(),language:locale()}} interactions={[]}
+      picker={languagePicker(locale())} pickerSelection={0} onPickerChoice={id=>{chosen=id;}}/>;
+  };
+  const setup=await testRender(()=><Fixture/>,{width:110,height:34});
+  try{
+    await setup.renderOnce();
+    await new Promise(resolve=>setTimeout(resolve,65));
+    await setup.renderOnce();
+    const zh=setup.captureCharFrame();
+    change("ja");
+    await setup.renderOnce();
+    const ja=setup.captureCharFrame();
+    setup.mockInput.pressArrow("down");
+    await new Promise(resolve=>setTimeout(resolve,0));
+    setup.mockInput.pressEnter();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    return {zh,ja,choice:chosen};
+  }finally{setup.renderer.destroy();}
+}
+
 export async function smokeRenderOpenTuiStudio(width:number):Promise<string>{
   const patch="diff --git a/demo.ts b/demo.ts\n--- a/demo.ts\n+++ b/demo.ts\n@@ -1,2 +1,2 @@\n-const oldValue = 1;\n+const newValue = 2;\n // context";
   const setup=await testRender(()=>(
@@ -2759,7 +2802,17 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
       inspector.approval.includes("ACTIVITY INSPECTOR") || inspector.submitted !== "") {
     throw new Error("OpenTUI compiled activity inspector smoke render failed");
   }
-  console.log("OpenTUI compiled startup and activity inspector: OK");
+  for(const locale of ["zh-CN","ja"] as const){
+    const menu=await smokeLocalizedCommands(120,locale,true);
+    const commands=slashCommandSuggestions("/",1,locale);
+    const rows=commands.slice(0,3).map(c=>{
+      const line=menu.split(/\r?\n/).find(row=>row.includes("/"+c.name+" ")&&row.includes(c.description));
+      return line?displayCellWidth(line.slice(0,line.indexOf(c.description))):-1;
+    });
+    if(!menu.includes(tr(locale,"Slash commands"))||rows.some(row=>row<0)||new Set(rows).size!==1)
+      throw new Error("OpenTUI compiled localized command columns failed: "+locale+" "+JSON.stringify(rows));
+  }
+  console.log("OpenTUI compiled startup and activity inspector: OK; zh-CN/ja command columns: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

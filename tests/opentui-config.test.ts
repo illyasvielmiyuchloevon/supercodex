@@ -1,3 +1,6 @@
+import { normalizeTuiLanguage,resolveTuiLocale,commandDescription } from "../src/tui-i18n.js";
+import { slashCommandSuggestions,slashCommandSpecs,slashHelpText } from "../src/tui-commands.js";
+import { displayCellWidth } from "../src/display-width.js";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +11,7 @@ import {
   inferTerminalThemeMode,
   normalizeAgentTuiConfig,
   readAgentTuiConfig,
+  saveTuiLanguage,
   resolveAgentTuiThemeMode,
 } from "../src/opentui/config.js";
 
@@ -73,4 +77,35 @@ test("inferTerminalThemeMode uses COLORFGBG background when available", () => {
   assert.equal(inferTerminalThemeMode({ COLORFGBG: "15;0" }), "dark");
   assert.equal(inferTerminalThemeMode({ COLORFGBG: "0;15" }), "light");
   assert.equal(resolveAgentTuiThemeMode("auto", { COLORFGBG: "0;7" }), "light");
+});
+
+
+test("language auto-detection, aliases, persistence and all command translations",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-language-"));
+  assert.equal(normalizeTuiLanguage("日本語"),"ja");
+  assert.equal(normalizeTuiLanguage("zh_CN.UTF-8"),"zh-CN");
+  assert.equal(normalizeTuiLanguage("de"),undefined);
+  assert.equal(resolveTuiLocale("auto",{LANG:"ja_JP.UTF-8"},"en-US"),"ja");
+  assert.equal(resolveTuiLocale("auto",{LC_ALL:"zh_CN.UTF-8"},"en-US"),"zh-CN");
+  const before=await readAgentTuiConfig(project,"default",{env:{SUPERCODEX_TUI_LANGUAGE:"ja"}});
+  assert.equal(before.locale,"ja");
+  await saveTuiLanguage(project,"zh-CN");
+  const restored=await readAgentTuiConfig(project,"other-run",{env:{SUPERCODEX_TUI_LANGUAGE:"ja"}});
+  assert.equal(restored.locale,"zh-CN");
+  assert.equal(restored.language,"zh-CN");
+  await saveTuiLanguage(project,"auto");
+  assert.equal((await readAgentTuiConfig(project,"default",{env:{LANG:"ja_JP.UTF-8"}})).locale,"ja");
+  for(const locale of ["zh-CN","ja"] as const){
+    const translated=slashCommandSuggestions("/",1,locale);
+    assert.equal(translated.length,slashCommandSpecs.length);
+    for(const spec of slashCommandSpecs){
+      const actual=translated.find(c=>c.name===spec.name);
+      assert.ok(actual);
+      assert.equal(actual.usage,spec.usage);
+      assert.notEqual(actual.description,spec.description);
+      assert.equal(actual.description,commandDescription(locale,spec.name,spec.description));
+    }
+    assert.ok(slashCommandSuggestions(locale==="ja"?"/言語":"/语言",locale==="ja"?3:3,locale).some(c=>c.name==="language"));
+    for(const width of [48,100])assert.ok(slashHelpText(locale,width).split("\n").every(line=>displayCellWidth(line)<=Math.max(width,72)));
+  }
 });

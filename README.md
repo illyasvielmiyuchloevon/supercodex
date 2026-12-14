@@ -4,6 +4,12 @@ SuperCodex is an OpenTUI/TypeScript orchestration frontend for the installed Ope
 
 
 
+## Interface languages and command layout
+
+English, Simplified Chinese and Japanese are supported. The default follows the system locale, with English fallback. Use `/language` (or `/lang`) to select a language, or `/language zh-CN`, `/language ja`, `/language en`, `/language auto`. Changes apply immediately and the project preference is saved in `.supercodex/tui-language.json`. Before an interactive preference is saved, set `SUPERCODEX_TUI_LANGUAGE` or the TUI configuration's `language` field.
+
+Type `/` or `/help` for the command list. Wide terminals use aligned command/description columns; narrow terminals use stacked rows. The selected command shows its argument syntax (very narrow terminals may wrap or truncate it). Codex messages, command names, model IDs, paths, server errors and user content are not translated.
+
 ## Install and run
 
 Requires Node.js 20+, Bun and a compatible Codex CLI (native Goal integration targets the 0.177.4 protocol).
