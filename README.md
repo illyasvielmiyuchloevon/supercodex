@@ -42,16 +42,17 @@ Type `/` for commands, Enter to send, Shift/Alt/Ctrl+Enter or Ctrl+J for newline
 | Command | Behavior |
 | --- | --- |
 | Plain text | Send a normal message or steer the active turn; keep the current thread. |
-| /new [prompt] | Start a separate session. |
+| /new [prompt] | Open a blank composer; send only if a prompt is supplied. |
 | /goal <objective> | Create a native Codex Goal and observe all its continuation turns. |
-| /start [run-id] | Reconnect to a saved thread and its actual native goal. |
+| /start [run-id], /resume [run-id], /sessions | Browse and open history without executing. |
 | /clarify <request> | Clarify requirements in a separate read-only session, without implementation. |
 | /rpc <method> [JSON object] | Call a native app-server method on the live connection. |
 | /interactions | Show outstanding native requests. |
 | /answer <text-or-json> | Reply to Codex's question or MCP elicitation. |
 | /approve, /deny, /cancel | Respond to an applicable native approval request. |
 | /interrupt, /pause, /resume current | Control execution or the native goal. |
-| /status, /runs, /resume | Inspect and select sessions. |
+| /status, /runs | Inspect status and saved sessions. |
+| /settings | Open the interactive settings hub. |
 
 The clarification prompt asks only necessary questions, up to ten; native question requests are counted within the clarification run. It returns a clarified objective for the user to approve and does not automatically create a goal or write governance files. Ordinary follow-up messages may start normal execution; use a new /clarify session for another clarification.
 
@@ -78,9 +79,9 @@ RPC calls use the same connection; results/errors appear in the transcript. Life
 
 ## Persistent mode, live connection and account routing
 
-Managed TUI opens an app-server connection and retains it between turns. `/new` or `/start` closes the previous idle connection; active turns must be interrupted first.
+The home screen requests the native model catalog without opening a thread or starting a turn. A session starts only when a message or explicit execution command is submitted; the live app-server connection is retained between turns. Opening saved history is passive. When explicitly continuing a saved thread, a fresh local control queue prevents replaying stale requests. `/new` or `/start` closes the previous idle connection; active turns must be interrupted first.
 
-- `/model` and `/reasoning` use the live server model catalog. `/effort` is an alias. `/persistent on|off|status` (alias `/continuous`) selects native persistent reasoning for future turns; off restores the saved previous effort. Support depends on the model.
+- `/model` and `/reasoning` use the native model catalog, including on the home screen. If discovery fails, explicit IDs remain available. Select settings through `/settings` or the clickable footer; changes apply to the next turn and confirmation appears as a toast. Home preferences are saved per project in `.supercodex/workspace-preferences.json`. `/effort` is an alias. `/persistent on|off|status` (alias `/continuous`) selects native persistent reasoning for future turns; off restores the saved previous effort. Support depends on the model.
 - Native commands: `/compact`, `/review [instructions]`, `/rename`, `/skills`, `/mcp`, `/apps`, `/plugins`, `/usage [thread]`, `/limits`, `/config`, `/goal status`.
 - `/agents` shows observed child thread states; select an agent or use `/agent <thread-id>` to inspect it. `/events [method-prefix]` displays recent structured events. Not every official CLI-only command or advanced agent action has a dedicated managed control.
 

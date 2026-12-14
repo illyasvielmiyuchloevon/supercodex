@@ -1608,7 +1608,7 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
     await choose();
     await wait(f=>f.includes("Saved conversation content")&&f.includes("Saved session"),"history selection");
     await enter("Continue explicitly");
-    await wait(()=>launches===1,"explicit continuation");
+    await wait(()=>launches===1&&continuedThread==="saved-native-thread"&&newPending.includes("Continue explicitly"),"explicit continuation");
     const oldPending=(await readPendingControls(project,"saved-run")).length;
     return {home,model,changed,history:historyFrame,newHome,menus,launches,continuedThread,oldPending,newPending};
   }finally{
@@ -1655,7 +1655,7 @@ function OpenTuiRuntime(props: {
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
   let answeringQuestion=false;
   const [supervisorTask, setSupervisorTask] = createSignal<Promise<number> | null>(null);
-  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(supervisorTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
+  const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(supervisorTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus)&&status().runtimeStatus!=="connected",goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
   const launchSession=(input:Parameters<typeof startSupervisor>[0])=>{
     const pending=catalogProbe;
     return (async()=>{await pending;return (props.sessionRunner??startSupervisor)({...input,clearTask:()=>{}});})().finally(()=>input.clearTask());
@@ -2553,7 +2553,7 @@ async function handleOpenTuiCommand(input: {
       return;
     }
     default:
-      appendLocal(input.transcript, input.publishTranscript, `Unknown command: /${parsed.command}`);
+      throw new Error(`Unknown command: /${parsed.command}`);
   }
 }
 
@@ -2986,7 +2986,9 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
     if(!menu.includes(tr(locale,"Slash commands"))||rows.some(row=>row<0)||new Set(rows).size!==1)
       throw new Error("OpenTUI compiled localized command columns failed: "+locale+" "+JSON.stringify(rows));
   }
-  console.log("OpenTUI compiled startup and activity inspector: OK; zh-CN/ja command columns: OK");
+  const workspace=await smokeOperateNativeWorkspace();
+  if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

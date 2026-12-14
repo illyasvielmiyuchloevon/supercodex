@@ -243,7 +243,7 @@ test("run session discovery lists current project sessions and resolves manual s
   assert.equal(resolveRunSessionSelector(sessions, "session-a")?.threadId, "thr-a");
   assert.equal(resolveRunSessionSelector(sessions, "thr-default")?.runId, "default");
   assert.match(formatRunSessions(sessions), /Found 3 saved Codex\/SuperCodex session/);
-  assert.match(formatRunSessions(sessions), /without auto-running/);
+  assert.match(formatRunSessions(sessions), /without execution/);
   assert.match(resumeSelectionMessage("session-a"), /Type a message to continue it/);
 });
 

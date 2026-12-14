@@ -1,6 +1,6 @@
 import { smokeOperateNativeWorkspace } from "../src/opentui-app";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
-import { slashCommandSuggestions } from "../src/tui-commands";
+import { commandAvailable, slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
 import { displayCellWidth as localeCells } from "../src/display-width";
 import { describe, expect, test } from "bun:test";
@@ -477,3 +477,12 @@ test("production workspace opens settings on home and only executes an explicitl
   expect(result.oldPending).toBe(1);
   expect(result.newPending).toEqual(["Continue explicitly"]);
 },30000);
+
+
+test("home exposes real settings and hides commands requiring a live native turn",()=>{
+  const home={mode:"managed" as const,live:false,thread:false,goal:false,pending:false,events:false};
+  const names=slashCommandSuggestions("/",1,"en",home).map(item=>item.name);
+  for(const name of ["model","reasoning","settings","permissions","auth","persistent","route","sessions","language","new"])expect(names).toContain(name);
+  for(const name of ["review","compact","interrupt","pause","approve","deny","answer","rpc","fresh-next"])expect(names).not.toContain(name);
+  expect(commandAvailable("interrupt",{...home,live:true,thread:true,running:false})).toBe(false);
+});
