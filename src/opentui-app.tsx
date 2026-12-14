@@ -2535,11 +2535,6 @@ function shortId(value: string): string {
   return value.length <= 12 ? value : `${value.slice(0, 8)}...${value.slice(-4)}`;
 }
 
-function resumeSelectionMessage(runId: string): string {
-  const sanitized = sanitizeRunId(runId);
-  return `[supercodex] selected saved session ${sanitized}. Type a message to continue it, or use /start ${sanitized} to auto-run saved work.`;
-}
-
 function startSupervisor(input: {
   project: string;
   runId: string;

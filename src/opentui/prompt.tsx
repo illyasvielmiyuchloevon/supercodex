@@ -1,6 +1,5 @@
 import { decodePasteBytes, type BoxRenderable, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
-import { useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { shortenByCellWidth } from "../display-width.js";
+import { useRenderer } from "@opentui/solid";
 import { createMemo, createSignal, onMount, Show } from "solid-js";
 import type { SlashCommandSuggestion } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
@@ -55,7 +54,6 @@ export function AgentPrompt(props: {
 }) {
   let input: TextareaRenderable | undefined;
   const renderer = useRenderer();
-  const dimensions = useTerminalDimensions();
   const composerTitle = () => props.interactionPending ? "Reply to Codex" : props.supervisorRunning ? "Steer" : "";
   const [value, setValue] = createSignal(props.initialValue ?? "");
   const [selection, setSelection] = createSignal(0);

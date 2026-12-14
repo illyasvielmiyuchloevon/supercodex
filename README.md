@@ -4,21 +4,6 @@ SuperCodex is an OpenTUI/TypeScript orchestration frontend for the installed Ope
 
 
 
-## Refined Studio workspace
-
-Studio is the default theme (automatic light/dark; explicit existing themes and custom colors still work). F7 opens the Activity Inspector: arrows select observed native activity, PgUp/PgDn scroll details, F filters, D switches diff layout, C toggles unchanged context, Esc closes. Wide terminals show activity and details together; narrow terminals use Enter for details and Tab to return. Native approvals and questions take priority.
-
-Structured messages support inline emphasis, code and visible link targets, basic multilingual lexical syntax coloring and code line numbers, and balanced wrapping tables. F3 preserves the raw transcript. Diff review groups files/hunks, uses separate line-number gutters and semantic surfaces, and supports manual layout/context controls with a narrow-width fallback. Large patches and outputs remain bounded previews. Session search supports paste and committed Unicode input, with a selected summary preview. The renderer does not claim full CommonMark or full language-semantic analysis.
-
-## Native TUI studio
-
-- **F2** toggles details, **F3** toggles structured cards/raw transcript, and **F4** expands/folds tool cards (click individual cards to toggle).
-- **F5** or `/sessions [query]` opens local session search, previews and selection. Enter loads the selected session without automatically running a model; use `/start <run-id>` or send a message to continue.
-- **F6** or `/agents` opens observed native agent states and thread inspection.
-- Expanded native patch cards use inline diff below 88 available content cells and side-by-side diff otherwise, with line numbers, context, additions and deletions. Large patches and output use bounded previews; consult the native local logs for complete records.
-- Assistant cards render basic Markdown headings, fenced code, lists, quotes and tables. F3 restores the raw transcript. The activity animation indicates actual execution only, not estimated completion.
-- Session previews are derived from existing local metadata and a bounded native history prefix, without model calls or global configuration changes.
-
 ## Install and run
 
 Requires Node.js 20+, Bun and a compatible Codex CLI (native Goal integration targets the 0.177.4 protocol).
@@ -30,13 +15,21 @@ supercodex
 
 For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requires the installed CLI to expose `thread/goal/get` and `thread/goal/set`; unsupported versions fail explicitly.
 
-## Workbench layout
+## TUI
 
-- The header shows native connection/activity, session and working directory. The conversation retains canonical transcript lines, with role-based styling and compact output spacing.
-- The right details pane groups session, model/account, permissions and diagnostics. Goal, subagents and plan display only observed native protocol data.
-- Below 72 columns or 23 rows the pane hides automatically. Press **F2** or click the footer details hint to toggle it (minimum 58 columns and 18 rows). An explicit choice is kept for the current TUI.
-- The composer distinguishes ordinary messages, active-turn steering and pending native requests. Enter submits, Shift/Alt/Ctrl+Enter or Ctrl+J inserts a newline, Esc requests stop, and / opens commands. Existing Ctrl+P/N history, Ctrl+S/R stash and Ctrl+C selection-copy remain available.
-- Pickers expose a focus marker, keyboard hints and terminal-cell-aware layout. Existing theme and permission settings remain compatible.
+The default interface contains the conversation, composer, a compact model/account/permission footer and F1 Help. Studio supports light/dark and existing custom themes. The sidebar displays only observed Codex Goal, Plan and subagents; it hides when there is no native content or the terminal is narrow. F2 toggles it. Legacy milestone, stage, task and development-cycle state is no longer projected.
+
+| Key | Action |
+|---|---|
+| F1 | Keyboard help |
+| F2 | Sidebar |
+| F3 | Raw / structured transcript |
+| F4 | Expand / fold tools |
+| F5 | Sessions |
+| F6 | Native agents |
+| F7 | Activity inspector |
+
+Type `/` for commands, Enter to send, Shift/Alt/Ctrl+Enter or Ctrl+J for newline, Esc to stop the current turn or close an overlay. Native approvals and questions take priority. Expand tool output and diffs for inline/split review, context folding and bounded previews. Markdown supports inline styles, lexical highlighting, line numbers and wrapped tables. F3 and `/events` expose detailed events on demand.
 
 ## Managed OpenTUI
 
@@ -92,6 +85,8 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 `.supercodex/runtime` stores session IDs, native goal status, operator controls and interaction records. Logs are local. The frontend does not read or generate legacy FINAL_GOAL, PRD, ARCHITECTURE, PLAN or AUTO_DEV_STATE files; existing files are left intact. There is no external development or acceptance loop. Account routing is a transport recovery feature, not an agent workflow. Native failure, interruption, pause, budget and usage limits are surfaced instead of reported as delivery success.
 
 `supercodex init` creates runtime storage only. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach.
+
+Upgrade note: SuperCodex does not generate or inject AGENTS.md. The repository's own AGENTS.md contains contributor instructions, not a generated workflow template. If an older project still contains an AGENTS.md with milestone or delivery-loop instructions, review and remove only the obsolete instructions: the native Codex CLI can still read that file. Upgrading does not automatically delete project documents or session history; abandoned scheduling fields are filtered from native runtime records.
 
 ## Development
 

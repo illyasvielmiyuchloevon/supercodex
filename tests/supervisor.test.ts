@@ -27,6 +27,8 @@ test("new goal dispatches once with no generated project governance documents",a
   for(const name of ["FINAL_GOAL.md","PRD.md","ARCHITECTURE.md","PLAN.md","AUTO_DEV_STATE.json"]){
     await assert.rejects(readFile(join(root,".supercodex",name),"utf8"));
   }
+  await assert.rejects(readFile(join(root,"AGENTS.md"),"utf8"));
+  await assert.rejects(readFile(join(root,".supercodex","AGENTS.md"),"utf8"));
   const session=JSON.parse(await readFile(join(root,".supercodex","runtime","session.json"),"utf8"));
   assert.equal(session.goal_status,"complete");
   assert.equal(session.plan_review_completed,undefined);
@@ -81,4 +83,14 @@ test("interrupted runtime thread remains resumable",async()=>{
   assert.equal(calls[0]?.threadId,"live");
   assert.equal(resumableThreadId({thread_id:"t",lastClassification:"goal_blocked"}),"t");
   assert.equal(resumableThreadId({thread_id:"t",dryRun:true}),null);
+});
+
+
+test("native sessions preserve user-authored instructions even when legacy files remain",async()=>{
+  const root=await project();
+  const content="# Project instructions\nKeep my instructions intact.";
+  await writeFile(join(root,"AGENTS.md"),content);
+  const {runner}=recorder(result("thr"));
+  await new Supervisor({...defaultSupervisorConfig(root),goal:"Check project"},runner).run();
+  assert.equal(await readFile(join(root,"AGENTS.md"),"utf8"),content);
 });
