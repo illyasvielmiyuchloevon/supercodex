@@ -1,42 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseCodexConfigText, patchCodexConfigForSupervisor } from "../src/auth.js";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { CodexAuthManager, parseCodexConfigText, readEffectiveCodexConfig } from "../src/auth.js";
 import { parsePermissionSetting } from "../src/settings.js";
-
-test("patchCodexConfigForSupervisor enforces high access supervisor defaults", () => {
-  const config = patchCodexConfigForSupervisor(
-    [
-      'model = "gpt-5.5"',
-      'sandbox_mode = "workspace-write"',
-      "",
-      "[windows]",
-      'sandbox = "read-only"',
-      "",
-      "[projects.'F:\\Walnut']",
-      'trust_level = "untrusted"',
-    ].join("\n"),
-    "F:\\Walnut",
-  );
-
-  assert.match(config, /^approval_policy = "never"$/m);
-  assert.match(config, /^sandbox_mode = "danger-full-access"$/m);
-  assert.match(config, /\[windows\]\nsandbox = "elevated"/);
-  assert.match(config, /\[projects\.'F:\\Walnut'\]\ntrust_level = "trusted"/);
-  assert.doesNotMatch(config, /workspace-write/);
-  assert.doesNotMatch(config, /untrusted/);
-});
-
-test("patchCodexConfigForSupervisor can persist model and reasoning settings", () => {
-  const config = patchCodexConfigForSupervisor("", "F:\\Walnut", {
-    model: "gpt-5.5",
-    reasoningEffort: "xhigh",
-  });
-
-  assert.match(config, /^model = "gpt-5.5"$/m);
-  assert.match(config, /^model_reasoning_effort = "xhigh"$/m);
-  assert.match(config, /^approval_policy = "never"$/m);
-  assert.match(config, /^sandbox_mode = "danger-full-access"$/m);
-});
 
 test("parseCodexConfigText reads effective top-level model and reasoning", () => {
   const parsed = parseCodexConfigText(
@@ -106,4 +74,45 @@ test("parsePermissionSetting accepts the three user-facing permission modes", ()
     sandbox: "danger-full-access",
     approvalPolicy: "never",
   });
+});
+
+
+test("registered account capture and switching leave the native Codex config untouched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "supercodex-auth-native-"));
+  const codexHome = join(dir, "codex");
+  const root = join(dir, "accounts");
+  const manager = new CodexAuthManager({ root, codexHome });
+  await mkdir(codexHome, { recursive: true });
+  await mkdir(root, { recursive: true });
+  const nativeConfig = 'model = "native-model"\napproval_policy = "on-request"\nsandbox_mode = "read-only"\n[windows]\nsandbox = "unelevated"\n';
+  const obsolete = 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n';
+  const configPath = manager.codexConfigPath();
+  await writeFile(configPath, nativeConfig);
+  await writeFile(join(root, "config.toml"), obsolete);
+  const authA = JSON.stringify({ OPENAI_API_KEY: "test-account-a" });
+  const authB = JSON.stringify({ OPENAI_API_KEY: "test-account-b" });
+  await writeFile(manager.codexAuthPath(), authA);
+  await manager.captureCurrent("a");
+  await writeFile(manager.codexAuthPath(), authB);
+  await manager.captureCurrent("b");
+  await manager.useAccount("a");
+  assert.equal(await readFile(manager.codexAuthPath(), "utf8"), authA);
+  assert.equal(await readFile(configPath, "utf8"), nativeConfig);
+  assert.equal(await readFile(join(root, "config.toml"), "utf8"), obsolete);
+  await assert.rejects(readFile(join(manager.accountDir("a"), "config.toml")));
+  assert.equal((await readEffectiveCodexConfig(manager)).sandbox, "read-only");
+  assert.equal((await readEffectiveCodexConfig(manager)).approvalPolicy, "on-request");
+});
+
+test("missing native config never falls back to an obsolete supervisor snapshot", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "supercodex-auth-legacy-"));
+  const manager = new CodexAuthManager({ root: join(dir, "accounts"), codexHome: join(dir, "codex") });
+  await mkdir(manager.root, { recursive: true });
+  const obsolete = 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n';
+  await writeFile(join(manager.root, "config.toml"), obsolete);
+  assert.deepEqual(await readEffectiveCodexConfig(manager), {
+    model: null, reasoningEffort: null, sandbox: null, approvalPolicy: null, source: "none", path: null,
+  });
+  await assert.rejects(readFile(manager.codexConfigPath()));
+  assert.equal(await readFile(join(manager.root, "config.toml"), "utf8"), obsolete);
 });
