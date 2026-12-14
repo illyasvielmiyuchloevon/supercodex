@@ -1,3 +1,5 @@
+import { tr } from "../tui-i18n.js";
+import { useTuiLocale } from "./i18n-context.js";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { displayCellWidth, shortenByCellWidth, wrapLinesByCellWidth } from "../display-width";
 import { nativeDiff, observedToolState } from "./studio-layout.js";
@@ -26,11 +28,13 @@ export function MessageList(props: { messages: TuiMessage[]; theme: AgentTuiThem
 }
 
 export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme; contentWidth: number; expanded:boolean; onToggle:()=>void; diffMode?:"auto"|"inline"|"side-by-side"; hideDiffContext?:boolean; onDiffModeChange?:(mode:"auto"|"inline"|"side-by-side")=>void; onDiffContextChange?:(hidden:boolean)=>void }) {
+  const locale=useTuiLocale();
+  const t=(source:string)=>tr(locale(),source);
   const colors = () => roleColors(props.message.role, props.theme);
   const partWidth = () => Math.max(2, Math.floor(props.contentWidth) - 3);
   const tool = () => ["tool","command","file"].includes(props.message.role);
   const state = () => observedToolState(props.message);
-  const stateLabel = () => state()==="success"?"[ok] Completed":state()==="failed"?"[!] Failed":state()==="waiting"?"[?] Waiting":state()==="running"?"[>] Running":state()==="completed"?"[-] Completed":"[-] Unknown";
+  const stateLabel = () => state()==="success"?"[ok] "+t("Completed"):state()==="failed"?"[!] "+t("Failed"):state()==="waiting"?"[?] "+t("Waiting"):state()==="running"?"[>] "+t("Running"):state()==="completed"?"[-] "+t("Completed"):"[-] "+t("Unknown");
   const stateColor = () => state()==="failed"?props.theme.error:state()==="success"?props.theme.success:state()==="waiting"?props.theme.warning:state()==="running"?props.theme.primary:props.theme.muted;
   const patch = createMemo(()=>nativeDiff(props.message));
   const visibleParts = createMemo(()=>{
@@ -45,7 +49,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
   const caption = () => {
     const m=props.message.metadata??{};
     const fields:string[]=[];
-    if(typeof m.exitCode==="number")fields.push("exit "+m.exitCode);
+    if(typeof m.exitCode==="number")fields.push(t("exit")+" "+m.exitCode);
     if(typeof m.durationMs==="number"&&Number.isFinite(m.durationMs)&&m.durationMs>=0)fields.push(m.durationMs<1000?Math.round(m.durationMs)+" ms":(m.durationMs/1000).toFixed(1)+" s");
     if(typeof m.cwd==="string")fields.push(m.cwd);
     return fields.join(" · ");
@@ -57,7 +61,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
       <box flexDirection="row" height={1} justifyContent="space-between"
         onMouseUp={()=>{if(tool())props.onToggle();}}>
         <text fg={colors().label} wrapMode="none" flexShrink={0}>
-          <b>{tool()?(props.expanded?"v ":"› "):""}{roleLabel(props.message)}</b>
+          <b>{tool()?(props.expanded?"v ":"› "):""}{t(roleLabel(props.message))}</b>
           <span style={{fg:props.theme.muted}}>{tool()&&props.message.title!==props.message.role&&props.message.title!=="file change"?" · "+shortenByCellWidth(props.message.title, Math.max(0,partWidth()-31)):""}</span>
         </text>
         <Show when={tool()}>
@@ -74,7 +78,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
       </Show>
       <Show when={tool() && !props.expanded && (hiddenCount()>0 || patch())}>
         <text fg={props.theme.muted} wrapMode="none" onMouseUp={props.onToggle}>
-          {shortenByCellWidth(patch()?"View diff":"Details",partWidth())}
+          {shortenByCellWidth(patch()?t("View diff"):t("Details"),partWidth())}
         </text>
       </Show>
     </box>
@@ -82,6 +86,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
 }
 
 function MessagePart(props: { part: TuiMessagePart; role: TuiMessage["role"]; theme: AgentTuiTheme; contentWidth: number }) {
+  const locale=useTuiLocale();
   const fg = () => partColor(props.part, props.role, props.theme);
   const prefix = () => partPrefix(props.part);
   const lines = () => messagePartDisplayLines(props.part, props.contentWidth);
@@ -98,7 +103,7 @@ function MessagePart(props: { part: TuiMessagePart; role: TuiMessage["role"]; th
         )}
       </For>
     }>
-      <For each={richMarkdownRows(props.part.text,props.contentWidth)}>{row=>(
+      <For each={richMarkdownRows(props.part.text,props.contentWidth,locale())}>{row=>(
         <box backgroundColor={row.kind==="code"?props.theme.panel:row.kind==="fence"||row.kind==="tableHead"?props.theme.panelRaised:undefined}
           flexDirection="row" flexShrink={0}>
           <Show when={row.kind==="code"&&props.contentWidth>=16}>

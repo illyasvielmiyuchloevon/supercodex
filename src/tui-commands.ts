@@ -1,3 +1,6 @@
+import { commandDescription, tr, type TuiLocale } from "./tui-i18n.js";
+import { displayCellWidth, padRightCells, wrapLinesByCellWidth } from "./display-width.js";
+
 export interface SlashCommandSpec {
   name: string;
   usage: string;
@@ -178,6 +181,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     usage: "/resume [number|run-id|current]",
     description: "Show a session picker or select a saved session; use current to unpause the active run.",
   },
+  { name: "language", usage: "/language [en|zh-CN|ja|auto]", aliases: ["lang","locale"], description: "Change the interface language." },
   {
     name: "help",
     usage: "/help",
@@ -209,14 +213,15 @@ export function shouldShowSlashPalette(input: string, cursor = input.length): bo
   return beforeCursor.startsWith("/") && !/\s/.test(beforeCursor.slice(1));
 }
 
-export function slashCommandSuggestions(input: string, cursor = input.length): SlashCommandSuggestion[] {
+export function slashCommandSuggestions(input: string, cursor = input.length, locale:TuiLocale="en"): SlashCommandSuggestion[] {
   if (!shouldShowSlashPalette(input, cursor)) {
     return [];
   }
   const query = input.slice(1, Math.max(0, Math.min(cursor, input.length))).toLowerCase();
   const scored: Array<SlashCommandSuggestion & { index: number }> = slashCommandSpecs
     .flatMap((command, index) => {
-      const candidates = [command.name, command.usage, command.description, ...(command.aliases ?? [])].map((item) => item.toLowerCase());
+      const description=commandDescription(locale,command.name,command.description);
+      const candidates = [command.name, command.usage, command.description, description, ...(command.aliases ?? [])].map((item) => item.toLowerCase());
       const exactPrefix = command.name.toLowerCase().startsWith(query);
       const aliasPrefix = (command.aliases ?? []).some((alias) => alias.toLowerCase().startsWith(query));
       const contains = candidates.some((candidate) => candidate.includes(query));
@@ -232,16 +237,26 @@ export function slashCommandSuggestions(input: string, cursor = input.length): S
               ? 1
               : 0
         : 1;
-      return [{ ...command, score, index }];
+      return [{ ...command, description, score, index }];
     });
   return scored.sort((a, b) => b.score - a.score || (a.index ?? 0) - (b.index ?? 0));
 }
 
-export function slashHelpText(): string {
-  return [
-    "Commands:",
-    ...slashCommandSpecs.map((command) => `  ${command.usage.padEnd(40)} ${command.description}`),
-    "",
-    "Plain text sends a normal instruction. Use /goal <prompt> to set an app-server goal objective.",
-  ].join("\n");
+export function slashHelpText(locale:TuiLocale="en",width=80): string {
+  const commands=slashCommandSpecs;
+  const col=Math.min(26,Math.max(...commands.map(c=>displayCellWidth("/"+c.name))));
+  const lines=[tr(locale,"Commands")+":"];
+  for(const c of commands){
+    const desc=commandDescription(locale,c.name,c.description);
+    const prefix="  "+padRightCells("/"+c.name,col)+"  ";
+    if(width-col-4>=18){
+      const wrapped=wrapLinesByCellWidth([desc],width-col-4);
+      lines.push(...wrapped.map((line,i)=>(i?" ".repeat(col+4):prefix)+line));
+      if(c.usage!=="/"+c.name)lines.push(...wrapLinesByCellWidth([c.usage],Math.max(2,width-col-4)).map(line=>" ".repeat(col+4)+line));
+    }else{
+      lines.push("  /"+c.name,...wrapLinesByCellWidth([desc],Math.max(2,width-4)).map(line=>"    "+line));
+      if(c.usage!=="/"+c.name)lines.push(...wrapLinesByCellWidth([c.usage],Math.max(2,width-4)).map(line=>"    "+line));
+    }
+  }
+  return lines.join("\n");
 }

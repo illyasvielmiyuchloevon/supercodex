@@ -4,6 +4,12 @@ SuperCodex 是基于 OpenTUI / TypeScript 的 Codex CLI 编排和交互前端。
 
 
 
+## 界面语言与命令布局
+
+支持 English、简体中文、日本語。默认跟随系统语言（无法匹配时使用英文）。输入 `/language`（或 `/lang`）打开语言选择器，也可以直接执行 `/language zh-CN`、`/language ja`、`/language en`、`/language auto`。切换立即生效，项目偏好保存在 `.supercodex/tui-language.json`。未保存交互偏好时可通过 `SUPERCODEX_TUI_LANGUAGE` 或 TUI 配置的 `language` 字段指定语言。
+
+输入 `/` 或 `/help` 查看命令。宽窗口的名称和说明分别左对齐；窄窗口使用上下两行；选中项显示完整参数语法（极窄窗口可能换行或截断）。原生 Codex 消息、命令名、模型 ID、路径、服务器错误与用户内容保持原文；这是界面本地化，不是模型消息翻译。
+
 ## 安装与启动
 
 需要 Node.js 20+、Bun 及兼容的 Codex CLI。原生 Goal 接入以 0.177.4 协议为基线；旧版本缺少 Goal API 时明确报错。

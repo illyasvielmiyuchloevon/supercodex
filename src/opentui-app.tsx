@@ -32,14 +32,17 @@ import {
 } from "./settings.js";
 import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
 import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload, type RunSessionSummary } from "./run-sessions.js";
-import { canonicalSlashCommandName, type SlashCommandSuggestion } from "./tui-commands.js";
+import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
-import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth } from "./display-width.js";
+import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
 import { managedPlainTextAction } from "./managed-input.js";
-import { readAgentTuiConfig, type AgentTuiConfig } from "./opentui/config";
+import { readAgentTuiConfig, saveTuiLanguage, type AgentTuiConfig } from "./opentui/config";
+import { tr, languageNames, normalizeTuiLanguage, resolveTuiLocale, translateStatus, type TuiLocale, type TuiLanguage, tuiLanguages } from "./tui-i18n.js";
+import { TuiLocaleContext, useTuiLocale } from "./opentui/i18n-context.js";
+import { localizePicker } from "./opentui/localize-picker.js";
 import { handleDialogKey as handleSharedDialogKey } from "./opentui/dialog-stack";
 import type { TuiMessage } from "./opentui/message-projection";
 import { DialogHost, type AgentDialogAction, type AgentDialogRecord } from "./opentui/dialog-host";
@@ -102,6 +105,13 @@ export interface OpenTuiViewProps {
 }
 
 export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
+  return <TuiLocaleContext.Provider value={()=>props.tuiConfig?.locale??resolveTuiLocale(props.tuiConfig?.language??"en")}>
+    <LocalizedOpenTuiView {...props}/>
+  </TuiLocaleContext.Provider>;
+}
+function LocalizedOpenTuiView(props:OpenTuiViewProps){
+  const locale=useTuiLocale();
+  const t=(source:string)=>tr(locale(),source);
   let transcriptView: SessionTranscriptHandle | undefined;
   let inspectorHandle: ActivityInspectorHandle | undefined;
   const [inspectorOpen,setInspectorOpen]=createSignal(Boolean(props.activityInspectorByDefault));
@@ -123,28 +133,35 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   });
   const currentInteraction = createMemo(() => props.interactions[0] ?? null);
   const [helpOpen,setHelpOpen]=createSignal(false);
-  const helpDialog:AgentDialogRecord={id:"workspace-help",title:"Keyboard shortcuts",kind:"info",size:"large",
-    body:"F2  Details     F3  Raw/cards     F4  Fold tools\nF5  Sessions    F6  Agents        F7  Activity\nEnter  Send     Shift+Enter  New line\nEsc  Stop/close   PgUp/PgDn  Scroll\nCtrl+C  Copy    Ctrl+P/N  History\n/  Commands",
-    actions:[{id:"close",label:"Close",variant:"primary"}]};
-  const dialogs = createMemo(() => currentInteraction() ? (props.dialogs??[]) : helpOpen() ? [...(props.dialogs??[]),helpDialog] : (props.dialogs??[]));
+  const helpDialog=createMemo<AgentDialogRecord>(()=>{
+    const rows=[["F2","Details"],["F3","Raw/cards"],["F4","Fold tools"],["F5","Sessions"],["F6","Agents"],["F7","Activity"],["Enter","Send"],["Shift+Enter","New line"],["Esc","Stop/close"],["PgUp/PgDn","Scroll"],["Ctrl+C","Copy"],["Ctrl+P/N","History"],["/","Commands"]];
+    const lines=rows.map(([key,label])=>padRightCells(key??"",12)+"  "+t(label??""));
+    // Two shortcut pairs on wide dialogs, one left-aligned pair on narrow dialogs.
+    const column=Math.max(...lines.map(displayCellWidth))+3;
+    const pairs=Array.from({length:Math.ceil(lines.length/2)},(_,i)=>padRightCells(lines[i*2]??"",column)+(lines[i*2+1]??""));
+    const bodyWidth=Math.min(88,dimensions().width-4)-6;
+    const body=(column+Math.max(...lines.map(displayCellWidth))<=bodyWidth?pairs:lines).join("\n");
+    return {id:"workspace-help",title:t("Keyboard shortcuts"),kind:"info",size:"large",body,actions:[{id:"close",label:t("Close"),variant:"primary"}]};
+  });
+  const dialogs = createMemo(() => currentInteraction() ? (props.dialogs??[]) : helpOpen() ? [...(props.dialogs??[]),helpDialog()] : (props.dialogs??[]));
   const toggleHelp=()=>{if(!currentInteraction()&&!props.picker&&!props.dialogs?.length&&!inspectorOpen()&&dimensions().width>=42&&dimensions().height>=18)setHelpOpen(v=>!v);};
   createEffect(()=>{if(currentInteraction())setHelpOpen(false);});
   createEffect(()=>{if(currentInteraction()||dialogs().length||props.picker)setInspectorOpen(false);});
   const toggleInspector=()=>{if(!currentInteraction()&&!dialogs().length&&!props.picker&&dimensions().width>=42&&dimensions().height>=15)setInspectorOpen(v=>!v);};
   const interactionPicker = createMemo(() => {
     const interaction = currentInteraction();
-    return interaction && (interaction.method !== "item/tool/requestUserInput" || interaction.choices.length > 0) ? interactionPickerRecord(interaction) : null;
+    return interaction && (interaction.method !== "item/tool/requestUserInput" || interaction.choices.length > 0) ? interactionPickerRecord(interaction,locale()) : null;
   });
   const [pickerQuery,setPickerQuery] = createSignal("");
   createEffect(()=>{props.picker?.id;setPickerQuery("");});
   const activePicker = createMemo(() => {
     // Native approval/input takes priority over all frontend pickers.
     if(currentInteraction())return null;
-    const source=props.picker;
+    const source=props.picker?localizePicker(props.picker,locale()):null;
     if(!source || !source.searchable)return source??null;
     const words=pickerQuery().trim().toLowerCase().split(/\s+/).filter(Boolean);
     const options=source.options.filter(option=>words.every(word=>[option.label,option.id,option.description,option.footer,option.searchText].filter(Boolean).join(" ").toLowerCase().includes(word)));
-    return {...source,options,searchQuery:pickerQuery(),searchTotal:source.options.length,emptyMessage:pickerQuery()?"No matching results. Clear the query to see all.":source.emptyMessage};
+    return {...source,options,searchQuery:pickerQuery(),searchTotal:source.options.length,emptyMessage:pickerQuery()?t("No matching results. Clear the query to see all."):source.emptyMessage};
   });
   const promptPicker = createMemo(() => activePicker()?.placement === "anchor" ? activePicker() : null);
   const globalPicker = createMemo(() => activePicker()?.placement === "anchor" ? null : activePicker());
@@ -159,9 +176,9 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
     if (dimensions().width >= 58 && dimensions().height >= 18) setSidebarPreference(sidebarWidth() === 0);
   };
   const titleRow = createMemo(() => {
-    const right = currentInteraction() ? "Waiting for input" : (activity().running ? activityGlyph(activityTick())+" " : "")+activity().label;
+    const right = currentInteraction() ? t("Waiting for input") : (activity().running ? activityGlyph(activityTick())+" " : "")+t(activity().label);
     const project = props.project.replaceAll("\\","/").replace(/\/+$/,"").split("/").at(-1) || "project";
-    const left = "SuperCodex v"+SUPERCODEX_VERSION+" · "+project+(props.mode==="attach"?" (attach)":"");
+    const left = "SuperCodex v"+SUPERCODEX_VERSION+" · "+project+(props.mode==="attach"?" ("+t("attach")+")":"");
     return fitWorkbenchPair(shortenByCellWidth(left,Math.max(1,dimensions().width-displayCellWidth(right)-4)),right,dimensions().width);
   });
 
@@ -612,6 +629,7 @@ export async function runOpenTuiFromEnvironment(): Promise<void> {
             mode={mode}
             authManager={authManager}
             appServerOptions={appServerOptions}
+            initialTuiConfig={tuiConfig}
             onExit={onExit}
           />
         ),
@@ -653,6 +671,49 @@ export async function smokeOperateActivityInspector(width:number):Promise<{initi
     await setup.renderOnce();
     const approval=setup.captureCharFrame();
     return {initial,detail,approval,submitted};
+  }finally{setup.renderer.destroy();}
+}
+
+export async function smokeLocalizedCommands(width:number,locale:TuiLocale,help=false):Promise<string>{
+  const setup=await testRender(()=><AgentSupervisorOpenTuiView
+    project="C:/work/中文と日本語" runId="locale-fixture" mode="managed"
+    transcript={["Codex native fixture"]} status={{runtimeStatus:"connected",settings:{model:"fixture-model",reasoningEffort:"high"}}}
+    interactions={[]} tuiConfig={{locale,language:locale,theme:"studio"}}
+    inputValue={help?"":"/"} picker={help?commandHelpPicker(locale):null}
+    structuredByDefault={false}/>,{width,height:36});
+  try{
+    await setup.renderOnce();
+    await new Promise(resolve=>setTimeout(resolve,65));
+    await setup.renderOnce();
+    return setup.captureCharFrame();
+  }finally{setup.renderer.destroy();}
+}
+
+export async function smokeLocalizedSwitch():Promise<{zh:string;ja:string;choice:string}>{
+  let change!:(locale:TuiLocale)=>void;
+  let chosen="";
+  const Fixture=()=>{
+    const [locale,setLocale]=createSignal<TuiLocale>("zh-CN");
+    change=setLocale;
+    return <AgentSupervisorOpenTuiView project="C:/work/locale" runId="locale-switch" mode="managed"
+      transcript={["Original output 日本語 / English / 中文"]} status={{runtimeStatus:"connected"}}
+      tuiConfig={{locale:locale(),language:locale()}} interactions={[]}
+      picker={languagePicker(locale())} onPickerChoice={id=>{chosen=id;}}/>;
+  };
+  const setup=await testRender(()=><Fixture/>,{width:110,height:34});
+  try{
+    await setup.renderOnce();
+    await new Promise(resolve=>setTimeout(resolve,65));
+    await setup.renderOnce();
+    const zh=setup.captureCharFrame();
+    change("ja");
+    await setup.renderOnce();
+    const ja=setup.captureCharFrame();
+    setup.mockInput.pressArrow("down");
+    await new Promise(resolve=>setTimeout(resolve,0));
+    setup.mockInput.pressEnter();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    return {zh,ja,choice:chosen};
   }finally{setup.renderer.destroy();}
 }
 
@@ -1467,6 +1528,7 @@ export async function smokeRenderOpenTuiTranscriptUpdateBurst(): Promise<{ frame
 function OpenTuiRuntime(props: {
   project: string;
   initialRunId: string;
+  initialTuiConfig?: AgentTuiConfig;
   mode: Mode;
   authManager: CodexAuthManager;
   appServerOptions: AppServerOptions;
@@ -1480,12 +1542,16 @@ function OpenTuiRuntime(props: {
   const [transcriptLines, setTranscriptLines] = createSignal<string[]>([]);
   const [transcriptMessages, setTranscriptMessages] = createSignal<TuiMessage[]>([]);
   const [status, setStatus] = createSignal<JsonObject>({});
-  const [tuiConfig, setTuiConfig] = createSignal<AgentTuiConfig>();
+  const [tuiConfig, setTuiConfig] = createSignal<AgentTuiConfig>(props.initialTuiConfig??{});
+  const [selectedLanguage,setSelectedLanguage]=createSignal<TuiLanguage|undefined>();
+  let promptInput:TextareaRenderable|undefined;
+  const locale=()=>selectedLanguage()?resolveTuiLocale(selectedLanguage()!):tuiConfig().locale??"en";
+  const t=(source:string)=>tr(locale(),source);
   const [interactions, setInteractions] = createSignal<InteractionRecord[]>([]);
   const [nativeModels,setNativeModels]=createSignal<NativeModel[]>([]);
   const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
   const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
-  const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}}):record));
+  const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
   let answeringQuestion=false;
   const [supervisorTask, setSupervisorTask] = createSignal<Promise<number> | null>(null);
   const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
@@ -1559,7 +1625,7 @@ function OpenTuiRuntime(props: {
       shownRpcResults.add(result.id);
       transcript.appendLocal("[RPC " + result.method + "] " + (result.error ?? JSON.stringify(result.result, null, 2)));
     }
-    setTuiConfig(currentTuiConfig);
+    setTuiConfig({...currentTuiConfig,...(selectedLanguage()?{language:selectedLanguage(),locale:locale()}: {})});
     publishTranscript();
     setStatus({
       runId: runId(),
@@ -1626,7 +1692,7 @@ function OpenTuiRuntime(props: {
         const step=questionStep(record,next);
         if(step.question){
           setQuestionDrafts(current=>({...current,[record.id]:next}));
-          const view=questionView(record,next);
+          const view=questionView(record,next,locale());
           if(!view.choices.length)appendLocal(transcript,publishTranscript,view.title+": "+view.summary);
           return;
         }
@@ -1901,8 +1967,14 @@ function OpenTuiRuntime(props: {
       }
       const request = await requestTurnInterrupt(props.project, "", runId());
 
-      showToast("Stop requested for the active Codex turn.", "warning");
+      showToast(t("Stop requested for the active Codex turn."), "warning");
       await refresh();
+      return;
+    }
+    if(current.id==="tui-language") { await changeLanguage(optionId); return; }
+    if(current.id==="command-help") {
+      const command=slashCommandSuggestions("/",1,locale()).find(s=>s.name===optionId);
+      if(command&&promptInput&&!promptInput.isDestroyed)await chooseCommand(command,promptInput,false);
       return;
     }
     if (current.id === "resume-sessions") {
@@ -1938,9 +2010,27 @@ function OpenTuiRuntime(props: {
     }
   };
 
+  const changeLanguage=async(value:string)=>{
+    const language=normalizeTuiLanguage(value);
+    if(!language)throw new Error(t("Unknown language. Use /language en, zh-CN, ja or auto."));
+    await saveTuiLanguage(props.project,language);
+    setSelectedLanguage(language);
+    setTuiConfig(previous=>({...previous,language,locale:resolveTuiLocale(language)}));
+    showToast(t("Language saved"),"success");
+  };
   const submitCommand = async (commandLine: string) => {
+    const parsed=parseSlashCommand(commandLine);
+    if(parsed.command==="help"||parsed.command===""){
+      openPicker(commandHelpPicker(locale()));return;
+    }
+    if(parsed.command==="language"){
+      if(!parsed.arg){openPicker(languagePicker(selectedLanguage()??tuiConfig().language??"auto"));return;}
+      await changeLanguage(parsed.arg);
+      return;
+    }
     await handleOpenTuiCommand({
       commandLine,
+      locale:locale(),
       project: props.project,
       runId: runId(),
       mode: props.mode,
@@ -1970,7 +2060,7 @@ function OpenTuiRuntime(props: {
 
   const requestStop = () => {
     if (status().runtimeStatus === "connected" || (!isRuntimeActive(status()) && !supervisorTask())) {
-      showToast("No active Codex turn is running.", "info");
+      showToast(t("No active Codex turn is running."), "info");
       return;
     }
     openPicker(stopConfirmationPicker());
@@ -1993,6 +2083,7 @@ function OpenTuiRuntime(props: {
       transcript={transcriptLines()}
       messages={transcriptMessages()}
       tuiConfig={tuiConfig()}
+      promptInputReady={input=>{promptInput=input;}}
       status={status()}
       interactions={presentedInteractions()}
       dialogs={dialogs()}
@@ -2012,7 +2103,7 @@ function OpenTuiRuntime(props: {
       onPickerSelection={setPickerSelection}
       onPickerChoice={choosePickerOption}
       onPickerClose={closePicker}
-      onSelectionCopied={(copied)=>{if(copied)showToast("Copied","success");}}
+      onSelectionCopied={(copied)=>{if(copied)showToast(t("Copied"),"success");}}
       onStopRequest={requestStop}
       onExit={exitSession}
     />
@@ -2021,6 +2112,7 @@ function OpenTuiRuntime(props: {
 
 async function handleOpenTuiCommand(input: {
   commandLine: string;
+  locale?:TuiLocale;
   project: string;
   runId: string;
   mode: Mode;
@@ -2046,9 +2138,10 @@ async function handleOpenTuiCommand(input: {
   nativeModels?: NativeModel[];
 }): Promise<void> {
   const parsed = parseSlashCommand(input.commandLine);
+  const t=(source:string)=>tr(input.locale??"en",source);
   const native = nativeSlashCall(parsed.command,parsed.arg,input.project);
   if(native){
-    if (!input.supervisorTask && !isRuntimeActive(input.status) && input.status.runtimeStatus !== "connected") throw Error("No live native connection. Use /start to reconnect.");
+    if (!input.supervisorTask && !isRuntimeActive(input.status) && input.status.runtimeStatus !== "connected") throw Error(t("No live native connection. Use /start to reconnect."));
     const queued=await requestNativeRpc(input.project,native.method,native.params,input.runId);
     appendLocal(input.transcript,input.publishTranscript,"[RPC queued] "+queued.id+" "+native.method);
     return;
@@ -2056,7 +2149,7 @@ async function handleOpenTuiCommand(input: {
   switch (parsed.command) {
     case "":
     case "help":
-      appendLocal(input.transcript, input.publishTranscript, "Commands: /goal <prompt>, /clarify <request>, /rpc <method> [JSON], /new [prompt], /start [run-id], /model <name>, /reasoning <effort>, /auth <name>, /permissions, /sandbox, /approval, /interrupt [prompt], /pause, /resume, /approve, /deny, /answer <text>, /exit");
+      appendLocal(input.transcript, input.publishTranscript, slashHelpText(input.locale??"en",Math.min(80,process.stdout.columns??80)));
       return;
     case "status":
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.status, null, 2));
@@ -2075,7 +2168,7 @@ async function handleOpenTuiCommand(input: {
       return;
     case "events": {
       const runtime=await loadSupervisorRuntime(input.project,input.runId);
-      if(typeof runtime.eventLogPath!=="string")throw Error("No native event log in this session.");
+      if(typeof runtime.eventLogPath!=="string")throw Error(t("No native event log in this session."));
       appendLocal(input.transcript,input.publishTranscript,JSON.stringify(await recentNativeEvents(runtime.eventLogPath,parsed.arg),null,2));
       return;
     }
@@ -2303,6 +2396,18 @@ function summarizeOpenTuiInteraction(interaction: InteractionRecord): JsonObject
   };
 }
 
+function commandHelpPicker(locale:TuiLocale):AgentPickerRecord{
+  const commands=slashCommandSuggestions("/",1,locale);
+  const english=slashCommandSuggestions("/");
+  return {id:"command-help",title:"Slash commands",searchable:true,commandColumns:true,
+    options:commands.map(c=>({id:c.name,label:"/"+c.name,syntax:c.usage,description:c.description,searchText:[c.usage,...(c.aliases??[]),english.find(e=>e.name===c.name)?.description??""].join(" ")})),
+    placement:"bottom",minWidth:64,maxRows:14,footerText:"Type filter · ↑↓ Select · Enter insert · Esc close"};
+}
+function languagePicker(current:TuiLanguage):AgentPickerRecord{
+  return {id:"tui-language",title:"Language",subtitle:"Select interface language",currentId:current,
+    options:tuiLanguages.map(id=>({id,label:languageNames[id],description:id==="auto"?"Follow system language":id})),
+    placement:"anchor",minWidth:56,footerText:"Up/Down select | Enter apply | Esc close"};
+}
 function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string): AgentPickerRecord {
   return {
     id: "resume-sessions",
@@ -2697,7 +2802,17 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
       inspector.approval.includes("ACTIVITY INSPECTOR") || inspector.submitted !== "") {
     throw new Error("OpenTUI compiled activity inspector smoke render failed");
   }
-  console.log("OpenTUI compiled startup and activity inspector: OK");
+  for(const locale of ["zh-CN","ja"] as const){
+    const menu=await smokeLocalizedCommands(120,locale,true);
+    const commands=slashCommandSuggestions("/",1,locale);
+    const rows=commands.slice(0,3).map(c=>{
+      const line=menu.split(/\r?\n/).find(row=>row.includes("/"+c.name+" ")&&row.includes(c.description));
+      return line?displayCellWidth(line.slice(0,line.indexOf(c.description))):-1;
+    });
+    if(!menu.includes(tr(locale,"Slash commands"))||rows.some(row=>row<0)||new Set(rows).size!==1)
+      throw new Error("OpenTUI compiled localized command columns failed: "+locale+" "+JSON.stringify(rows));
+  }
+  console.log("OpenTUI compiled startup and activity inspector: OK; zh-CN/ja command columns: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

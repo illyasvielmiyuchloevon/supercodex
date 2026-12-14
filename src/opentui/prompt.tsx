@@ -3,6 +3,8 @@ import { useRenderer } from "@opentui/solid";
 import { createMemo, createSignal, onMount, Show } from "solid-js";
 import type { SlashCommandSuggestion } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
+import { tr } from "../tui-i18n.js";
+import { useTuiLocale } from "./i18n-context.js";
 import { handleCtrlCCopyOnly } from "./terminal-lifecycle";
 import {
   appendPromptHistory,
@@ -54,7 +56,9 @@ export function AgentPrompt(props: {
 }) {
   let input: TextareaRenderable | undefined;
   const renderer = useRenderer();
-  const composerTitle = () => props.interactionPending ? "Reply to Codex" : props.supervisorRunning ? "Steer" : "";
+  const locale=useTuiLocale();
+  const t=(source:string)=>tr(locale(),source);
+  const composerTitle = () => props.interactionPending ? t("Reply to Codex") : props.supervisorRunning ? t("Steer") : "";
   const [value, setValue] = createSignal(props.initialValue ?? "");
   const [selection, setSelection] = createSignal(0);
   const [anchor, setAnchor] = createSignal<BoxRenderable>();
@@ -62,7 +66,7 @@ export function AgentPrompt(props: {
   const [historyIndex, setHistoryIndex] = createSignal(0);
   const [stash, setStash] = createSignal<PromptStashEntry[]>([]);
   const [pasteSummaries, setPasteSummaries] = createSignal<PasteSummary[]>([]);
-  const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(), input?.cursorOffset ?? value().length));
+  const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(), input?.cursorOffset ?? value().length,locale()));
 
   onMount(() => {
     void refreshPromptState();
@@ -340,7 +344,7 @@ export function AgentPrompt(props: {
           initialValue={props.initialValue}
           wrapMode="word"
           scrollMargin={2}
-          placeholder={props.interactionPending ? "Your answer" : props.supervisorRunning ? "Send a follow-up" : "Message Codex · / commands"}
+          placeholder={props.interactionPending ? t("Your answer") : props.supervisorRunning ? t("Send a follow-up") : t("Message Codex · / commands")}
           placeholderColor={props.theme.muted}
           textColor={props.theme.text}
           focusedTextColor={props.theme.text}
@@ -358,7 +362,7 @@ export function AgentPrompt(props: {
           onMouseDown={(event) => event.target?.focus()}
         />
         <Show when={props.supervisorRunning&&!props.interactionPending}>
-          <text fg={props.theme.muted} wrapMode="none">Esc stop</text>
+          <text fg={props.theme.muted} wrapMode="none">{t("Esc stop")}</text>
         </Show>
       </box>
     </box>

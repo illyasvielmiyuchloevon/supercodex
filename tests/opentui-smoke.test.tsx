@@ -1,3 +1,7 @@
+import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
+import { slashCommandSuggestions } from "../src/tui-commands";
+import { tr } from "../src/tui-i18n";
+import { displayCellWidth as localeCells } from "../src/display-width";
 import { describe, expect, test } from "bun:test";
 import type { AgentToastRecord } from "../src/opentui/toast";
 import { autocompleteOverlayLayout, formatSuggestionRow } from "../src/opentui/autocomplete";
@@ -421,3 +425,39 @@ describe("OpenTUI frontend", () => {
 function hasAdjacentSplit(lines: string[], leftEnd: string, rightStart: string): boolean {
   return lines.some((line, index) => line.includes(leftEnd) && (lines[index + 1] ?? "").trimStart().startsWith(rightStart));
 }
+
+
+test("real command picker aligns names and descriptions in English, Chinese and Japanese",async()=>{
+  for(const locale of ["en","zh-CN","ja"] as const){
+    for(const help of [false,true]){
+      const frame=await smokeLocalizedCommands(120,locale,help);
+      const commands=slashCommandSuggestions("/",1,locale).slice(0,3);
+      const columns=commands.map(c=>{
+        const line=frame.split(/\r?\n/).find(row=>row.includes("/"+c.name+" ")&&row.includes(c.description));
+        expect(line,locale+" "+c.name).toBeDefined();
+        return [localeCells(line!.slice(0,line!.indexOf("/"+c.name))),localeCells(line!.slice(0,line!.indexOf(c.description)))];
+      });
+      expect(new Set(columns.map(c=>c[0])).size).toBe(1);
+      expect(new Set(columns.map(c=>c[1])).size).toBe(1);
+      expect(frame).toContain(tr(locale,"Slash commands"));
+    }
+  }
+});
+test("narrow CJK command picker preserves command names and selected syntax",async()=>{
+  for(const locale of ["zh-CN","ja"] as const){
+    const frame=await smokeLocalizedCommands(48,locale);
+    expect(frame).toContain("/start");
+    expect(frame).toContain("/new");
+    expect(frame).toContain(tr(locale,"Usage"));
+    expect(frame).toContain("[run-id]");
+    expect(frame.split(/\r?\n/).every(line=>localeCells(line)<=48)).toBe(true);
+  }
+});
+test("locale changes re-render a live picker while preserving original option IDs",async()=>{
+  const result=await smokeLocalizedSwitch();
+  expect(result.zh).toContain("界面语言");
+  expect(result.ja).toContain("表示言語");
+  expect(result.zh).toContain("F1 帮助");
+  expect(result.ja).toContain("F1 ヘルプ");
+  expect(result.choice).toBe("zh-CN");
+});

@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
-import { readText } from "../fs-utils.js";
+import { readText, readJson, writeJsonAtomic } from "../fs-utils.js";
+import { normalizeTuiLanguage, resolveTuiLocale, type TuiLanguage, type TuiLocale } from "../tui-i18n.js";
 import { defaultRunId, sanitizeRunId, supervisorDataRoot } from "../settings.js";
 import type { JsonObject } from "../types.js";
 
@@ -25,6 +26,8 @@ export type AgentTuiResolvedMode = "dark" | "light";
 
 export interface AgentTuiConfig extends JsonObject {
   theme?: string;
+  language?: TuiLanguage;
+  locale?: TuiLocale;
   themeMode?: AgentTuiThemeMode;
   resolvedMode?: AgentTuiResolvedMode;
   mouse?: boolean;
@@ -94,10 +97,15 @@ export async function readAgentTuiConfig(
   }
 
   merged = mergeAgentTuiConfig(merged, configFromEnvironment(env));
+  // The explicit interactive choice is project-scoped and survives changing runs.
+  const preference = await readJson<{language?:unknown}>(join(resolve(project),".supercodex","tui-language.json"),{});
+  const language = normalizeTuiLanguage(preference?.language) ?? merged.language ?? "auto";
   const themeMode = merged.themeMode ?? "auto";
   return {
     ...merged,
     theme: merged.theme ?? "studio",
+    language,
+    locale: resolveTuiLocale(language,env),
     themeMode,
     resolvedMode: resolveAgentTuiThemeMode(themeMode, env),
     sourceFiles,
@@ -123,6 +131,8 @@ export function normalizeAgentTuiConfig(value: unknown): AgentTuiConfig {
   }
   const flattened = flattenNestedTui(value);
   const next: AgentTuiConfig = {};
+  const language=normalizeTuiLanguage(flattened.language ?? flattened.locale);
+  if(language) next.language=language;
 
   if (typeof flattened.theme === "string" && flattened.theme.trim()) {
     next.theme = flattened.theme.trim();
@@ -187,6 +197,7 @@ export function inferTerminalThemeMode(env: NodeJS.ProcessEnv = process.env): Ag
 function configFromEnvironment(env: NodeJS.ProcessEnv): AgentTuiConfig {
   return normalizeAgentTuiConfig({
     theme: env.SUPERCODEX_TUI_THEME,
+    language: env.SUPERCODEX_TUI_LANGUAGE,
     themeMode: env.SUPERCODEX_TUI_THEME_MODE,
     mouse: env.SUPERCODEX_TUI_MOUSE,
     targetFps: env.SUPERCODEX_TUI_TARGET_FPS,
@@ -271,4 +282,8 @@ function firstObject(...values: unknown[]): JsonObject | undefined {
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function saveTuiLanguage(project:string,language:TuiLanguage):Promise<void>{
+  await writeJsonAtomic(join(resolve(project),".supercodex","tui-language.json"),{language});
 }
