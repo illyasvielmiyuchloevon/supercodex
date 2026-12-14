@@ -1,4 +1,4 @@
-import {appendFileSync} from "node:fs";
+import {appendFileSync,readFileSync,writeFileSync} from "node:fs";
 import {createInterface} from "node:readline";
 type Obj=Record<string,unknown>;
 const input=createInterface({input:process.stdin});
@@ -24,7 +24,8 @@ input.on("line",line=>{
   const catalogIndex=process.argv.indexOf("--catalog-only");
   if(catalogIndex>=0){
     appendFileSync(process.argv[catalogIndex+1]!,String(m.method)+"\n","utf8");
-    if(!["initialize","initialized","model/list"].includes(String(m.method))){emit({id:m.id,error:{code:-32601,message:"metadata-only fixture forbids execution"}});return;}
+    const methods=process.argv.includes("--history-catalog")?["initialize","initialized","model/list","thread/list","thread/read","thread/name/set"]:["initialize","initialized","model/list"];
+    if(!methods.includes(String(m.method))){emit({id:m.id,error:{code:-32601,message:"metadata-only fixture forbids execution"}});return;}
   }
   const p=(m.params??{}) as Obj;
   if(m.id==="questions"&&m.result){
@@ -37,6 +38,9 @@ input.on("line",line=>{
     notify("thread/goal/updated",{threadId,goal});
     finishTurn(turns[turns.length-1]!);return;
   }
+  const historyMode=process.argv.includes("--history-catalog");
+  const namePath=process.argv[catalogIndex+1]+".name";
+  const savedName=()=>{try{return readFileSync(namePath,"utf8");}catch{return "Terrain work";}};
   switch(m.method){
     case "initialize": reply(m.id,{userAgent:"mock-native/1"});break;
     case "initialized":break;
@@ -48,7 +52,27 @@ input.on("line",line=>{
       reply(m.id,{data:[{id:"mock",model:"mock",displayName:"Mock",isDefault:true,supportedReasoningEfforts:[{reasoningEffort:"persistent",description:"Persistent"}]}],nextCursor:null});break;
     case "thread/start":
     case "thread/resume":reply(m.id,{thread:{id:threadId,turns}});break;
-    case "thread/read":reply(m.id,{thread:{id:threadId,turns}});break;
+    case "thread/list":{
+      if(!historyMode){reply(m.id,{data:[],nextCursor:null});break;}
+      const cwd=process.cwd();
+      const row=(id:string,name:string,updatedAt:number,where=cwd)=>({id,name,preview:name,cwd:where,updatedAt,path:null,status:{type:"notLoaded"}});
+      if(p.cursor==="second"){reply(m.id,{data:[row("history-b","Castle design",1760000000),row("outside","Other project",1760000002,cwd+"-other")],nextCursor:null});break;}
+      reply(m.id,{data:[row("history-a",savedName(),1760000001)],nextCursor:"second"});break;
+    }
+    case "thread/name/set":{
+      if(historyMode&&p.threadId==="history-a"&&typeof p.name==="string"){writeFileSync(namePath,p.name,"utf8");reply(m.id,{});break;}
+      emit({id:m.id,error:{code:-32602,message:"Unknown fixture thread"}});break;
+    }
+    case "thread/read":{
+      if(historyMode){
+        reply(m.id,{thread:{id:p.threadId,name:savedName(),turns:[{id:"saved-turn",status:"completed",items:[
+          {id:"saved-user",type:"userMessage",content:[{type:"text",text:"Native saved request",text_elements:[]}]},
+          {id:"saved-response",type:"agentMessage",text:"Native saved response"},
+          {id:"saved-command",type:"commandExecution",command:"git status",status:"completed",exitCode:0,aggregatedOutput:"clean"}
+        ]}]}});break;
+      }
+      reply(m.id,{thread:{id:threadId,turns}});break;
+    }
     case "thread/goal/get":reply(m.id,{goal});break;
     case "thread/goal/set":{
       if(p.objective){goal={threadId,objective:p.objective,status:"active",tokenBudget:null,tokensUsed:0};}

@@ -1,4 +1,4 @@
-import { smokeOperateNativeWorkspace, smokeNativeModelSelectors } from "../src/opentui-app";
+import { smokeOperateNativeWorkspace, smokeNativeModelSelectors, smokeNativeThreadWorkspace } from "../src/opentui-app";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
 import { commandAvailable, slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
@@ -208,7 +208,7 @@ describe("OpenTUI frontend", () => {
 
   test("renders a keyboard-selectable resume session picker", async () => {
     const frame = await smokeRenderOpenTuiResumePicker();
-    expect(frame).toContain("Slash commands > /resume");
+    expect(frame).toContain("Sessions");
     expect(frame).toContain("Resume Sessions");
     expect(frame).toContain("Search:");
     expect(frame).toContain("session-2026");
@@ -499,4 +499,17 @@ test("home model and thinking-depth selectors use real stdio model/list, save se
   expect(r.launches).toBe(0);
   expect(r.saved.model).toBe("fixture-beta");
   expect(r.saved.reasoningEffort).toBe("max");
+},30000);
+
+
+test("native history opens saved thread items and renames without execution",async()=>{
+  const r=await smokeNativeThreadWorkspace();
+  expect(r.list).toContain("Terrain work");
+  expect(r.history).toContain("Native saved response");
+  expect(r.renamed).toContain("Terrain review");
+  expect(r.home).toContain("New session");
+  expect(r.launches).toBe(0);
+  expect(r.methods).toContain("thread/name/set");
+  expect(r.methods).not.toContain("thread/resume");
+  expect(r.methods).not.toContain("turn/start");
 },30000);

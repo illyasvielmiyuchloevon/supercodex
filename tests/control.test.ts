@@ -20,7 +20,7 @@ import {
   shouldTreatRawInputAsPaste,
 } from "../src/tui.js";
 import { controlPath, readPendingControls, requestSteer, markControlHandled } from "../src/control.js";
-import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
+import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
 import { readSupervisorSettings } from "../src/settings.js";
 import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
 import { saveSupervisorRuntime } from "../src/workspace.js";
@@ -414,4 +414,20 @@ test("old scheduler preferences cannot override native session navigation",async
   await mkdir(join(project,".supercodex","runtime"),{recursive:true});
   await writeFile(join(project,".supercodex","runtime","settings.json"),JSON.stringify({model:"native-model",reasoningEffort:"high",forceFreshNext:true,paused:true,cycle:99}));
   assert.deepEqual(await readSupervisorSettings(project),{model:"native-model",reasoningEffort:"high"});
+});
+
+
+test("native thread directory follows pagination and does not add stale local threads",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"native-thread-directory-"));
+  await saveSupervisorRuntime(project,{thread_id:"archived-or-absent",status:"running"},"old-run");
+  await saveSupervisorRuntime(project,{thread_id:"native-a",status:"running"},"existing-run");
+  const calls:unknown[]=[];
+  const rows=await listNativeThreadSessions(project,async(method,params)=>{
+    calls.push([method,params]);
+    const row=(id:string,name:string,updatedAt:number,cwd=project)=>({id,name,preview:"User prompt",cwd,updatedAt,path:null,status:{type:"notLoaded"}});
+    return params.cursor?{data:[row("native-b","Castle",1),row("native-a","Terrain",2),row("foreign","Other",3,project+"-other")],nextCursor:null}:{data:[row("native-a","Terrain",2)],nextCursor:"next"};
+  });
+  assert.equal(calls.length,2);
+  assert.deepEqual(rows.map(r=>[r.threadId,r.runId,r.name]),[["native-a","existing-run","Terrain"],["native-b","codex-native-b","Castle"]]);
+  assert.equal(rows[0]?.status,"notLoaded");
 });

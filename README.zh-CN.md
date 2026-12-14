@@ -37,6 +37,10 @@ supercodex
 
 输入 `/` 打开命令；Enter 发送、Shift/Alt/Ctrl+Enter 或 Ctrl+J 换行，Esc 停止当前 turn 或关闭弹层。审批及原生问题优先。工具输出和 Diff 可展开，支持 Inline / Side-by-Side、隐藏未修改上下文及有限预览。Markdown 支持行内格式、代码着色、行号和换行表格。通过 F3 或 `/events` 查看详细事件。
 
+## 会话管理
+
+顶部“新建”和“会话”按钮与 /new、F5 使用同一交互路径。历史目录优先调用 Codex 的 `thread/list`，按当前工程查询并分页读取；打开会话通过 `thread/read` 读取保存的消息，不调用 `thread/resume`。在会话中使用 `/rename <名称>` 会直接调用 `thread/name/set`，成功后更新标题。旧服务器或读取失败时仍可浏览本地历史文件。发送新消息才继续原生线程；旧版本地暂停、fresh-next 和 control.json 不再参与调度。
+
 ## OpenTUI 命令
 
 | 命令 | 行为 |

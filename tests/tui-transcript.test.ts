@@ -182,3 +182,14 @@ test("tui transcript source compacts large native tool output", async () => {
 function jsonLine(value: unknown): string {
   return `${JSON.stringify(value)}\n`;
 }
+
+
+test("native thread history projects saved messages and tools without an active connection",()=>{
+  const source=new TuiTranscriptSource();
+  source.loadThreadHistory({id:"saved",turns:[{id:"t",status:"completed",items:[{id:"u",type:"userMessage",content:[{type:"text",text:"saved question"}]},{id:"a",type:"agentMessage",text:"saved answer"},{id:"c",type:"commandExecution",command:"git status",status:"completed",exitCode:0,aggregatedOutput:"clean"}]}]});
+  const snapshot=source.snapshot();
+  assert.ok(snapshot.messages.some(m=>m.role==="user"&&m.parts.some(p=>p.text.includes("saved question"))));
+  assert.ok(snapshot.messages.some(m=>m.role==="assistant"&&m.parts.some(p=>p.text.includes("saved answer"))));
+  assert.ok(snapshot.messages.some(m=>m.role==="command"));
+  assert.ok(snapshot.lines.join("\n").includes("saved answer"));
+});

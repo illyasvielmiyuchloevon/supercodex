@@ -1690,6 +1690,56 @@ export async function smokeNativeModelSelectors():Promise<{home:string;models:st
   }
 }
 
+/** Exercise native history browsing and rename through the real stdio adapter. */
+export async function smokeNativeThreadWorkspace():Promise<{list:string;history:string;renamed:string;home:string;methods:string[];launches:number}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-native-history-"));
+  const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  const trace=join(project,"methods.txt");
+  const fixture=fileURLToPath(new URL("../tests/fixtures/native-app-server"+(import.meta.url.endsWith(".tsx")?".ts":".js"),import.meta.url));
+  const appServerOptions={...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--catalog-only",trace,"--history-catalog"],streamConsole:false,startupTimeoutSeconds:5};
+  let prompt:TextareaRenderable|undefined;
+  let launches=0;
+  let setup:Awaited<ReturnType<typeof testRender>>|undefined;
+  const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
+  const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
+    const start=Date.now();let frame="";
+    while(Date.now()-start<6000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
+    throw Error("Native history fixture timeout: "+label+"\n"+frame);
+  };
+  const enter=async(command:string)=>{
+    if(!prompt)throw Error("Missing workspace composer");
+    prompt.setText(command);prompt.gotoBufferEnd();prompt.focus();await render();setup!.mockInput.pressEnter();
+    await new Promise(r=>setTimeout(r,20));await render();
+  };
+  try{
+    await saveTuiLanguage(project,"en");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={appServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
+    await wait(f=>f.includes("New session")&&f.includes("mock"),"startup");
+    await enter("/sessions");
+    const list=await wait(f=>f.includes("Resume Sessions")&&f.includes("Terrain work")&&f.includes("Castle design"),"native directory");
+    if(list.includes("Other project"))throw Error("Unrelated project in directory");
+    setup.mockInput.pressEnter();
+    const history=await wait(f=>f.includes("Saved session")&&f.includes("Native saved request")&&f.includes("Native saved response"),"native thread/read");
+    await enter("/rename Terrain review");
+    const renamed=await wait(f=>f.includes("Terrain review")&&f.includes("Session renamed"),"native rename");
+    await enter("/new");
+    const home=await wait(f=>f.includes("New session")&&!f.includes("Native saved response"),"new draft");
+    await enter("/sessions");
+    await wait(f=>f.includes("Terrain review")&&f.includes("Castle design"),"updated native directory");
+    const methods=(await readFile(trace,"utf8")).trim().split(/\r?\n/);
+    if(launches!==0||methods.some(m=>!["initialize","initialized","model/list","thread/list","thread/read","thread/name/set"].includes(m))||
+       methods.filter(m=>m==="thread/list").length!==4||methods.filter(m=>m==="thread/read").length!==1||
+       methods.filter(m=>m==="thread/name/set").length!==1)throw Error("Unexpected history RPCs: "+methods.join(","));
+    return {list,history,renamed,home,methods,launches};
+  }finally{
+    setup?.renderer.destroy();
+    await new Promise(r=>setTimeout(r,30));
+    await rm(project,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
 function OpenTuiRuntime(props: {
   project: string;
   initialRunId: string;
@@ -3111,9 +3161,11 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
   }
   const selectors=await smokeNativeModelSelectors();
   if(selectors.methods.join(",")!=="initialize,initialized,model/list"||selectors.launches!==0||selectors.saved.model!=="fixture-beta"||selectors.saved.reasoningEffort!=="max")throw Error("OpenTUI compiled native selector regression");
+  const history=await smokeNativeThreadWorkspace();
+  if(history.launches!==0||!history.history.includes("Native saved response"))throw Error("OpenTUI compiled native history regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }
