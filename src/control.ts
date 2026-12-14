@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readdir, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
@@ -61,7 +61,7 @@ export async function requestResume(project: string, runId?: string | null): Pro
   return await enqueueControl(project, { action: "resume" }, runId);
 }
 
-export async function enqueueControl(
+async function enqueueControl(
   project: string,
   input: Pick<ControlRequest, "action"> & Partial<ControlRequest>,
   runId?: string | null,
@@ -90,9 +90,11 @@ export async function readControl(project: string, runId?: string | null): Promi
   };
 }
 
-export async function readPendingControls(project: string, runId?: string | null): Promise<Array<ControlRequest & { path: string }>> {
+export type QueuedControl = ControlRequest & { path: string };
+
+export async function readPendingControls(project: string, runId?: string | null): Promise<QueuedControl[]> {
   const pendingDir = controlPendingDir(project, runId);
-  const result: Array<ControlRequest & { path: string }> = [];
+  const result: QueuedControl[] = [];
   if (await pathExists(pendingDir)) {
     const entries = (await readdir(pendingDir, { withFileTypes: true }))
       .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
@@ -110,25 +112,24 @@ export async function readPendingControls(project: string, runId?: string | null
   return result;
 }
 
-export async function markControlObserved(project: string, request: ControlRequest & { path?: string }, runId?: string | null): Promise<ControlRequest> {
-  const path = request.path ?? findPendingPath(project, request, runId);
-  const data = { ...request, status: "observed", observedAt: nowIso() } as ControlRequest;
-  delete (data as ControlRequest & { path?: string }).path;
-  await writeJsonAtomic(await path, data);
-  return data;
+/** Claim a loaded request before performing its native action. Keep the
+ * original file path and observation timestamp throughout its lifecycle. */
+export async function markControlObserved(request: QueuedControl): Promise<QueuedControl> {
+  if (request.status === "observed") return request;
+  const { path, ...record } = request;
+  const observed: ControlRequest = { ...record, status: "observed", observedAt: nowIso() };
+  await writeJsonAtomic(path, observed);
+  return { ...observed, path };
 }
 
-export async function markControlHandled(project: string, request: ControlRequest & { path?: string }, runId?: string | null): Promise<void> {
-  const pendingPath = request.path ?? (await findPendingPath(project, request, runId));
-  if (!(await pathExists(pendingPath))) {
-    return;
-  }
-  const handled = { ...request, status: "handled", handledAt: nowIso() } as ControlRequest;
-  delete (handled as ControlRequest & { path?: string }).path;
-  const handledPath = join(controlHandledDir(project, runId), `${handled.createdAt.replace(/[:.]/g, "-")}-${handled.id}.json`);
-  await writeJsonAtomic(handledPath, handled);
-  await rename(pendingPath, `${pendingPath}.handled.tmp`).catch(() => undefined);
-  await rm(`${pendingPath}.handled.tmp`, { force: true }).catch(() => undefined);
+export async function markControlHandled(project: string, request: QueuedControl, runId?: string | null): Promise<void> {
+  if (!(await pathExists(request.path))) return;
+  const { path, ...observed } = await markControlObserved(request);
+  const handled: ControlRequest = { ...observed, status: "handled", handledAt: nowIso() };
+  await writeJsonAtomic(join(controlHandledDir(project, runId), basename(path)), handled);
+  // The remaining file is already observed, so even a failed cleanup cannot
+  // replay a request whose native action may have been submitted.
+  await rm(path, { force: true }).catch(() => undefined);
 }
 
 export async function clearControl(project: string, runId?: string | null): Promise<boolean> {
@@ -136,13 +137,4 @@ export async function clearControl(project: string, runId?: string | null): Prom
   const existed = await pathExists(root);
   await rm(root, { recursive: true, force: true });
   return existed;
-}
-
-async function findPendingPath(project: string, request: ControlRequest, runId?: string | null): Promise<string> {
-  for (const pending of await readPendingControls(project, runId)) {
-    if (pending.id === request.id) {
-      return pending.path;
-    }
-  }
-  return join(controlPendingDir(project, runId), `${request.createdAt.replace(/[:.]/g, "-")}-${request.id}.json`);
 }

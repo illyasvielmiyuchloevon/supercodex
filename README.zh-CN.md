@@ -87,7 +87,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 持续模式、常驻连接与多账号路由
 
-首页加载本地偏好，并自动通过独立 App Server 连接调用 `model/list`。查询不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。OpenTUI 和行模式终端均仅浏览历史会话；显式继续时使用新的本地控制队列绑定同一原生 thread，不重放历史待处理消息或旧审批请求。浏览、创建或切换标签页不会停止正在运行的 turn。只有共享已保存账号的凭据目录时，启动另一连接才可能需要释放空闲连接或等当前 turn 结束。
+首页通过 `model/list` 查询模型，不创建线程或轮次。两个终端前端均只读浏览历史，显式继续时为同一原生线程建立新的本地控制通道。OpenTUI 在轮次间保持连接。
 
 - `/model` 和 `/reasoning` 直接展示 `model/list` 返回的模型及所选模型支持的思考强度。切换模型时保留兼容强度，否则使用新模型的默认强度。查询失败时保留上次成功目录并提供重试。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭后恢复此前强度；未保存此前强度时继承 Codex 原生默认值，不指定固定思考强度。是否支持取决于模型。
 - 原生命令：`/compact`、`/review [instructions]`、`/rename`、`/skills`、`/mcp`、`/apps`、`/plugins`、`/usage [thread]`、`/limits`、`/config`、`/goal status`。
@@ -97,11 +97,11 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 升级与运行状态
 
-本地 `.supercodex/runtime` 仅保存原生线程标识 `thread_id`、目标状态、用户控制请求和交互信息，以及日志。历史记录中的 `session_id` 在存储边界转换，新记录只保存 `thread_id`。会话元数据与实时运行诊断只保留前端使用的字段。Goal、Plan、子代理状态绑定原生 thread；无归属标识的旧投影不再使用，等待 Codex 提供当前状态。无作用域标识的旧模型列表缓存也不再使用。会话偏好直接保存，旧的设置和账号切换控制队列不再执行。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
+`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数直接以结构化数据传递；已观察的控制请求不会因归档失败而重放。原生事件和 stderr 保存在本地日志中，执行结果由会话及运行记录保存；进度日志仅记录特殊生命周期与账号路由事件，不重复记录完成摘要。废弃调度字段及无作用域缓存均不再使用。
 
 `supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。 Goal 请求与 OpenTUI 共用原生命令入口；本地记录只用于识别线程，不判断目标是否完成。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
-升级注意：SuperCodex 不生成或注入 AGENTS.md。仓库根目录的 AGENTS.md 是本仓库贡献者说明，不是旧版工作流模板。旧工程内如果还存在之前版本写入的 AGENTS.md，请检查是否包含里程碑、外部监督或交付循环规则；Codex CLI 自身可能仍会读取它。请仅清理已确认废弃的规则，保留项目自身约定。升级不会自动删除项目文档或会话历史；旧调度字段在读写运行记录时被排除。
+升级注意：SuperCodex 不生成或注入开发工作流指令，也不读取旧监督器计划或状态文件。现有项目文件和会话历史保持原样。请单独检查项目 `AGENTS.md` 中的废弃规则，因为 Codex 自身可能仍会读取它。
 
 ## 验证
 

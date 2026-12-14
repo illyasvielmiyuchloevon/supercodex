@@ -596,3 +596,11 @@ test("model and effort use the same native-default semantics on start, resume an
   await patchSessionSettings(project, { model: "native-model", reasoningEffort: "max" });
   assert.deepEqual(await live.nextTurnOverrides(project), { model: "native-model", effort: "max" });
 });
+
+
+test("assistant and tool deltas share the native notification formatter",()=>{
+  for(const method of ["item/agentMessage/delta","item/commandExecution/outputDelta","command/exec/outputDelta","item/fileChange/outputDelta"]){
+    assert.deepEqual(summarizeAppServerNotification({method,params:{delta:"一段\ntext"}}),{text:"一段\ntext",inline:true});
+    assert.equal(summarizeAppServerNotification({method,params:{delta:""}}),null);
+  }
+});

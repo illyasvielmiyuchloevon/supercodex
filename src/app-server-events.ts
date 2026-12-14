@@ -38,15 +38,7 @@ export function summarizeAppServerNotification(message: JsonObject): AppServerNo
     const phase = method === "item/started" ? "started" : "completed";
     return summarizeThreadItem(item, phase);
   }
-  if (method === "item/commandExecution/outputDelta") {
-    const delta = typeof params.delta === "string" ? params.delta : "";
-    return delta ? { text: delta, inline: true } : null;
-  }
-  if (method === "command/exec/outputDelta") {
-    const delta = typeof params.delta === "string" ? params.delta : "";
-    return delta ? { text: delta, inline: true } : null;
-  }
-  if (method === "item/fileChange/outputDelta") {
+  if (isBulkOutputMethod(method) || method === "item/agentMessage/delta") {
     const delta = typeof params.delta === "string" ? params.delta : "";
     return delta ? { text: delta, inline: true } : null;
   }
@@ -54,6 +46,11 @@ export function summarizeAppServerNotification(message: JsonObject): AppServerNo
     return { text: `[codex mcp] ${compactJson(params)}\n` };
   }
   return null;
+}
+
+/** Bulk tool output is retained in structured messages; compact text views omit it. */
+export function isBulkOutputMethod(method: string): boolean {
+  return method === "item/commandExecution/outputDelta" || method === "command/exec/outputDelta" || method === "item/fileChange/outputDelta";
 }
 
 function summarizeThreadItem(item: JsonObject, phase: "completed" | "started"): AppServerNotificationSummary | null {

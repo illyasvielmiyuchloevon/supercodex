@@ -23,7 +23,7 @@ import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject,
 import { saveRuntimeRecord } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
 import { nativeGoalObjective } from "./native-commands.js";
-import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
+import { validateNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
 import { loadNativeModels, saveNativeModels, type NativeModel } from "./native-models.js";
 import { catalogScope, writeCatalogCache } from "./model-catalog.js";
 import { NativeSessionProjection, saveNativeSessionInfo } from "./native-session-info.js";
@@ -463,12 +463,6 @@ export class AppServerRunner {
         if (this.options.streamConsole) {
           streamNotificationSummary(message);
         }
-        if (message.method === "item/agentMessage/delta" && this.options.streamConsole && isPlainObject(message.params)) {
-          const delta = typeof message.params.delta === "string" ? message.params.delta : "";
-          if (delta) {
-            process.stdout.write(delta);
-          }
-        }
       });
 
       await client.start();
@@ -772,17 +766,14 @@ export class AppServerRunner {
           await this.launchNativeRpc(client, input.project, input.runId, threadId, pending, input.rpcTasks);
           continue;
         }
-        if (pending.action === "close_session") {
-          await client.request("thread/goal/set", { threadId, status:"paused", origin:"user" });
-          await markControlHandled(input.project,pending,input.runId);
-          return {goalStatus:"paused",completion:{turn:{status:"interrupted"},closeSession:true}};
-        }
-        if (pending.action !== "interrupt" && pending.action !== "pause") continue;
-        const observed = await markControlObserved(input.project, pending, input.runId);
-        if (observed.action === "interrupt" || observed.action === "pause") {
+        if (pending.action === "close_session" || pending.action === "interrupt" || pending.action === "pause") {
+          const observed = await markControlObserved(pending);
           await client.request("thread/goal/set", { threadId, status: "paused", origin: "user" });
-          await markControlHandled(input.project, pending, input.runId);
-          return { goalStatus: "paused", completion: { turn: { status: "interrupted" } } };
+          await markControlHandled(input.project, observed, input.runId);
+          return { goalStatus: "paused", completion: {
+            turn: { status: "interrupted" },
+            ...(observed.action === "close_session" ? { closeSession: true } : {}),
+          } };
         }
         // Leave steering and other controls queued for the next active turn.
       }
@@ -825,7 +816,6 @@ export class AppServerRunner {
           return {kind:"close"};
         }
         if (pending.action === "steer" && pending.message?.trim()) {
-          await markControlObserved(project,pending,runId);
           await markControlHandled(project,pending,runId);
           return {kind:"message",text:pending.message.trim()};
         }
@@ -834,9 +824,10 @@ export class AppServerRunner {
           return {kind:"resume"};
         }
         if(pending.action==="pause"){
+          const observed=await markControlObserved(pending);
           const goal=await findNativeGoal(client,threadId);
           if(goal?.status==="active")await client.request("thread/goal/set",{threadId,status:"paused",origin:"user"});
-          await markControlHandled(project,pending,runId);continue;
+          await markControlHandled(project,observed,runId);continue;
         }
         await markControlHandled(project,pending,runId);
       }
@@ -855,13 +846,13 @@ export class AppServerRunner {
 
   private async launchNativeRpc(client: AppServerClient, project: string, runId: string | null | undefined, threadId: string,
     pending: Awaited<ReturnType<typeof readPendingControls>>[number], tasks?: Set<Promise<void>>): Promise<void> {
-    await markControlObserved(project, pending, runId);
+    const observed = await markControlObserved(pending);
     // Don't await the RPC in the event/control pump: a native method may itself
     // need approval or user input before returning.
     const task = (async () => {
       const method = pending.rpcMethod ?? "";
       try {
-        const parsed = parseNativeRpc(method + (pending.rpcParams === undefined ? "" : " " + JSON.stringify(pending.rpcParams)));
+        const parsed = validateNativeRpc(method, pending.rpcParams);
         const params = parsed.params ? { ...parsed.params } : undefined;
         if (params?.threadId === "$thread") params.threadId = threadId;
         const result = await client.request(parsed.method, params, 15_000);
@@ -869,7 +860,7 @@ export class AppServerRunner {
       } catch (error) {
         await saveNativeRpcResult(project, runId, { id: pending.id, method, error: error instanceof Error ? error.message : String(error) });
       } finally {
-        await markControlHandled(project, pending, runId);
+        await markControlHandled(project, observed, runId);
       }
     })();
     tasks?.add(task);
@@ -931,25 +922,25 @@ export class AppServerRunner {
           await this.launchNativeRpc(input.client, input.project, input.runId, input.threadId, pending, input.rpcTasks);
           continue;
         }
-        const observed = await markControlObserved(input.project, pending, input.runId);
+        const observed = await markControlObserved(pending);
         if (observed.action === "steer" && typeof observed.message === "string" && observed.message.trim()) {
           await input.client.request("turn/steer", {
             threadId: input.threadId,
             expectedTurnId: input.turnId,
             input: [{ type: "text", text: observed.message, text_elements: [] }],
           });
-          await markControlHandled(input.project, pending, input.runId);
+          await markControlHandled(input.project, observed, input.runId);
           continue;
         }
         if (observed.action === "close_session" || observed.action === "interrupt") {
           if (input.nativeGoal) await input.client.request("thread/goal/set", { threadId: input.threadId, status: "paused", origin: "user" });
           await input.client.request("turn/interrupt", { threadId: input.threadId, turnId: input.turnId }).catch(() => ({}));
-          await markControlHandled(input.project, pending, input.runId);
+          await markControlHandled(input.project, observed, input.runId);
           return { turn: { id: input.turnId, status: "interrupted" }, closeSession: observed.action === "close_session" };
         }
         if (observed.action === "pause" || observed.action === "resume") {
           if (input.nativeGoal) await input.client.request("thread/goal/set", { threadId: input.threadId, status: observed.action === "pause" ? "paused" : "active", origin: "user" });
-          await markControlHandled(input.project, pending, input.runId);
+          await markControlHandled(input.project, observed, input.runId);
           continue;
         }
       }
@@ -1280,9 +1271,6 @@ function streamNotificationSummary(message: JsonObject): void {
   }
   const target = summary.stream === "stderr" ? process.stderr : process.stdout;
   target.write(summary.text);
-  if (summary.inline && !summary.text.endsWith("\n")) {
-    return;
-  }
 }
 
 function formatCommand(command: string[]): string {

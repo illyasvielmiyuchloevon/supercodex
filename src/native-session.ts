@@ -169,7 +169,6 @@ export class NativeSession {
       } : {}),
       dryRun: this.config.dryRun || undefined,
     }, runId);
-    await recordProgress(project, "native-result", "Codex: " + result.classification);
     return result.returnCode;
   }
 

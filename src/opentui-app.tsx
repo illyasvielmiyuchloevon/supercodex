@@ -682,7 +682,7 @@ export function OpenTuiRuntime(props: {
   let disposed=false;
   let draftReady:Promise<void>=Promise.resolve();
   let observedAccount:string|null|undefined;
-  const [nativeAgents,setNativeAgents]=createSignal<NativeAgentInfo[]>([]);
+  const nativeAgents=()=>Array.isArray(status().nativeAgents) ? status().nativeAgents as NativeAgentInfo[] : [];
   const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
   let answeringQuestion=false;
@@ -695,7 +695,7 @@ export function OpenTuiRuntime(props: {
   const metadataRequests=new Set<string>();
   type ParkedSession={
     transcript:TuiTranscriptSource;nativeHistoryLoaded:boolean;title:string|null;label:string|null;kind:TabKind;
-    status:JsonObject;interactions:InteractionRecord[];questionDrafts:Record<string,QuestionDraft>;agents:NativeAgentInfo[];
+    status:JsonObject;interactions:InteractionRecord[];questionDrafts:Record<string,QuestionDraft>;
     questions:Set<string>;rpcResults:Set<string>;
   };
   const tabRow=(id:string,data:JsonObject,label:string|null,title:string|null,kind:TabKind,pending:number):SessionTabSummary=>{
@@ -718,7 +718,7 @@ export function OpenTuiRuntime(props: {
       parked.delete(id);setTabOrder(order=>order.filter(key=>key!==id));return;
     }
     parked.set(id,{transcript,nativeHistoryLoaded,title:threadTitle(),label:tabLabel(),kind:tabKind(),
-      status:status(),interactions:interactions(),questionDrafts:questionDrafts(),agents:nativeAgents(),questions:shownQuestions,rpcResults:shownRpcResults});
+      status:status(),interactions:interactions(),questionDrafts:questionDrafts(),questions:shownQuestions,rpcResults:shownRpcResults});
   };
   const showTab=(id:string,saved?:ParkedSession)=>{
     batch(()=>{
@@ -730,7 +730,7 @@ export function OpenTuiRuntime(props: {
       setRunId(id);setThreadTitle(saved?.title??null);setTabLabel(saved?.label??null);
       setTabKind(saved?.kind??"draft");
       setStatus(saved?.status??{runtimeStatus:"idle"});setInteractions(saved?.interactions??[]);
-      setQuestionDrafts(saved?.questionDrafts??{});setNativeAgents(saved?.agents??[]);
+      setQuestionDrafts(saved?.questionDrafts??{});
       if(!tabOrder().includes(id))setTabOrder(order=>[...order,id]);
       parked.delete(id);syncParkedRows();publishTranscript();
     });
@@ -875,7 +875,6 @@ export function OpenTuiRuntime(props: {
       if(modelRecord&&modelRecord.scope!==catalog.currentScope()?.key)await catalog.syncScope();
       catalog.observe(modelRecord);
     }
-    setNativeAgents(info.agents ?? []);
     setInteractions(pending);
     for (const question of pending) {
       if (question.method === "item/tool/requestUserInput" && !question.choices.length && !shownQuestions.has(question.id)) {
@@ -906,7 +905,6 @@ export function OpenTuiRuntime(props: {
       catalogSource:catalogView().source,
       catalogDefault:findNativeModel(nativeModels())?.model??null,
       catalogDefaultEffort:preferredEffort(findNativeModel(nativeModels(),firstString(settings.model,effective.model))),
-      nativeAgentCount: info.agents?.length ?? 0,
       nativeAgents: info.agents ?? [],
       nativePlan: info.plan ?? [],
       nativeGoal: info.goal ?? null,

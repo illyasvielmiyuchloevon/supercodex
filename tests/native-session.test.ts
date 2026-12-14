@@ -198,3 +198,13 @@ test("queued input cannot inherit a stale explicit goal-mode flag", async () => 
   const saved=JSON.parse(await readFile(join(root,".supercodex","runtime","session.json"),"utf8"));
   assert.equal(saved.goal_objective,"Original");
 });
+
+
+test("normal completion records diagnostics without duplicating the result in progress.log",async()=>{
+  const root=await project();
+  const {runner}=recorder(result("thread"));
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"Inspect"},runner).run();
+  const saved=JSON.parse(await readFile(join(root,".supercodex","runtime","session.json"),"utf8"));
+  assert.equal(saved.lastClassification,"success");
+  await assert.rejects(readFile(join(root,".supercodex","logs","supercodex","progress.jsonl"),"utf8"),{code:"ENOENT"});
+});
