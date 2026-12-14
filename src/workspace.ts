@@ -42,7 +42,7 @@ export async function loadNativeSessionState(projectInput: string, runId?: strin
   // finished runtime for a different thread cannot supply that thread's logs,
   // turn ID, diagnostics or goal. Raw runtime records remain available separately.
   const sameThread = !session.thread_id || !runtime.thread_id || runtime.thread_id === session.thread_id;
-  const threadRuntime = sameThread ? runtime : {};
+  const threadRuntime: JsonObject = sameThread ? runtime : {};
   const nativeInfo = await readNativeSessionInfo(project, runId, session.thread_id ?? threadRuntime.thread_id);
   // A native clear event is an explicit absence, not a missing cache entry.
   const fallback = threadRuntime.goal_status !== undefined ? threadRuntime.goal_status : session.goal_status;
