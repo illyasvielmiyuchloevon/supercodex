@@ -23,6 +23,7 @@ import { saveSupervisorRuntime } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
 import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
 import { loadNativeModels, saveNativeModels, type NativeModel } from "./native-models.js";
+import { catalogScope, writeCatalogCache } from "./model-catalog.js";
 import { NativeSessionProjection, saveNativeSessionInfo } from "./native-session-info.js";
 import { redactNativeValue } from "./native-events.js";
 
@@ -94,8 +95,10 @@ export class AppServerClient {
     return [invocation.command, ...invocation.argsPrefix, ...(this.options.codexArgsPrefix??[]), "app-server", "--listen", "stdio://"];
   }
 
-  async start(): Promise<JsonObject> {
+  async start(signal?:AbortSignal): Promise<JsonObject> {
+    signal?.throwIfAborted();
     await mkdir(join(this.project, ".supercodex", "logs", "supercodex"), { recursive: true });
+    signal?.throwIfAborted();
     const command = this.spawnCommand();
     const bin = command[0]!;
     const args = command.slice(1);
@@ -299,18 +302,26 @@ export class AppServerClient {
  * Metadata-only connection for the empty workspace. Never start/resume a
  * thread, send a turn, set a goal, or write Codex configuration.
  */
-export async function queryNativeModelCatalog(project:string,options:AppServerOptions,manager?:CodexAuthManager|null):Promise<NativeModel[]>{
+export async function queryNativeModelCatalog(project:string,options:AppServerOptions,manager?:CodexAuthManager|null,signal?:AbortSignal):Promise<NativeModel[]>{
   const dir=await mkdtemp(join(tmpdir(),"supercodex-model-catalog-"));
   let release:(()=>Promise<void>)|null=null;
   let client:AppServerClient|undefined;
+  let shutdown:Promise<void>|undefined;
+  const stop=()=>shutdown??=(client?.stop()??Promise.resolve());
+  const abort=()=>{void stop().catch(()=>{});};
   try{
+    signal?.throwIfAborted();
     if(manager&&(await manager.listAccounts()).length)release=await manager.acquireRoutingLease();
+    signal?.throwIfAborted();
     client=new AppServerClient({...options,streamConsole:false,startupTimeoutSeconds:Math.min(options.startupTimeoutSeconds??15,15)},
       project,join(dir,"stderr.log"),join(dir,"events.jsonl"),manager?{...process.env,CODEX_HOME:manager.codexHome}:process.env);
-    await client.start();
+    signal?.addEventListener("abort",abort,{once:true});
+    await client.start(signal);
+    signal?.throwIfAborted();
     return await loadNativeModels(client);
   }finally{
-    try{await client?.stop();}finally{await release?.();await rm(dir,{recursive:true,force:true}).catch(()=>undefined);}
+    signal?.removeEventListener("abort",abort);
+    try{await stop();}finally{await release?.();await rm(dir,{recursive:true,force:true}).catch(()=>undefined);}
   }
 }
 
@@ -445,7 +456,14 @@ export class AppServerRunner {
       });
 
       await client.start();
-      modelLoad = loadNativeModels(client).then(models=>saveNativeModels(project,input.runId,models)).catch(()=>undefined);
+      modelLoad=(async()=>{
+        const scope=await catalogScope(project,this.options,this.authManager,env);
+        const models=await loadNativeModels(client);
+        const after=await catalogScope(project,this.options,this.authManager,env);
+        if(scope.key!==after.key)return;
+        await saveNativeModels(project,input.runId,models,scope.key);
+        await writeCatalogCache(project,scope,models).catch(()=>{});
+      })().catch(()=>undefined);
       const restrictions = input.clarify ? { sandbox: "read-only", approvalPolicy: "never" } : {};
       const threadResponse = input.resume && input.threadId
         ? await client.request("thread/resume", { ...this.threadResumeParams(input.threadId, project), ...restrictions })
@@ -771,8 +789,9 @@ export class AppServerRunner {
 
   private async nextTurnOverrides(project: string, runId?: string | null, clarify=false): Promise<JsonObject> {
     const settings = await readSupervisorSettings(project, runId);
-    const effort = settings.reasoningEffort ?? this.options.reasoningEffort;
-    const model = settings.model ?? this.options.model;
+    // null clears SuperCodex's override; omitted fields inherit the native thread.
+    const effort = settings.reasoningEffort===null?undefined:settings.reasoningEffort??this.options.reasoningEffort;
+    const model = settings.model===null?undefined:settings.model??this.options.model;
     const sandbox=settings.sandbox??(!this.options.inheritNativePermissions?this.options.sandbox:null);
     const sandboxPolicy=clarify?{type:"readOnly",networkAccess:false}:sandbox==="danger-full-access"?{type:"dangerFullAccess"}:sandbox==="read-only"?{type:"readOnly",networkAccess:false}:sandbox==="workspace-write"?{type:"workspaceWrite",writableRoots:[project],networkAccess:false,excludeTmpdirEnvVar:false,excludeSlashTmp:false}:null;
     const approval=clarify?"never":settings.approvalPolicy??(!this.options.inheritNativePermissions?this.options.approvalPolicy:null);

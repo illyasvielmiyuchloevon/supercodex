@@ -1,4 +1,4 @@
-import { smokeOperateNativeWorkspace } from "../src/opentui-app";
+import { smokeOperateNativeWorkspace, smokeOfflineCatalog } from "../src/opentui-app";
 import { smokeLocalizedCommands, smokeLocalizedSwitch } from "../src/opentui-app";
 import { commandAvailable, slashCommandSuggestions } from "../src/tui-commands";
 import { tr } from "../src/tui-i18n";
@@ -486,3 +486,17 @@ test("home exposes real settings and hides commands requiring a live native turn
   for(const name of ["review","compact","interrupt","pause","approve","deny","answer","rpc","fresh-next"])expect(names).not.toContain(name);
   expect(commandAvailable("interrupt",{...home,live:true,thread:true,running:false})).toBe(false);
 });
+
+
+test("offline cached model/effort choices persist and survive refresh failure without launching any turn",async()=>{
+  const r=await smokeOfflineCatalog();
+  expect(r.home).toContain("New session");
+  expect(r.model).toContain("Cached catalog · verify on use");
+  expect(r.effort).toContain("persistent");
+  expect(r.failed).toContain("Cached catalog · refresh failed");
+  expect(r.restart).toContain("explicit-custom-model");
+  expect(r.queries).toBe(1);
+  expect(r.launches).toBe(0);
+  expect(r.saved.model).toBe("explicit-custom-model");
+  expect(r.saved.reasoningEffort).toBe("high");
+},30000);

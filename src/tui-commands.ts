@@ -65,12 +65,12 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   { name: "sessions", usage: "/sessions [query]", description: "Search saved sessions and inspect a local preview (F5)." },
   {
     name: "model",
-    usage: "/model <name>",
+    usage: "/model [id|--default]",
     description: "Queue model for the next turn.",
   },
   {
     name: "reasoning",
-    usage: "/reasoning [effort]",
+    usage: "/reasoning [effort|--default]",
     description: "Queue reasoning effort for the next turn.",
     aliases: ["think", "effort", "thinking"],
   },
