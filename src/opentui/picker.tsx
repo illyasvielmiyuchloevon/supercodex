@@ -166,27 +166,25 @@ export function PickerPanel(props: {
           </box>
         }
       >
-        <Show
-          when={props.picker.options.length*optionHeight() > layout().optionRows}
-          fallback={optionRows()}
+        {/* Keep the same scrollbox and option tree when crossing the overflow
+            threshold. Moving between two render trees during resize can reuse
+            destroyed Yoga nodes in OpenTUI. */}
+        <scrollbox
+          ref={(ref: ScrollBoxRenderable) => setScrollRef(ref)}
+          id="workspace-picker-options"
+          height={layout().optionRows}
+          flexShrink={0}
+          backgroundColor={props.theme.panel}
+          verticalScrollbarOptions={{
+            visible: props.picker.options.length * optionHeight() > layout().optionRows,
+            trackOptions: {
+              backgroundColor: props.theme.panel,
+              foregroundColor: props.theme.border,
+            },
+          }}
         >
-          <scrollbox
-            ref={(ref: ScrollBoxRenderable) => setScrollRef(ref)}
-            id="workspace-picker-options"
-            height={layout().optionRows}
-            flexShrink={0}
-            backgroundColor={props.theme.panel}
-            verticalScrollbarOptions={{
-              visible: true,
-              trackOptions: {
-                backgroundColor: props.theme.panel,
-                foregroundColor: props.theme.border,
-              },
-            }}
-          >
-            {optionRows()}
-          </scrollbox>
-        </Show>
+          {optionRows()}
+        </scrollbox>
       </Show>
       <Show when={layout().previewRows>0}>
         <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
