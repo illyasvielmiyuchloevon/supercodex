@@ -2,18 +2,80 @@ import { describe, expect, test } from "bun:test";
 import type { AgentToastRecord } from "../src/opentui/toast";
 import { autocompleteOverlayLayout, formatSuggestionRow } from "../src/opentui/autocomplete";
 import { messagePartDisplayLines } from "../src/opentui/message-list";
-import { wrapTranscriptLineForDisplay } from "../src/opentui/session-view";
-import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth } from "../src/opentui-app";
+import { wrapTranscriptLineForDisplay, transcriptRole, transcriptBlockGap } from "../src/opentui/session-view";
+import { pickerOverlayLayout } from "../src/opentui/picker";
+import { fitFooterItems } from "../src/opentui/footer";
+import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, smokeRenderOpenTuiWorkbench } from "../src/opentui-app";
 import { displayCellWidth } from "../src/display-width";
 import { SUPERCODEX_VERSION } from "../src/version";
 
 describe("OpenTUI frontend", () => {
+  test("renders native session details on wide terminals and a focused transcript on narrow terminals", async () => {
+    const {wide, narrow} = await smokeRenderOpenTuiWorkbench();
+    expect(wide).toContain("MODEL & ACCOUNT");
+    expect(wide).toContain("Verify native UI");
+    expect(wide).toContain("Explorer");
+    expect(wide).toContain("Inspect layout");
+    expect(wide).toContain("persistent");
+    expect(wide).toContain("F2 hide details");
+    expect(narrow).not.toContain("MODEL & ACCOUNT");
+    expect(narrow).toContain("F2 details");
+    expect(narrow).toContain("model mock-model");
+    expect(narrow).toContain("Native continuation");
+  });
+
+  test("honors an explicit sidebar toggle without starving very small terminals", () => {
+    expect(workbenchSidebarWidth(60, 22)).toBe(0);
+    expect(workbenchSidebarWidth(60, 22, true)).toBeGreaterThan(0);
+    expect(workbenchSidebarWidth(140, 42, false)).toBe(0);
+    expect(workbenchSidebarWidth(50, 22, true)).toBe(0);
+    expect(workbenchSidebarWidth(140, 16, true)).toBe(0);
+    expect(workbenchSidebarWidth(100, 30)).toBeGreaterThan(0);
+  });
+
+  test("fits headers and status fields using terminal cells, preserving the project tail", () => {
+    for (const width of [20, 40, 60, 80, 140]) {
+      const pair = fitWorkbenchPair("SuperCodex", "C:/projects/中文项目/ゲーム/🚀/supercodex", width, true);
+      expect(displayCellWidth(pair.left) + displayCellWidth(pair.right)).toBeLessThanOrEqual(width - 2);
+      if (width >= 40) expect(pair.right.endsWith("supercodex")).toBe(true);
+      const footer = fitFooterItems(["model 中文模型🚀", "effort persistent", "req 2"], width);
+      expect(displayCellWidth(footer)).toBeLessThanOrEqual(width);
+    }
+    expect(fitFooterItems(["model test", "effort high"], 16)).toBe("model test");
+  });
+
+  test("does not treat prose as a failure or insert blank lines inside command output", () => {
+    expect(transcriptRole("No tests failed.")).toBe("plain");
+    expect(transcriptRole("[error] native host exited")).toBe("error");
+    expect(transcriptRole("[operator] continue")).toBe("operator");
+    expect(transcriptRole("[codex command] git status")).toBe("tool");
+    expect(transcriptBlockGap("line 1", "line 2")).toBe(0);
+    expect(transcriptBlockGap("[operator] first", "[operator] second")).toBe(0);
+    expect(transcriptBlockGap("[assistant] done", "[operator] next")).toBe(1);
+    expect(transcriptBlockGap("", "[operator] next")).toBe(0);
+  });
+
+  test("fits picker chrome, footer and options inside an anchored small viewport", () => {
+    const layout = pickerOverlayLayout({
+      anchor: {x: 3, y: 8, width: 55},
+      parent: {x: 1, y: 7, width: 58},
+      terminal: {width: 60, height: 18},
+      itemCount: 20,
+      placement: "anchor",
+      chromeRows: 5,
+    });
+    expect(layout.top + 7).toBeGreaterThanOrEqual(0);
+    expect(layout.top + 7 + layout.height + 5).toBeLessThanOrEqual(8);
+    expect(layout.left + 1 + layout.width).toBeLessThanOrEqual(60);
+    expect(layout.rowWidth + 5).toBeLessThanOrEqual(layout.width);
+  });
+
   test("renders with the real OpenTUI Solid renderer", async () => {
     const frame = await smokeRenderOpenTui();
     expect(frame).toContain("SuperCodex");
     expect(frame).toContain(`SuperCodex v${SUPERCODEX_VERSION}`);
     expect(frame).toContain("OpenTUI managed");
-    expect(frame).toContain("OpenTUI textarea");
+    expect(frame).toContain("Enter send");
     expect(frame).toContain("assistant: working");
     expect(frame).not.toContain("exiOpenTUI");
   });
@@ -113,7 +175,7 @@ describe("OpenTUI frontend", () => {
   test("keeps long transcript inside the OpenTUI scrollbox", async () => {
     const frame = await smokeRenderOpenTuiLongTranscript();
     expect(frame).toContain("final visible message");
-    expect(frame).toContain("OpenTUI textarea");
+    expect(frame).toContain("Enter send");
     expect(frame).not.toContain("transcript line 00");
   });
 
@@ -246,7 +308,7 @@ describe("OpenTUI frontend", () => {
     expect(frame).toContain("matrix 140x42");
     expect(frame).toContain("Viewport Matrix");
     expect(frame).toContain("Matrix toast");
-    expect(frame).toContain("OpenTUI textarea");
+    expect(frame).toContain("Enter send");
     expect(frame).not.toContain("undefined");
     expect(frame).not.toContain("exiOpenTUI");
   });
@@ -254,7 +316,7 @@ describe("OpenTUI frontend", () => {
   test("renders repeated transcript updates within a stable budget", async () => {
     const result = await smokeRenderOpenTuiTranscriptUpdateBurst();
     expect(result.frame).toContain("burst update 24");
-    expect(result.frame).toContain("OpenTUI textarea");
+    expect(result.frame).toContain("Enter send");
     expect(result.durationMs).toBeLessThan(1500);
   });
 });
