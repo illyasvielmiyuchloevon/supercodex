@@ -8,7 +8,9 @@ export function workspaceInputLayout(input:{
 }){
   const height=Math.max(1,Math.floor(input.height));
   const width=Math.max(1,Math.floor(input.width));
-  const available=Math.max(1,height-input.headerRows-input.footerRows);
+  // OpenTUI renderables occupy at least one row even when flex space is exhausted.
+  // Reserve that row for the transcript before allocating the docked panel.
+  const available=Math.max(1,height-input.headerRows-input.footerRows-1);
   const padding=available>=12?1:0;
   const titleRows=input.interactionPending&&available>=9?1:0;
   const actionRows=available>=3?1:0;
@@ -23,7 +25,7 @@ export function workspaceInputLayout(input:{
   const composerRows=textareaRows+2*padding+titleRows+actionRows;
   const remaining=Math.max(0,available-composerRows);
   const gap=input.pickerOpen&&remaining>=8?1:0;
-  const transcriptReserve=remaining>=16?2:0;
+  const transcriptReserve=remaining>=16?1:0;
   const pickerRows=input.pickerOpen?Math.max(0,remaining-gap-transcriptReserve):0;
   return {horizontalPadding,composerWidth,textareaRows,padding,titleRows,actionRows,composerRows,pickerRows,gap};
 }

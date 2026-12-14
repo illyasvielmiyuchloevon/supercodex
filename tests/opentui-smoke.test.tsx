@@ -375,7 +375,8 @@ describe("OpenTUI frontend", () => {
     const frame = await smokeRenderOpenTuiRunningControls();
     expect(frame).toContain("Running");
     expect(frame).not.toContain("SUPERCODEX RUNNING");
-    expect(frame).toContain("Esc stop");
+    // Esc closes the confirmation while it is open; it must not advertise stopping.
+    expect(frame).not.toContain("Esc stop");
     expect(frame).toContain("Stop current turn?");
     expect(frame).toContain("Keep Running");
   });

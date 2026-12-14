@@ -23,7 +23,7 @@ test("vertical workspace budgets never allow menus to cover composer or footer",
       assert.ok(menu.optionRows>=1);
       assert.ok(menu.totalRows<=input.pickerRows);
       assert.ok(menu.optionRows%menu.rowHeight===0);
-      assert.ok(3+input.composerRows+input.gap+menu.totalRows<=height,JSON.stringify({width,height,input,menu}));
+      assert.ok(4+input.composerRows+input.gap+menu.totalRows<=height,JSON.stringify({width,height,input,menu}));
     }
   }
 });

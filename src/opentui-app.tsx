@@ -263,7 +263,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
           </box>
         </box>
         {(props.sessionTabs?.length??0)>1&&<SessionTabs tabs={props.sessionTabs!} currentId={props.runId} theme={theme()} onSelect={id=>props.onSwitchTab?.(id)}/>}
-        <box id="workspace-transcript-area" flexDirection="row" flexGrow={1} minHeight={0} overflow="hidden">
+        <box id="workspace-transcript-area" flexDirection="row" flexGrow={1} minHeight={1} overflow="hidden">
           <box flexGrow={1} minHeight={0} paddingLeft={2} paddingRight={2} paddingBottom={1}>
             {props.home&&!props.transcript.length&&!props.messages?.length ? <box flexGrow={1} justifyContent="center" alignItems="center">
               <text fg={theme().text}><b>{t("New session")}</b></text>
