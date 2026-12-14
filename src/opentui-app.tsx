@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import { defaultAppServerOptions, queryNativeModelCatalog, type AppServerOptions
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
 import { parseNativeRpc, readNativeRpcResults } from "./native-rpc.js";
 import { findNativeModel, readNativeModelRecord, type NativeModel } from "./native-models.js";
-import { catalogScope, emptyCatalog, WorkspaceModelCatalog, writeCatalogCache, type CatalogView } from "./model-catalog.js";
+import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } from "./model-catalog.js";
 import { modelPreference, effortPreference, preferredEffort } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
 import { readNativeSessionInfo, type NativeAgentInfo } from "./native-session-info.js";
@@ -1622,24 +1622,21 @@ export async function smokeOperateNativeWorkspace():Promise<{home:string;model:s
   }
 }
 
-/** Real renderer + local cache, with zero native sessions and no metadata call until explicit refresh. */
-export async function smokeOfflineCatalog():Promise<{home:string;model:string;effort:string;failed:string;restart:string;queries:number;launches:number;saved:JsonObject}>{
-  const project=await mkdtemp(join(tmpdir(),"supercodex-offline-catalog-"));
+/** Production renderer + actual child-process JSON-RPC transport, no inference. */
+export async function smokeNativeModelSelectors():Promise<{home:string;models:string;efforts:string;changed:string;methods:string[];launches:number;saved:JsonObject}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-native-selectors-"));
   const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  const trace=join(project,"methods.txt");
+  const fixture=fileURLToPath(new URL("../tests/fixtures/native-app-server"+(import.meta.url.endsWith(".tsx")?".ts":".js"),import.meta.url));
+  const appServerOptions={...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--catalog-only",trace,"--selector-catalog"],streamConsole:false,startupTimeoutSeconds:5};
   let prompt:TextareaRenderable|undefined;
-  let queries=0,launches=0;
+  let launches=0;
   let setup:Awaited<ReturnType<typeof testRender>>|undefined;
-  const mount=async()=>{
-    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
-      appServerOptions={defaultAppServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
-      onPromptReady={input=>prompt=input} catalogLoader={async()=>{queries++;throw Error("offline fixture");}}
-      sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
-  };
   const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
   const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
     const start=Date.now();let frame="";
-    while(Date.now()-start<5000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
-    throw Error("Offline catalog fixture timeout: "+label+"\n"+frame);
+    while(Date.now()-start<6000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,15));}
+    throw Error("Native selector fixture timeout: "+label+"\n"+frame);
   };
   const enter=async(command:string)=>{
     if(!prompt)throw Error("Missing workspace composer");
@@ -1647,7 +1644,7 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
     await new Promise(r=>setTimeout(r,20));await render();
   };
   const select=async(label:string)=>{
-    for(let i=0;i<15;i++){
+    for(let i=0;i<12;i++){
       const frame=await render();
       if(frame.split("\n").some(row=>row.trimStart().startsWith("> ")&&row.includes(label))){
         setup!.mockInput.pressEnter();await new Promise(r=>setTimeout(r,20));return;
@@ -1656,54 +1653,29 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
     }
     throw Error("Could not select "+label);
   };
-  const path=join(project,".supercodex","workspace-preferences.json");
-  const prefs=()=>readJson<JsonObject>(path,{});
-  const waitSaved=async(key:string,value:unknown)=>{
-    const start=Date.now();
-    while(Date.now()-start<5000){if((await prefs())[key]===value)return;await render();await new Promise(r=>setTimeout(r,15));}
-    throw Error("Preference not saved: "+key+"="+String(value));
-  };
+  const prefs=()=>readJson<JsonObject>(join(project,".supercodex","workspace-preferences.json"),{});
   try{
-    await mkdir(manager.codexHome,{recursive:true});
-    await writeFile(manager.codexAuthPath(),JSON.stringify({OPENAI_API_KEY:"synthetic-fixture-key"}));
     await saveTuiLanguage(project,"en");
-    await writeCatalogCache(project,await catalogScope(project,defaultAppServerOptions,manager),fixtureCatalog());
-    await mount();
-    const home=await wait(f=>f.includes("New session")&&f.includes("gpt-5.5"),"cache on home");
-    if(queries||launches)throw Error("Home requested transport");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={appServerOptions} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{}}
+      onPromptReady={input=>prompt=input} sessionRunner={async()=>{launches++;return 1;}}/>,{width:120,height:36});
+    const home=await wait(f=>f.includes("fixture-alpha")&&f.includes("low")&&f.includes("New session"),"startup model/list");
     await enter("/model");
-    const model=await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"cached model choices");
-    await select("gpt-5.4-mini");
-    await wait(f=>f.includes("Model set for next turn: gpt-5.4-mini")&&!f.includes("Slash commands > /model"),"saved cached model");
-    await waitSaved("model","gpt-5.4-mini");
+    const models=await wait(f=>f.includes("Slash commands > /model")&&f.includes("fixture-alpha")&&f.includes("fixture-beta"),"model/list choices");
+    if(/Enter model ID|Use configured default|Verify on use|Unverified preset|Refresh catalog/.test(models))throw Error("Unexpected non-model choices");
+    await select("fixture-beta");
+    await wait(f=>!f.includes("Slash commands > /model")&&f.includes("fixture-beta ▾")&&f.includes("medium ▾"),"switch to native model default effort");
     await enter("/reasoning");
-    const effort=await wait(f=>f.includes("Slash commands > /reasoning")&&f.includes("persistent"),"cached reasoning choices");
-    await select("persistent");
-    await wait(f=>f.includes("Reasoning set for next turn:")&&!f.includes("Slash commands > /reasoning")&&f.includes("persistent ▾"),"saved cached effort");
-    await waitSaved("reasoningEffort","persistent");
-    if(queries||launches)throw Error("Cached settings required transport");
-    await enter("/model");
-    await wait(f=>f.includes("Refresh catalog"),"refresh action");
-    await select("Refresh catalog");
-    const failed=await wait(f=>f.includes("Cached catalog · refresh failed")&&f.includes("gpt-5.4-mini"),"preserve last good catalog");
-    await select("gpt-5.4-mini");
-    await wait(f=>!f.includes("Slash commands > /model"),"close after failed refresh");
-    await enter("/model explicit-custom-model");
-    await wait(f=>f.includes("Model set for next turn: explicit-custom-model"),"offline manual model");
-    await waitSaved("model","explicit-custom-model");
-    await enter("/reasoning high");
-    await wait(f=>f.includes("Reasoning set for next turn: high"),"offline manual effort");
-    await waitSaved("reasoningEffort","high");
+    const efforts=await wait(f=>f.includes("Slash commands > /reasoning")&&f.includes("persistent")&&f.includes("max"),"selected model's thinking depths");
+    if(/Unverified preset|Enter effort ID|Use configured default|Verify on use|^\s*[* >]+\s*\d+\.\s+(?:low|high)\s/m.test(efforts))throw Error("Non-native effort choices");
+    await select("max");
+    const changed=await wait(f=>!f.includes("Slash commands > /reasoning")&&f.includes("fixture-beta ▾")&&f.includes("max ▾"),"saved selection");
     const start=Date.now();let saved=await prefs();
-    while((saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")&&Date.now()-start<5000){await new Promise(r=>setTimeout(r,20));saved=await prefs();}
-    if(saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")throw Error("Offline settings not persisted");
-    setup?.renderer.destroy();setup=undefined;prompt=undefined;
-    await mount();
-    const restart=await wait(f=>f.includes("New session")&&f.includes("explicit-custom-model")&&f.includes("high"),"restart local preferences");
-    await enter("/model");
-    await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"restart cached model choices");
-    if(queries!==1||launches!==0)throw Error("Unexpected metadata/turn request");
-    return {home,model,effort,failed,restart,queries,launches,saved};
+    while((saved.model!=="fixture-beta"||saved.reasoningEffort!=="max")&&Date.now()-start<5000){await new Promise(r=>setTimeout(r,20));saved=await prefs();}
+    if(saved.model!=="fixture-beta"||saved.reasoningEffort!=="max")throw Error("Native settings not persisted");
+    const methods=(await readFile(trace,"utf8")).trim().split(/\r?\n/);
+    if(methods.join(",")!=="initialize,initialized,model/list"||launches!==0)throw Error("Unexpected transport calls: "+methods.join(","));
+    return {home,models,efforts,changed,methods,launches,saved};
   }finally{
     setup?.renderer.destroy();
     await new Promise(r=>setTimeout(r,30));
@@ -1825,8 +1797,9 @@ function OpenTuiRuntime(props: {
     const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
     if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(supervisorTask())))return;
     if(!catalog.currentScope()||observedAccount!==account){
+      const changed=observedAccount!==undefined&&observedAccount!==account;
       observedAccount=account;await catalog.syncScope();
-      if(!owned&&props.mode==="managed")discoverCatalog(true);
+      if(changed&&!owned&&props.mode==="managed")discoverCatalog(true);
     }
     if(disposed||run!==runId()||source!==transcript)return;
     if(owned){
@@ -2328,7 +2301,7 @@ function OpenTuiRuntime(props: {
     });
     if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSupervisorSettings(props.project,runId()));
     await refresh();
-    if(parsed.command==="auth"&&parsed.arg&&!supervisorTask()){await catalog.syncScope();discoverCatalog(true);}
+
   };
 
   const requestStop = () => {
@@ -3076,11 +3049,11 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
     if(!menu.includes(tr(locale,"Slash commands"))||rows.some(row=>row<0)||new Set(rows).size!==1)
       throw new Error("OpenTUI compiled localized command columns failed: "+locale+" "+JSON.stringify(rows));
   }
-  const offline=await smokeOfflineCatalog();
-  if(offline.queries!==1||offline.launches!==0||offline.saved.model!=="explicit-custom-model"||offline.saved.reasoningEffort!=="high")throw Error("OpenTUI compiled offline catalog regression");
+  const selectors=await smokeNativeModelSelectors();
+  if(selectors.methods.join(",")!=="initialize,initialized,model/list"||selectors.launches!==0||selectors.saved.model!=="fixture-beta"||selectors.saved.reasoningEffort!=="max")throw Error("OpenTUI compiled native selector regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, offline catalog and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }
