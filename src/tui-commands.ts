@@ -62,7 +62,8 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     usage: "/runs",
     description: "List saved Codex/SuperCodex sessions for this project.",
   },
-  { name: "sessions", usage: "/sessions [query]", description: "Search saved sessions and inspect a local preview (F5)." },
+  { name: "sessions", usage: "/sessions [query]", description: "Switch open tabs or browse saved sessions (F5)." },
+  { name:"close",usage:"/close",description:"Close the current session tab." },
   {
     name: "model",
     usage: "/model [id|--default]",
@@ -214,7 +215,7 @@ export interface CommandContext {
 const threadCommands=new Set(["compact","review","mcp","apps","agent","rpc","usage","skills","plugins","limits","config"]);
 const requestCommands=new Set(["approve","approve-session","deny","cancel","answer","interactions"]);
 export function commandAvailable(name:string,context:CommandContext):boolean {
-  if(context.mode==="attach"&&["start","new","sessions","goal","clarify"].includes(name))return false;
+  if(context.mode==="attach"&&["start","new","sessions","close","goal","clarify"].includes(name))return false;
   if(name==="rename")return context.thread;
   if(threadCommands.has(name))return context.live&&context.thread;
   if(requestCommands.has(name))return context.live&&context.pending;

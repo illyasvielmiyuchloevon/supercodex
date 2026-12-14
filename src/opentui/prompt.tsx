@@ -1,6 +1,6 @@
 import { decodePasteBytes, type BoxRenderable, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onMount, Show } from "solid-js";
 import type { SlashCommandSuggestion, CommandContext } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
 import { tr } from "../tui-i18n.js";
@@ -76,7 +76,18 @@ export function AgentPrompt(props: {
   let dispatching=false;
   const beginDispatch=()=>{if(dispatching)return false;dispatching=true;queueMicrotask(()=>{dispatching=false;});return true;};
 
-  createEffect(()=>{props.runId;void refreshPromptState();});
+  const drafts=new Map<string,{text:string;summaries:PasteSummary[]}>();
+  let previousRun=props.runId;
+  createEffect(on(()=>props.runId,next=>{
+    if(next!==previousRun&&input&&!input.isDestroyed){
+      drafts.set(previousRun,{text:input.plainText,summaries:pasteSummaries()});
+      const draft=drafts.get(next);
+      input.setText(draft?.text??"");input.gotoBufferEnd();
+      setPasteSummaries(draft?.summaries??[]);setSelection(0);syncInputValue();
+    }
+    previousRun=next;
+    void refreshPromptState();
+  }));
 
   const submit = async () => {
     if (!input||!beginDispatch()) return;
@@ -252,7 +263,12 @@ export function AgentPrompt(props: {
     const pastedContent = normalizedText.trim();
     if (!pastedContent) return;
 
-    const file = await resolvePastedFile(props.project, pastedContent);
+    const owner=props.runId;
+    const file = await resolvePastedFile(props.project,pastedContent);
+    if(owner!==props.runId){
+      const draft=drafts.get(owner)??{text:"",summaries:[]};
+      drafts.set(owner,{...draft,text:draft.text+(file?.text??file?.displayPath??normalizedText)});return;
+    }
     if (file?.text) {
       insertPasteSummary(file.text, "file", file.displayPath);
       return;

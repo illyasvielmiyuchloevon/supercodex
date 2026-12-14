@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { readJson } from "./fs-utils.js";
 import { createCliRenderer, type CliRendererConfig, type KeyEvent, type TextareaRenderable } from "@opentui/core";
 import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, queryNativeModelCatalog, withNativeMetadata, type AppServerOptions } from "./app-server.js";
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
@@ -56,6 +56,7 @@ import type { TuiMessage } from "./opentui/message-projection";
 import { DialogHost, type AgentDialogAction, type AgentDialogRecord } from "./opentui/dialog-host";
 import { OpenTuiErrorBoundary } from "./opentui/error-boundary";
 import { SessionFooter } from "./opentui/footer";
+import { SessionTabs, type SessionTabSummary } from "./opentui/session-tabs";
 import { cancelActionForInteraction } from "./opentui/interaction-dialog";
 import { interactionPickerRecord } from "./opentui/interaction-picker-record";
 import { PickerOverlay, type AgentPickerRecord } from "./opentui/picker";
@@ -93,6 +94,8 @@ export interface OpenTuiViewProps {
   commandContext?:CommandContext;
   onSettingCommand?:(command:string)=>void;
   onNewSession?:()=>void;
+  sessionTabs?:SessionTabSummary[];
+  onSwitchTab?:(id:string)=>void;
   onError?:(error:unknown)=>void;
   structuredByDefault?: boolean;
   activityInspectorByDefault?: boolean;
@@ -148,7 +151,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   const currentInteraction = createMemo(() => props.interactions[0] ?? null);
   const [helpOpen,setHelpOpen]=createSignal(false);
   const helpDialog=createMemo<AgentDialogRecord>(()=>{
-    const rows=[["F2","Details"],["F3","Raw/cards"],["F4","Fold tools"],["F5","Sessions"],["F6","Agents"],["F7","Activity"],["Enter","Send"],["Shift+Enter","New line"],["Esc","Stop/close"],["PgUp/PgDn","Scroll"],["Ctrl+C","Copy"],["Ctrl+P/N","History"],["/","Commands"]];
+    const rows=[["F2","Details"],["F3","Raw/cards"],["F4","Fold tools"],["F5","Sessions"],["F6","Agents"],["F7","Activity"],["F8","Next tab"],["Enter","Send"],["Shift+Enter","New line"],["Esc","Stop/close"],["PgUp/PgDn","Scroll"],["Ctrl+C","Copy"],["Ctrl+P/N","History"],["/","Commands"]];
     const lines=rows.map(([key,label])=>padRightCells(key??"",12)+"  "+t(label??""));
     // Two shortcut pairs on wide dialogs, one left-aligned pair on narrow dialogs.
     const column=Math.max(...lines.map(displayCellWidth))+3;
@@ -215,6 +218,12 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
       void handleCtrlCCopyOnly(event, renderer, props.onSelectionCopied);
       return;
     }
+    if (event.name==="f8"&&props.onSwitchTab&&(props.sessionTabs?.length??0)>1){
+      consumeKey(event);
+      const tabs=props.sessionTabs!;
+      const index=tabs.findIndex(tab=>tab.id===props.runId);
+      props.onSwitchTab(tabs[(index+1)%tabs.length]!.id);return;
+    }
     if (handleOverlayKey(event)) return;
     if (event.defaultPrevented) return;
     if (event.name === "f1") {consumeKey(event);toggleHelp();return;}
@@ -260,6 +269,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
             <text fg={currentInteraction()?theme().warning:activityFg(activity().kind, theme())} wrapMode="none" flexShrink={0}>{titleRow().right}</text>
           </box>
         </box>
+        {(props.sessionTabs?.length??0)>1&&<SessionTabs tabs={props.sessionTabs!} currentId={props.runId} theme={theme()} onSelect={id=>props.onSwitchTab?.(id)}/>}
         <box flexDirection="row" flexGrow={1} minHeight={3}>
           <box flexGrow={1} paddingLeft={2} paddingRight={2} paddingBottom={1}>
             {props.home&&!props.transcript.length&&!props.messages?.length ? <box flexGrow={1} justifyContent="center" alignItems="center">
@@ -348,6 +358,9 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
 
   function handleOverlayKey(event: KeyEvent): boolean {
     if(event.defaultPrevented)return true;
+    if(event.name==="f8"&&props.onSwitchTab&&(props.sessionTabs?.length??0)>1){
+      consumeKey(event);const tabs=props.sessionTabs!;const index=tabs.findIndex(tab=>tab.id===props.runId);props.onSwitchTab(tabs[(index+1)%tabs.length]!.id);return true;
+    }
     const dialog = dialogs().at(-1);
     if (dialog && handleDialogKey(event, dialog)) return true;
     if(dialog?.id==="workspace-help"){consumeKey(event);if(event.name==="f1")setHelpOpen(false);return true;}
@@ -1787,11 +1800,98 @@ function OpenTuiRuntime(props: {
   const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
   let answeringQuestion=false;
-  const [supervisorTask, setSupervisorTask] = createSignal<Promise<number> | null>(null);
+  const [sessionTasks,setSessionTasks]=createSignal<ReadonlyMap<string,Promise<number>>>(new Map());
+  const supervisorTask=()=>sessionTasks().get(runId())??null;
+  const [tabOrder,setTabOrder]=createSignal([runId()]);
+  const [tabLabel,setTabLabel]=createSignal<string|null>(null);
+  const parked=new Map<string,ParkedSession>();
+  const [parkedRows,setParkedRows]=createSignal<SessionTabSummary[]>([]);
+  const metadataRequests=new Set<string>();
+  type ParkedSession={
+    transcript:TuiTranscriptSource;nativeHistoryLoaded:boolean;title:string|null;label:string|null;started:boolean;resume:boolean;
+    status:JsonObject;interactions:InteractionRecord[];questionDrafts:Record<string,QuestionDraft>;agents:NativeAgentInfo[];
+    questions:Set<string>;rpcResults:Set<string>;
+  };
+  const tabRow=(id:string,data:JsonObject,label:string|null,title:string|null,started:boolean,pending:number):SessionTabSummary=>{
+    const task=sessionTasks().has(id);
+    const state=task?String(data.runtimeStatus??"starting"):started?"history":"idle";
+    return {id,threadId:firstString(data.threadId),label:title??label??t("New session"),
+      state:pending&&task?"waiting":task&&state!=="connected"?"running":state==="connected"?"connected":state==="history"?"history":"idle",
+      pending:task?pending:0};
+  };
+  const syncParkedRows=()=>setParkedRows([...parked].map(([id,v])=>tabRow(id,v.status,v.label,v.title,v.started,v.interactions.length)));
+  const tabs=createMemo(()=>{
+    const background=parkedRows();
+    return tabOrder().flatMap(id=>id===runId()?[tabRow(id,status(),tabLabel(),threadTitle(),activeRunStarted(),interactions().length)]:background.filter(row=>row.id===id));
+  });
+  // Keep the foreground view small; each open tab owns its own existing native
+  // run and transcript. Switching is UI navigation, never a lifecycle command.
+  const parkCurrent=()=>{
+    const id=runId();
+    if(!activeRunStarted()&&!supervisorTask()&&!promptInput?.plainText.trim()){
+      parked.delete(id);setTabOrder(order=>order.filter(key=>key!==id));return;
+    }
+    parked.set(id,{transcript,nativeHistoryLoaded,title:threadTitle(),label:tabLabel(),started:activeRunStarted(),resume:activeRunIsResume(),
+      status:status(),interactions:interactions(),questionDrafts:questionDrafts(),agents:nativeAgents(),questions:shownQuestions,rpcResults:shownRpcResults});
+  };
+  const showTab=(id:string,saved?:ParkedSession)=>{
+    batch(()=>{
+      closePicker();setDialogs([]);
+      transcript=saved?.transcript??new TuiTranscriptSource();
+      nativeHistoryLoaded=saved?.nativeHistoryLoaded??false;
+      shownQuestions=saved?.questions??new Set();
+      shownRpcResults=saved?.rpcResults??new Set();
+      setRunId(id);setThreadTitle(saved?.title??null);setTabLabel(saved?.label??null);
+      setActiveRunStarted(saved?.started??false);setActiveRunIsResume(saved?.resume??false);
+      setStatus(saved?.status??{runtimeStatus:"idle"});setInteractions(saved?.interactions??[]);
+      setQuestionDrafts(saved?.questionDrafts??{});setNativeAgents(saved?.agents??[]);
+      if(!tabOrder().includes(id))setTabOrder(order=>[...order,id]);
+      parked.delete(id);syncParkedRows();publishTranscript();
+    });
+  };
+  const switchTab=async(id:string)=>{
+    if(id===runId())return;
+    const saved=parked.get(id);if(!saved)return;
+    parkCurrent();showTab(id,saved);await refresh();
+  };
+  const newTab=async()=>{
+    const previous=runId(),next=createFreshRunId();
+    await copySupervisorSessionPreferences(props.project,previous,next);
+    parkCurrent();showTab(next);
+    await refresh();return next;
+  };
+  const rekeyCurrentTab=(next:string)=>{
+    const previous=runId();
+    batch(()=>{setTabOrder(order=>order.map(id=>id===previous?next:id));setRunId(next);});
+  };
+  const refreshBackgroundTabs=async()=>{
+    const entries=[...parked];
+    await Promise.all(entries.map(async([id,tab])=>{
+      const owned=sessionTasks().has(id);
+      if(!owned){tab.interactions=[];return;}
+      const [runtime,pending]=await Promise.all([loadSupervisorRuntime(props.project,id),readPendingInteractions(props.project,id)]);
+      if(parked.get(id)!==tab||!sessionTasks().has(id))return;
+      tab.status={...tab.status,threadId:runtime.thread_id??tab.status.threadId,runtimeStatus:runtime.status??"starting"};
+      tab.interactions=pending;
+    }));
+    if(!disposed)syncParkedRows();
+  };
   const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(supervisorTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),running:isActiveRuntimeStatus(status().runtimeStatus)&&status().runtimeStatus!=="connected",goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
   const launchSession=(input:Parameters<typeof startSupervisor>[0])=>{
+    const owner=input.runId,source=input.transcript;
     const pending=catalog.suspend();
-    return (async()=>{await pending;return (props.sessionRunner??startSupervisor)({...input,clearTask:()=>{}});})().finally(()=>{catalog.resume();input.clearTask();});
+    const task=(async()=>{
+      await pending;
+      return (props.sessionRunner??startSupervisor)({...input,
+        publishTranscript:()=>{if(!disposed&&runId()===owner&&transcript===source)publishTranscript();},
+        clearTask:()=>{}});
+    })().finally(()=>{
+      setSessionTasks(old=>{if(old.get(owner)!==task)return old;const next=new Map(old);next.delete(owner);return next;});
+      if(!sessionTasks().size)catalog.resume();
+      if(!disposed)syncParkedRows();
+    });
+    setSessionTasks(old=>new Map(old).set(owner,task));
+    return task;
   };
   const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
@@ -1821,29 +1921,49 @@ function OpenTuiRuntime(props: {
     renderer.requestRender();
   };
 
-  const closeCurrentSession = async (allowActive = false): Promise<boolean> => {
-    const task = supervisorTask();
-    if (!task) return true;
-    const runtime = await loadSupervisorRuntime(props.project,runId());
-    if (!allowActive && runtime.status !== "connected") {
-      appendLocal(transcript,publishTranscript,"A Codex turn is active; interrupt it before switching sessions.");
-      return false;
+  const closeConnection=async(id:string)=>{
+    const task=sessionTasks().get(id);
+    if(task){await requestCloseSession(props.project,id);await task;}
+  };
+  // The existing saved-account router owns a single writable Codex credential
+  // store. Release an idle connection only when starting a different thread;
+  // browsing and switching tabs never stops any turn.
+  const prepareConnection=async()=>{
+    if(supervisorTask()||!sessionTasks().size||!(await props.authManager.listAccounts()).length)return true;
+    const others=[...sessionTasks().keys()].filter(id=>id!==runId());
+    const runtimes=await Promise.all(others.map(id=>loadSupervisorRuntime(props.project,id)));
+    if(runtimes.some(runtime=>runtime.status!=="connected")){
+      showToast(t("Shared account connection is busy"),"warning");return false;
     }
-    await requestCloseSession(props.project,runId());
-    await task;
-    return true;
+    await Promise.all(others.map(closeConnection));return true;
+  };
+  const closeTab=async()=>{
+    const id=runId();
+    await closeConnection(id);
+    parked.delete(id);
+    const order=tabOrder().filter(key=>key!==id);
+    const next=order.at(-1);
+    setTabOrder(order);
+    if(next)showTab(next,parked.get(next));
+    else{
+      const fresh=createFreshRunId();
+      await copySupervisorSessionPreferences(props.project,id,fresh);
+      showTab(fresh);
+    }
+    await refresh();
   };
   const exitSession = async () => {
-    if (props.mode === "managed") await closeCurrentSession(true);
+    if(props.mode==="managed")await Promise.all([...sessionTasks().keys()].map(closeConnection));
     await props.onExit();
   };
 
-  const shownQuestions = new Set<string>();
-  const shownRpcResults = new Set<string>();
+  let shownQuestions = new Set<string>();
+  let shownRpcResults = new Set<string>();
   let refreshQueue=Promise.resolve();
   const refresh=()=>{const job=refreshQueue.then(refreshNow);refreshQueue=job.catch(()=>{});return job;};
   const refreshNow = async () => {
     if(disposed)return;
+    await refreshBackgroundTabs();
     const run=runId(),source=transcript;
     const owned=props.mode==="attach"||Boolean(supervisorTask());
     const snapshot = await loadNativeSessionState(props.project, run);
@@ -1878,7 +1998,7 @@ function OpenTuiRuntime(props: {
       }
     }
     for (const result of rpcResults) {
-      if (shownRpcResults.has(result.id)) continue;
+      if (shownRpcResults.has(result.id)||metadataRequests.has(result.id)) continue;
       shownRpcResults.add(result.id);
       transcript.appendLocal("[RPC " + result.method + "] " + (result.error ?? JSON.stringify(result.result, null, 2)));
     }
@@ -1987,7 +2107,7 @@ function OpenTuiRuntime(props: {
       title:threadTitle(),
       goal_status:session.goal_status??runtime.goal_status??null,goal_objective:session.goal_objective,
       importedFrom:"history"},next);
-    setRunId(next);setActiveRunIsResume(false);setActiveRunStarted(true);
+    rekeyCurrentTab(next);setActiveRunIsResume(false);setActiveRunStarted(true);
     setInteractions([]);setQuestionDrafts({});shownQuestions.clear();shownRpcResults.clear();
   };
   const submit = async (rawValue: string) => {
@@ -2008,8 +2128,15 @@ function OpenTuiRuntime(props: {
       showToast(formatError(error),"error");
       return;
     }
-    if(props.mode==="managed")await bindHistoryForExecution();
-    appendUser(transcript, publishTranscript, value);
+    if(props.mode==="managed"){
+      if(!await prepareConnection()){
+        if(promptInput&&!promptInput.isDestroyed){promptInput.setText(value);promptInput.gotoBufferEnd();}
+        return;
+      }
+      await bindHistoryForExecution();
+    }
+    if(!tabLabel()&&!threadTitle())setTabLabel(brief(value,48));
+    appendUser(transcript,publishTranscript,value);
     if (props.mode === "managed") {
       const action = managedPlainTextAction({
         supervisorRunning: Boolean(supervisorTask()),
@@ -2018,7 +2145,7 @@ function OpenTuiRuntime(props: {
       });
       if (action === "initial_message") {
         setActiveRunStarted(true);
-        setSupervisorTask(launchSession({
+        launchSession({
           project: props.project,
           runId: runId(),
           goalOrInstruction: value,
@@ -2027,14 +2154,14 @@ function OpenTuiRuntime(props: {
           appServerOptions: props.appServerOptions,
           transcript,
           publishTranscript,
-          clearTask: () => setSupervisorTask(null),
-        }));
+          clearTask: () => {},
+        });
         return;
       }
       await requestSteer(props.project, value, runId());
       setActiveRunStarted(true);
       if (!supervisorTask()) {
-        setSupervisorTask(launchSession({
+        launchSession({
           project: props.project,
           runId: runId(),
           goalOrInstruction: "",
@@ -2043,8 +2170,8 @@ function OpenTuiRuntime(props: {
           appServerOptions: props.appServerOptions,
           transcript,
           publishTranscript,
-          clearTask: () => setSupervisorTask(null),
-        }));
+          clearTask: () => {},
+        });
       }
       return;
     }
@@ -2092,10 +2219,10 @@ function OpenTuiRuntime(props: {
   // transport as model/list when browsing a saved thread.
   const requestMetadata=async(method:string,params:JsonObject):Promise<JsonObject>=>{
     if(props.metadataReader)return props.metadataReader(method,params);
-    if(supervisorTask()||props.mode==="attach"){
-      const owner=runId();
+    if(sessionTasks().size||props.mode==="attach"){
+      const owner=supervisorTask()||props.mode==="attach"?runId():sessionTasks().keys().next().value!;
       const request=await requestNativeRpc(props.project,method,params,owner);
-      shownRpcResults.add(request.id);
+      metadataRequests.add(request.id);
       const deadline=Date.now()+16000;
       while(!disposed&&Date.now()<deadline){
         const result=(await readNativeRpcResults(props.project,owner)).find(r=>r.id===request.id);
@@ -2109,7 +2236,7 @@ function OpenTuiRuntime(props: {
   };
   const listSessions=async():Promise<RunSessionSummary[]>=>{
     try{
-      if(!props.metadataReader&&!supervisorTask()&&props.mode==="managed"){
+      if(!props.metadataReader&&!sessionTasks().size&&props.mode==="managed"){
         await catalog.cancel();
         sessionChoices=await withNativeMetadata(props.project,props.appServerOptions,props.authManager,
           client=>listNativeThreadSessions(props.project,(method,params)=>client.request(method,params,15000)));
@@ -2125,10 +2252,11 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode can inspect sessions, but only managed TUI can resume one.");
       return;
     }
+    if(tabOrder().includes(selectedRunId)){await switchTab(selectedRunId);return;}
     const selected=resolveRunSessionSelector(sessionChoices,selectedRunId)??resolveRunSessionSelector(await listSessions(),selectedRunId);
     if(!selected||!selected.threadId){showToast(t("Session not found"),"warning");return;}
-    if(selected.runId===runId()&&supervisorTask())return;
-    if(!await closeCurrentSession())return;
+    const existing=tabs().find(row=>row.id===selected.runId||(row.threadId&&row.threadId===selected.threadId));
+    if(existing){await switchTab(existing.id);return;}
     const prepared = await prepareRunSessionForResume(props.project, selected);
     let history:JsonObject|null=null;
     try{
@@ -2136,10 +2264,8 @@ function OpenTuiRuntime(props: {
       if(isObject(response.thread)&&response.thread.id===selected.threadId&&Array.isArray(response.thread.turns))history=response.thread;
     }catch{/* Use the saved local history if native reading fails. */}
     const nextRunId = prepared.runId;
-    setRunId(nextRunId);
-    setActiveRunStarted(true);
-    setActiveRunIsResume(true);
-    transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
+    parkCurrent();showTab(nextRunId);
+    setActiveRunStarted(true);setActiveRunIsResume(true);
 
     nativeHistoryLoaded=Boolean(history);
     setThreadTitle(firstString(history?.name,prepared.name,prepared.preview));
@@ -2155,9 +2281,10 @@ function OpenTuiRuntime(props: {
     if(selectedRunId!==runId())return;
     const saved=await loadNativeSessionState(props.project,runId());
     if(!saved.session.thread_id&&!saved.runtime.thread_id)throw Error(t("Open a saved session first."));
+    if(!await prepareConnection())return;
     await bindHistoryForExecution();
-    setSupervisorTask(launchSession({project:props.project,runId:runId(),goalOrInstruction:"",operatorIntervention:false,
-      authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript,clearTask:()=>setSupervisorTask(null)}));
+    launchSession({project:props.project,runId:runId(),goalOrInstruction:"",operatorIntervention:false,
+      authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript,clearTask:()=>{}});
   };
 
   const startFreshSession = async (prompt = "") => {
@@ -2166,22 +2293,14 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode cannot create a new session. Use managed TUI for /new.");
       return;
     }
-    if (!await closeCurrentSession()) return;
-    const previousRunId = runId();
-    const nextRunId = createFreshRunId();
-    setRunId(nextRunId);
-    setActiveRunStarted(false);
-    setActiveRunIsResume(false);
-    nativeHistoryLoaded=false;setThreadTitle(null);
-    await copySupervisorSessionPreferences(props.project, previousRunId, nextRunId);
-    transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
-
-    const value = prompt.trim();
-    publishTranscript();
-    if(!value){await refresh();return;}
+    const value=prompt.trim();
+    const nextRunId=await newTab();
+    if(!value)return;
+    if(!await prepareConnection()){if(promptInput){promptInput.setText(value);promptInput.gotoBufferEnd();}return;}
+    setTabLabel(brief(value,48));
     appendUser(transcript, publishTranscript, value);
     setActiveRunStarted(true);
-    setSupervisorTask(launchSession({
+    launchSession({
       project: props.project,
       runId: nextRunId,
       goalOrInstruction: value,
@@ -2190,8 +2309,8 @@ function OpenTuiRuntime(props: {
       appServerOptions: props.appServerOptions,
       transcript,
       publishTranscript,
-      clearTask: () => setSupervisorTask(null),
-    }));
+      clearTask: () => {},
+    });
   };
 
   const startGoalSession = async (prompt = "") => {
@@ -2200,22 +2319,13 @@ function OpenTuiRuntime(props: {
       appendLocal(transcript, publishTranscript, "Attach mode cannot start goal mode. Use managed TUI for /goal.");
       return;
     }
-    if (!await closeCurrentSession()) return;
-    const value = prompt.trim();
-    if (!value) {
-      appendLocal(transcript, publishTranscript, "Usage: /goal <objective>");
-      return;
-    }
-    const previousRunId = runId();
-    const nextRunId = createFreshRunId();
-    await copySupervisorSessionPreferences(props.project,previousRunId,nextRunId);
-    setRunId(nextRunId);
-    setActiveRunStarted(true);
-    setActiveRunIsResume(false);
-    nativeHistoryLoaded=false;setThreadTitle(null);
-    transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
+    const value=prompt.trim();
+    if(!value){showToast("Usage: /goal <objective>","info");return;}
+    const nextRunId=await newTab();
+    if(!await prepareConnection()){if(promptInput){promptInput.setText("/goal "+value);promptInput.gotoBufferEnd();}return;}
+    setActiveRunStarted(true);setTabLabel(brief(value,48));
     appendUser(transcript, publishTranscript, value);
-    setSupervisorTask(launchSession({
+    launchSession({
       project: props.project,
       runId: nextRunId,
       goalOrInstruction: value,
@@ -2225,15 +2335,15 @@ function OpenTuiRuntime(props: {
       appServerOptions: props.appServerOptions,
       transcript,
       publishTranscript,
-      clearTask: () => setSupervisorTask(null),
-    }));
+      clearTask: () => {},
+    });
   };
 
   const showResumePicker = (sessions: RunSessionSummary[]) => {
-    openPicker(resumeSessionsPicker(sessions, runId()));
+    openPicker(resumeSessionsPicker(sessions,runId(),tabs().filter(row=>row.id!==runId())));
   };
 
-  const canRefreshCatalog=()=>props.mode==="managed"&&!supervisorTask();
+  const canRefreshCatalog=()=>props.mode==="managed"&&!sessionTasks().size;
   const modelRecord=()=>modelPicker(readModelFromStatus(status()),catalogView(),canRefreshCatalog());
   const effortRecord=()=>reasoningEffortPicker(readReasoningFromStatus(status()),findNativeModel(nativeModels(),readModelFromStatus(status())),catalogView(),canRefreshCatalog());
   function refreshCatalogPicker(){
@@ -2355,6 +2465,7 @@ function OpenTuiRuntime(props: {
     await draftReady;
     const parsed=parseSlashCommand(commandLine);
     const ctx=commandContext();
+    if(parsed.command==="close"&&props.mode==="managed"){await closeTab();return;}
     if(parsed.command==="settings"){openPicker(settingsPicker(locale()));return;}
     if(parsed.command==="persistent"&&!parsed.arg){openPicker(toggleSettingPicker("persistent-mode",readReasoningFromStatus(status())==="persistent"));return;}
     if(parsed.command==="route"&&!parsed.arg){const settings=status().settings;openPicker(toggleSettingPicker("account-routing",!isObject(settings)||settings.autoRoute!==false));return;}
@@ -2448,6 +2559,8 @@ function OpenTuiRuntime(props: {
       structuredByDefault={true}
       home={props.mode==="managed"&&!activeRunStarted()}
       commandContext={commandContext()}
+      sessionTabs={tabs()}
+      onSwitchTab={id=>void enqueueInput(()=>switchTab(id)).catch(error=>showToast(formatError(error),"error"))}
       onSettingCommand={command=>void enqueueInput(()=>submitCommand(command)).catch(error=>showToast(formatError(error),"error"))}
       onError={error=>showToast(formatError(error),"error")}
       onShowSessions={()=>enqueueInput(()=>submitCommand("/sessions")).catch(error=>showToast(formatError(error),"error"))}
@@ -2456,7 +2569,7 @@ function OpenTuiRuntime(props: {
       onInspectAgent={id=>enqueueInput(()=>submitCommand("/agent "+id)).catch(error=>showToast(formatError(error),"error"))}
       onSubmit={value=>enqueueInput(()=>submit(value))}
       onCommandChoice={chooseCommand}
-      onInteractionChoice={choose}
+      onInteractionChoice={choice=>{const owner=runId(),requestId=interactions()[0]?.id;return enqueueInput(async()=>{if(runId()===owner&&interactions()[0]?.id===requestId)await choose(choice);});}}
       onDialogClose={closeDialog}
       onDialogAction={chooseDialogAction}
       onPickerSelection={setPickerSelection}
@@ -2770,20 +2883,20 @@ function languagePicker(current:TuiLanguage):AgentPickerRecord{
     options:tuiLanguages.map(id=>({id,label:languageNames[id],description:id==="auto"?"Follow system language":id})),
     placement:"anchor",minWidth:56,footerText:"Up/Down select | Enter apply | Esc close"};
 }
-function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string): AgentPickerRecord {
+function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string,open:SessionTabSummary[]=[]): AgentPickerRecord {
   return {
     id: "resume-sessions",
     title: "Sessions",
     subtitle: "Resume Sessions · select to load, type to search",
     searchable:true,
     currentId: currentRunId,
-    options: sessions.map((session) => ({
+    options: [...open.map(tab=>({id:tab.id,label:tab.label,description:tab.pending?"Waiting for input":tab.state==="running"?"Running":"Open tab",searchText:tab.threadId??""})),...sessions.filter(session=>!open.some(tab=>tab.id===session.runId||(tab.threadId&&tab.threadId===session.threadId))).map((session) => ({
       id: session.runId,
       label: brief(session.name||session.preview||session.runId,48),
       preview: session.preview??session.runId,
       description:formatSessionUpdated(session.updatedAt,session.mtimeMs),
       searchText:[session.runId,session.threadId,session.sessionId,session.name,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
-    })),
+    }))],
     emptyMessage: "No saved Codex/SuperCodex sessions were found for this project.",
     footerText: "Type filter · Up/Down select · Enter load · Esc close",
     placement: "bottom",
