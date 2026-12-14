@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "./fs-utils.js";
-import { createCliRenderer, type CliRendererConfig, type KeyEvent, type TextareaRenderable } from "@opentui/core";
+import { createCliRenderer, type CliRendererConfig, type KeyEvent, type Renderable, type TextareaRenderable } from "@opentui/core";
 import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
@@ -59,7 +59,7 @@ import { SessionFooter } from "./opentui/footer";
 import { SessionTabs, type SessionTabSummary } from "./opentui/session-tabs";
 import { cancelActionForInteraction } from "./opentui/interaction-dialog";
 import { interactionPickerRecord } from "./opentui/interaction-picker-record";
-import { PickerOverlay, type AgentPickerRecord } from "./opentui/picker";
+import type { AgentPickerRecord } from "./opentui/picker";
 import { AgentPrompt } from "./opentui/prompt";
 import { SessionTranscript, type SessionTranscriptHandle } from "./opentui/session-view";
 import { StatusSidebar, hasNativeSidebarContent } from "./opentui/status-sidebar";
@@ -181,9 +181,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     const options=source.options.filter(option=>words.every(word=>[option.label,option.id,option.description,option.footer,option.searchText].filter(Boolean).join(" ").toLowerCase().includes(word)));
     return {...source,options,searchQuery:pickerQuery(),searchTotal:source.options.length,emptyMessage:pickerQuery()?t("No matching results. Clear the query to see all."):source.emptyMessage};
   });
-  const promptPicker = createMemo(() => activePicker()?.placement === "anchor" ? activePicker() : null);
-  const globalPicker = createMemo(() => activePicker()?.placement === "anchor" ? null : activePicker());
-  const floatingPicker = createMemo(() => globalPicker() ?? (!activePicker() ? interactionPicker() : null));
   const keyboardPicker = createMemo(() => activePicker() ?? interactionPicker());
   createEffect(()=>{currentInteraction()?.id;setInteractionSelection(0);});
   // null = responsive default; an explicit choice survives terminal resize.
@@ -266,8 +263,8 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
           </box>
         </box>
         {(props.sessionTabs?.length??0)>1&&<SessionTabs tabs={props.sessionTabs!} currentId={props.runId} theme={theme()} onSelect={id=>props.onSwitchTab?.(id)}/>}
-        <box flexDirection="row" flexGrow={1} minHeight={3}>
-          <box flexGrow={1} paddingLeft={2} paddingRight={2} paddingBottom={1}>
+        <box id="workspace-transcript-area" flexDirection="row" flexGrow={1} minHeight={1} overflow="hidden">
+          <box flexGrow={1} minHeight={0} paddingLeft={2} paddingRight={2} paddingBottom={1}>
             {props.home&&!props.transcript.length&&!props.messages?.length ? <box flexGrow={1} justifyContent="center" alignItems="center">
               <text fg={theme().text}><b>{t("New session")}</b></text>
               <box height={1}/>
@@ -296,6 +293,8 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
           mode={props.mode}
           project={props.project}
           runId={props.runId}
+          headerRows={1+((props.sessionTabs?.length??0)>1?1:0)}
+          footerRows={1}
           theme={theme()}
           initialValue={props.inputValue}
           inputId={props.promptInputId}
@@ -309,16 +308,17 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
           recordHistory={!currentInteraction()}
           suppressPalette={Boolean(interactionPicker() || activePicker() || inspectorOpen() || helpOpen())}
           onCommandChoice={props.onCommandChoice}
-          picker={promptPicker()}
-          pickerSelection={pickerSelection()}
-          onPickerSelection={selectPickerOption}
-          onPickerChoice={props.onPickerChoice}
-          onPickerClose={props.onPickerClose}
+          picker={keyboardPicker()}
+          pickerSelection={keyboardPickerSelection()}
+          onPickerSelection={selectKeyboardPickerOption}
+          onPickerChoice={chooseKeyboardPickerOption}
+          onPickerClose={closeKeyboardPicker}
           onOverlayKeyDown={(event) => {
             handleOverlayKey(event);
           }}
           onOverlayPaste={text=>{
             if(inspectorOpen()||helpOpen())return true;
+            if(keyboardPicker()&&!activePicker()?.searchable)return true;
             if(!activePicker()?.searchable)return false;
             setPickerQuery(q=>Array.from(q+text.replace(/[\x00-\x1f\x7f]+/g," ")).slice(0,120).join(""));
             selectPickerOption(0);return true;
@@ -328,19 +328,9 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
           onExit={props.onExit}
         />
         <SessionFooter status={props.status} theme={theme()} onHelp={toggleHelp} onCommand={currentInteraction()?undefined:props.onSettingCommand} />
-        {floatingPicker() && (
-          <PickerOverlay
-            picker={floatingPicker()!}
-            selection={floatingPickerSelection()}
-            theme={theme()}
-            onSelect={selectFloatingPickerOption}
-            onChoose={(option) => void chooseFloatingPickerOption(option.id)}
-            onClose={closeFloatingPicker}
-          />
-        )}
         {inspectorOpen()&&!currentInteraction()&&!dialogs().length&&!activePicker() && <ActivityInspector messages={props.messages??[]} width={dimensions().width} height={dimensions().height} theme={theme()} onClose={()=>setInspectorOpen(false)} ref={handle=>inspectorHandle=handle}/>}
       </OpenTuiErrorBoundary>
-      <ToastStack toasts={props.toasts ?? []} theme={theme()} />
+      <ToastStack toasts={keyboardPicker()||paletteOpen()?[]:props.toasts??[]} theme={theme()} />
       <DialogHost
         dialogs={dialogs()}
         theme={theme()}
@@ -480,9 +470,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     return isKeyboardInteractionPicker() ? interactionSelection() : pickerSelection();
   }
 
-  function floatingPickerSelection(): number {
-    return isFloatingInteractionPicker() ? interactionSelection() : pickerSelection();
-  }
 
   function moveKeyboardPickerSelection(delta: number) {
     const picker = keyboardPicker();
@@ -503,13 +490,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     selectPickerOption(next);
   }
 
-  function selectFloatingPickerOption(next: number) {
-    if (isFloatingInteractionPicker()) {
-      selectInteractionChoice(next);
-      return;
-    }
-    selectPickerOption(next);
-  }
 
   function chooseKeyboardPickerOption(optionId: string) {
     if (isKeyboardInteractionPicker()) {
@@ -519,13 +499,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     void props.onPickerChoice?.(optionId);
   }
 
-  function chooseFloatingPickerOption(optionId: string) {
-    if (isFloatingInteractionPicker()) {
-      void props.onInteractionChoice?.(optionId);
-      return;
-    }
-    void props.onPickerChoice?.(optionId);
-  }
 
   function closeKeyboardPicker() {
     if (isKeyboardInteractionPicker()) {
@@ -535,13 +508,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     props.onPickerClose?.();
   }
 
-  function closeFloatingPicker() {
-    if (isFloatingInteractionPicker()) {
-      cancelCurrentInteraction();
-      return;
-    }
-    props.onPickerClose?.();
-  }
 
   function cancelCurrentInteraction() {
     const interaction = currentInteraction();
@@ -555,9 +521,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     return !activePicker() && Boolean(interactionPicker());
   }
 
-  function isFloatingInteractionPicker(): boolean {
-    return !globalPicker() && !activePicker() && Boolean(interactionPicker());
-  }
 
   function selectDialogAction(next: number) {
     setDialogSelection(next);
@@ -755,6 +718,106 @@ export async function smokeLocalizedSwitch():Promise<{zh:string;ja:string;choice
     setup.mockInput.pressEnter();
     await new Promise(resolve=>setTimeout(resolve,0));
     return {zh,ja,choice:chosen};
+  }finally{setup.renderer.destroy();}
+}
+
+/**
+ * Validate real renderable bounds, not only a guessed popup position.
+ * The same mounted workbench is resized with menus open and a multiline draft.
+ */
+export async function smokeDockedSelectors():Promise<{frames:number;sample:string;compact:string;scroll:string}>{
+  let prompt:TextareaRenderable|undefined;
+  let setMenu!:(menu:AgentPickerRecord|null)=>void;
+  let setRequests!:(requests:InteractionRecord[])=>void;
+  let setLocale!:(locale:TuiLocale)=>void;
+  let chosen="";
+  const models:NativeModel[]=Array.from({length:24},(_,i)=>({
+    id:"dock-model-"+i,model:"dock-model-"+i,displayName:"Dock Model "+(i+1),
+    description:"Model description 日本語 中文",isDefault:i===0,
+    defaultReasoningEffort:"medium",efforts:[{id:"medium",description:"Balanced"},{id:"high",description:"High"}]
+  }));
+  const modelRecord=modelPicker("dock-model-0",{...emptyCatalog(),models,source:"native"});
+  const menus=[
+    modelRecord,
+    reasoningEffortPicker("medium",models[0],{...emptyCatalog(),models,source:"native"}),
+    permissionsPresetPicker({}),sandboxModePicker("read-only"),approvalPolicyPicker("on-request"),
+    settingsPicker("en"),languagePicker("en"),stopConfirmationPicker(),
+    resumeSessionsPicker([fakeRunSession("dock-history","history-thread","success","2026-12-14T00:00:00Z")],"dock-history"),
+    commandHelpPicker("en")
+  ];
+  const approval:InteractionRecord={id:"dock-request",requestId:8,method:"item/commandExecution/requestApproval",status:"pending",title:"Command Approval",summary:"git status",choices:[{id:"accept",label:"accept",response:{decision:"accept"}},{id:"decline",label:"decline",response:{decision:"decline"}}],params:{},createdAt:"2026-12-14T00:00:00Z",respondedAt:null,handledAt:null};
+  const Fixture=()=>{
+    const [menu,updateMenu]=createSignal<AgentPickerRecord|null>(null);
+    const [requests,updateRequests]=createSignal<InteractionRecord[]>([]);
+    const [locale,updateLocale]=createSignal<TuiLocale>("en");
+    setMenu=updateMenu;setRequests=updateRequests;setLocale=updateLocale;
+    return <AgentSupervisorOpenTuiView project="C:/work/selector-layout" runId="dock" mode="managed"
+      transcript={Array.from({length:60},(_,i)=>"Conversation line "+i)}
+      status={{runtimeStatus:"connected",settings:{model:"dock-model",reasoningEffort:"high"},nativeGoal:{objective:"Native goal",status:"active"}}}
+      sessionTabs={[{id:"dock",label:"Current",threadId:null,state:"connected",pending:0},{id:"other",label:"Other",threadId:null,state:"idle",pending:0}]}
+      tuiConfig={{locale:locale(),language:locale(),theme:"studio"}} interactions={requests()} picker={menu()}
+      promptInputReady={input=>prompt=input} onPickerChoice={id=>{chosen=id;}}/>;
+  };
+  const setup=await testRender(()=><Fixture/>,{width:130,height:20});
+  const find=(node:Renderable,id:string):Renderable|undefined=>{
+    if(node.id===id)return node;
+    for(const child of node.getChildren()){
+      const result=find(child,id);if(result)return result;
+    }
+    return undefined;
+  };
+  let frames=0,sample="",compact="",scroll="";
+  const render=async()=>{await setup.renderOnce();return setup.captureCharFrame();};
+  const verify=async(width:number,height:number,label:string)=>{
+    const frame=await render();
+    const root=setup.renderer.root;
+    const panel=find(root,"workspace-picker-panel"),composer=find(root,"workspace-composer"),footer=find(root,"workspace-settings-bar");
+    const body=find(root,"workspace-transcript-area");
+    const bounds=(node:Renderable|undefined)=>node?[node.x,node.y,node.width,node.height]:null;
+    if(!panel||!composer||!footer||!body||!prompt||panel.height<1||prompt.height<1||
+      panel.y<2||panel.y+panel.height>composer.y||
+      composer.y+composer.height>footer.y||footer.y+footer.height>height||
+      body.y+body.height>panel.y||panel.x!==composer.x||panel.width!==composer.width||
+      panel.x<0||panel.x+panel.width>width||
+      prompt.y<composer.y||prompt.y+prompt.height>composer.y+composer.height){
+      throw Error("Overlapping docked layout "+label+" "+width+"x"+height+" "+JSON.stringify({panel:bounds(panel),composer:bounds(composer),footer:bounds(footer),body:bounds(body),prompt:bounds(prompt)})+"\n"+frame);
+    }
+    if(frame.split(/\r?\n/).length>height+1)throw Error("Frame exceeds terminal height");
+    frames++;return frame;
+  };
+  try{
+    await render();await new Promise(r=>setTimeout(r,20));
+    if(!prompt)throw Error("Missing workspace composer");
+    // Reproduce the reported short, wide window, then resize the same open menu.
+    for(const size of [{width:130,height:20},{width:48,height:12},{width:96,height:30},{width:42,height:9},{width:144,height:42}]){
+      setup.resize(size.width,size.height);
+      await render();
+      for(const locale of ["en","zh-CN","ja"] as const){
+        setLocale(locale);
+        setRequests([]);
+        for(const menu of menus){
+          setMenu(menu);
+          prompt.setText("draft-marker\nsecond line\nthird line\nfourth line\nfifth line\nsixth line\nseventh line\neighth line");
+          prompt.gotoBufferEnd();
+          const frame=await verify(size.width,size.height,locale+" "+menu.id);
+          if(menu.id==="codex-model"&&locale==="zh-CN"&&size.height===20)sample=frame;
+          if(menu.id==="codex-model"&&locale==="en"&&size.height===9)compact=frame;
+        }
+        setMenu(null);prompt.setText("/");prompt.gotoBufferEnd();
+        await verify(size.width,size.height,locale+" autocomplete");
+        setRequests([approval]);prompt.setText("approval draft");
+        await verify(size.width,size.height,locale+" native approval");
+        setRequests([]);
+      }
+    }
+    setup.resize(130,20);setLocale("en");setRequests([]);setMenu(modelRecord);prompt.setText("draft-marker");
+    await render();setup.mockInput.pressKey("END");await render();scroll=await verify(130,20,"scroll to last model");
+    if(!scroll.includes("Dock Model 24")||!scroll.includes("draft-marker"))throw Error("Last option or draft not visible\n"+scroll);
+    setup.mockInput.pressEnter();await render();
+    if(chosen!=="dock-model-23")throw Error("Wrong selected model: "+chosen);
+    setMenu(null);await render();
+    if(!prompt.plainText.includes("draft-marker"))throw Error("Closing the menu changed the draft");
+    return {frames,sample,compact,scroll};
   }finally{setup.renderer.destroy();}
 }
 
@@ -2426,7 +2489,7 @@ function OpenTuiRuntime(props: {
     const next=current.id==="codex-model"?modelRecord():effortRecord();
     const index=next.options.findIndex(o=>o.id===selected);
     const currentIndex=next.options.findIndex(o=>o.id===next.currentId);
-    setPicker({...next,placement:"bottom"});
+    setPicker(next);
     setPickerSelection(Math.max(0,index>=0?index:currentIndex));
   }
   const discoverCatalog=(force=false)=>{
@@ -2461,7 +2524,7 @@ function OpenTuiRuntime(props: {
   const openPicker = (record: AgentPickerRecord) => {
     const current=record.options.findIndex(option=>option.id===record.currentId);
     setPickerSelection(Math.max(0,current));
-    setPicker({...record,placement:"bottom"});
+    setPicker(record);
     renderer.requestRender();
   };
 
@@ -2958,12 +3021,12 @@ function commandHelpPicker(locale:TuiLocale,context?:CommandContext):AgentPicker
   const english=slashCommandSuggestions("/");
   return {id:"command-help",title:"Slash commands",searchable:true,commandColumns:true,
     options:commands.map(c=>({id:c.name,label:"/"+c.name,syntax:c.usage,description:c.description,searchText:[c.usage,...(c.aliases??[]),english.find(e=>e.name===c.name)?.description??""].join(" ")})),
-    placement:"bottom",minWidth:64,maxRows:14,footerText:"Type filter · ↑↓ Select · Enter insert · Esc close"};
+    maxRows:14,footerText:"Type filter · ↑↓ Select · Enter insert · Esc close"};
 }
 function languagePicker(current:TuiLanguage):AgentPickerRecord{
   return {id:"tui-language",title:"Language",subtitle:"Select interface language",currentId:current,
     options:tuiLanguages.map(id=>({id,label:languageNames[id],description:id==="auto"?"Follow system language":id})),
-    placement:"anchor",minWidth:56,footerText:"Up/Down select | Enter apply | Esc close"};
+    footerText:"Up/Down select | Enter apply | Esc close"};
 }
 function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string,open:SessionTabSummary[]=[],allowNew=false): AgentPickerRecord {
   return {
@@ -2981,18 +3044,16 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
     })),...(allowNew?[{id:"__new_tab__",label:"+ "+ "New session",description:"Open a blank tab"}]:[])],
     emptyMessage: "No saved Codex/SuperCodex sessions were found for this project.",
     footerText: "Type filter · Up/Down select · Enter load · Esc close",
-    placement: "bottom",
-    minWidth: 80,
-  };
+    };
 }
 
 function settingsPicker(locale:TuiLocale):AgentPickerRecord{
   const commands=["model","reasoning","persistent","auth","route","permissions","sandbox","approval","language"];
-  return {id:"workspace-settings",title:"Settings",currentId:null,options:commands.map(id=>({id,label:tr(locale,({model:"Model",reasoning:"Reasoning",persistent:"Persistent",auth:"Account",route:"Account routing",permissions:"Permissions",sandbox:"Sandbox",approval:"Approval",language:"Language"} as Record<string,string>)[id]??id),description:"/"+id})),placement:"bottom",minWidth:60};
+  return {id:"workspace-settings",title:"Settings",currentId:null,options:commands.map(id=>({id,label:tr(locale,({model:"Model",reasoning:"Reasoning",persistent:"Persistent",auth:"Account",route:"Account routing",permissions:"Permissions",sandbox:"Sandbox",approval:"Approval",language:"Language"} as Record<string,string>)[id]??id),description:"/"+id}))};
 }
 function toggleSettingPicker(id:string,on:boolean):AgentPickerRecord{
   return {id,title:id==="persistent-mode"?"Persistent":"Account routing",currentId:on?"on":"off",
-    options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}],placement:"bottom",minWidth:48};
+    options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}]};
 }
 function catalogSubtitle(view:CatalogView,effort=false):string{
   if(view.refreshing&&!view.models.length)return "Loading native model catalog…";
@@ -3004,18 +3065,18 @@ function modelPicker(current:string|null,view:CatalogView,canRefresh=true):Agent
   if(canRefresh&&view.failed)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Retry model list"});
   const selected=findNativeModel(view.models,current);
   return {id:"codex-model",title:"Slash commands > /model",subtitle:catalogSubtitle(view),
-    currentId:selected?.model??null,options,emptyMessage:view.refreshing?"Loading native model catalog…":"No models returned",footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
+    currentId:selected?.model??null,options,emptyMessage:view.refreshing?"Loading native model catalog…":"No models returned",footerText:"Up/Down select | Enter apply | Esc close"};
 }
 function reasoningEffortPicker(current:string|null,model:NativeModel|undefined,view:CatalogView,canRefresh=true):AgentPickerRecord {
   const options=(model?.efforts??[]).map(e=>({id:e.id,label:e.id,description:e.description||"Native effort"}));
   if(canRefresh&&view.failed)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Retry model list"});
   return {id:"reasoning-effort",title:"Slash commands > /reasoning",subtitle:catalogSubtitle(view,true),
-    currentId:preferredEffort(model,current),options,emptyMessage:view.refreshing?"Loading native model catalog…":!model?"Select a model first":"No thinking depths returned",footerText:"Up/Down select | Enter apply | Esc close",placement:"bottom",minWidth:66};
+    currentId:preferredEffort(model,current),options,emptyMessage:view.refreshing?"Loading native model catalog…":!model?"Select a model first":"No thinking depths returned",footerText:"Up/Down select | Enter apply | Esc close"};
 }
 function agentTeamPicker(agents:NativeAgentInfo[]):AgentPickerRecord {
   return {id:"native-agents",title:"Codex Agents",subtitle:"Live native child threads · select to inspect",
     options:agents.map(a=>({id:a.id,label:a.name+" · "+a.status,description:[a.role,a.model,a.effort,a.id].filter(Boolean).join(" · ")})),
-    emptyMessage:"No native subagent events have been observed for this thread.",footerText:"Up/Down · Enter inspect · Esc close",placement:"anchor",minWidth:60};
+    emptyMessage:"No native subagent events have been observed for this thread.",footerText:"Up/Down · Enter inspect · Esc close"};
 }
 
 function authAccountPicker(accounts: string[], active: string | null): AgentPickerRecord {
@@ -3031,9 +3092,7 @@ function authAccountPicker(accounts: string[], active: string | null): AgentPick
     })),
     emptyMessage: "No saved Codex auth accounts were found.",
     footerText: "Up/Down select | Enter apply | Esc close",
-    placement: "anchor",
-    minWidth: 56,
-  };
+    };
 }
 
 function permissionsPresetPicker(status: JsonObject): AgentPickerRecord {
@@ -3050,9 +3109,7 @@ function permissionsPresetPicker(status: JsonObject): AgentPickerRecord {
     currentId: permissionModeIdFromStatus(status),
     options,
     footerText: "Up/Down select | Enter apply | Esc close",
-    placement: "anchor",
-    minWidth: 64,
-  };
+    };
 }
 
 function sandboxModePicker(current: string): AgentPickerRecord {
@@ -3068,9 +3125,7 @@ function sandboxModePicker(current: string): AgentPickerRecord {
       description: mode === "danger-full-access" ? "no sandbox" : mode === "workspace-write" ? "workspace writes allowed" : "read-only filesystem",
     })),
     footerText: "Up/Down select | Enter apply | Esc close",
-    placement: "anchor",
-    minWidth: 64,
-  };
+    };
 }
 
 function approvalPolicyPicker(current: string): AgentPickerRecord {
@@ -3086,9 +3141,7 @@ function approvalPolicyPicker(current: string): AgentPickerRecord {
       description: policy === "never" ? "never ask" : policy === "on-request" ? "model may ask" : policy === "on-failure" ? "ask after failure" : "ask for untrusted commands",
     })),
     footerText: "Up/Down select | Enter apply | Esc close",
-    placement: "anchor",
-    minWidth: 64,
-  };
+    };
 }
 
 function stopConfirmationPicker(): AgentPickerRecord {
@@ -3101,10 +3154,7 @@ function stopConfirmationPicker(): AgentPickerRecord {
       { id: "cancel", label: "Keep Running", description: "dismiss this prompt", variant: "muted" },
     ],
     footerText: "Up/Down select | Enter choose | Esc keep running",
-    placement: "bottom",
-    minWidth: 64,
-    zIndex: 2850,
-  };
+    };
 }
 
 function withCurrentOption(options: string[], current: string | null): string[] {
@@ -3332,6 +3382,8 @@ function isDirectEntry(): boolean {
 if (isDirectEntry() && process.argv.includes("--smoke")) {
   // Exercise the same compiled frontend entry and preload as the installed CLI.
   // The fixtures use testRender only; no App Server, auth or model is started.
+  const docked=await smokeDockedSelectors();
+  if(docked.frames<100)throw Error("Docked selector coverage incomplete");
   const frame = await smokeRenderOpenTuiStudio(144);
   if (!frame.includes("SuperCodex") || !frame.includes("Native result") || !frame.includes("F1 Help") || !frame.includes("View diff")) {
     throw new Error("OpenTUI startup smoke render failed");
@@ -3362,7 +3414,7 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
   if(!parallel.draft.includes("unsent alpha draft")||parallel.methods.filter(m=>m.response).length!==2)throw Error("OpenTUI compiled parallel workspace regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs, docked selectors and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }
