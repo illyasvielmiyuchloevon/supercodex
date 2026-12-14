@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { requestCloseSession, requestSteer } from "../src/control.js";
 import { AppServerRunner, GoalTurnJournal, defaultAppServerOptions } from "../src/app-server.js";
 import { patchSupervisorSettings } from "../src/settings.js";
-import { loadSnapshotForRun, saveSupervisorRuntime } from "../src/workspace.js";
+import { loadNativeSessionState, saveSupervisorRuntime } from "../src/workspace.js";
 test("idle native session accepts subsequent messages and closes explicitly",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-idle-"));
   const runner=new AppServerRunner(defaultAppServerOptions,null) as unknown as {
@@ -27,5 +27,5 @@ test("idle native session uses queued manual account switch at turn boundary",as
 test("connected runtime retains its native thread ID",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-idle-"));
   await saveSupervisorRuntime(project,{status:"connected",thread_id:"thread-1"});
-  assert.equal((await loadSnapshotForRun(project)).supervisorSession.thread_id,"thread-1");
+  assert.equal((await loadNativeSessionState(project)).session.thread_id,"thread-1");
 });
