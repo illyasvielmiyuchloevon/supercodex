@@ -8,8 +8,8 @@ SuperCodex is a native Codex CLI orchestration frontend, not a software-delivery
 - Keep requirement clarification separate and read-only; ask at most ten necessary questions and let the user choose when to execute.
 - Preserve user files and run isolation. Validate local records at their boundary; dispatch approvals only to the native request ID recorded by the live connection.
 - Persist only the native-session fields used by the frontend; scope cached observations to their source thread or model catalog identity. Use the actual submitted native command instead of separate execution-mode flags.
-- Keep one native thread identifier and shared status snapshot. Preserve structured RPC arguments and claimed controls. Read request-specific results directly, skip consumed records, and drain connection-owned work before marking a run finished.
+- Keep one native thread identifier and shared status snapshot; unrelated completed runtime records must not contribute to saved-thread observations. Preserve structured RPC arguments and claimed controls. Read request-specific results directly, skip consumed records, and drain connection-owned work before marking a run finished.
 - Keep the English and Chinese README as the user documentation. Remove duplicated or obsolete guidance rather than maintaining parallel manuals.
-- Share command parsing, saved-thread continuation and display-setting precedence across terminal views. History browsing stays passive; credential switching uses the existing connection lease.
+- Share command parsing, picker dispatch, saved-thread continuation and configuration normalization across terminal views. Explicit native item IDs must not fall back to other tools. History browsing stays passive; credential switching uses the existing connection lease.
 - Keep renderer fixtures and test runners under `tests/`; do not ship test scenarios or test-only startup flags in the production frontend.
 - Add regression tests for protocol and UI changes; run npm test when the environment permits. Report actual test results and limitations.
