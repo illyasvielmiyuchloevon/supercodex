@@ -1,3 +1,5 @@
+import { readAgentTuiConfig, saveTuiLanguage } from "./opentui/config.js";
+import { normalizeTuiLanguage, tr, resolveTuiLocale, languageNames, type TuiLocale } from "./tui-i18n.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { open, stat } from "node:fs/promises";
@@ -433,8 +435,17 @@ export async function handleAttachInput(
   switch (command) {
     case "":
     case "help":
-      printSlashHelp();
+      printSlashHelp((await readAgentTuiConfig(project,runId)).locale);
       return false;
+    case "language": {
+      const locale=(await readAgentTuiConfig(project,runId)).locale??"en";
+      if(!arg){console.log(" /language en | zh-CN | ja | auto");return false;}
+      const language=normalizeTuiLanguage(arg);
+      if(!language){console.error(tr(locale,"Unknown language. Use /language en, zh-CN, ja or auto."));return false;}
+      await saveTuiLanguage(project,language);
+      console.log(tr(resolveTuiLocale(language),"Language saved")+": "+languageNames[language]);
+      return false;
+    }
     case "exit":
     case "quit":
       return true;
@@ -710,8 +721,8 @@ async function printRuns(project: string): Promise<void> {
   console.log(JSON.stringify(await runSessionsPayload(project), null, 2));
 }
 
-function printSlashHelp(): void {
-  console.log(slashHelpText());
+function printSlashHelp(locale:TuiLocale="en"): void {
+  console.log(slashHelpText(locale,output.columns??80));
 }
 
 function parseSlashCommand(line: string): { command: string; arg: string } {

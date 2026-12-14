@@ -1,3 +1,5 @@
+import { tr, translateStatus } from "../tui-i18n.js";
+import { useTuiLocale } from "./i18n-context.js";
 import type { KeyEvent,ScrollBoxRenderable } from "@opentui/core";
 import { createEffect,createMemo,createSignal,For,Show } from "solid-js";
 import { shortenByCellWidth } from "../display-width.js";
@@ -22,6 +24,8 @@ export function ActivityInspector(props:{
   messages:TuiMessage[];width:number;height:number;theme:AgentTuiTheme;
   onClose:()=>void;ref?:(handle:ActivityInspectorHandle)=>void;
 }){
+  const locale=useTuiLocale();
+  const t=(source:string)=>tr(locale(),source);
   const [filter,setFilter]=createSignal<ActivityFilter>("all");
   const [selected,setSelected]=createSignal<string|null>(null);
   const [detail,setDetail]=createSignal(false);
@@ -82,22 +86,22 @@ export function ActivityInspector(props:{
     <box position="absolute" top={1} left={1} width={Math.max(1,props.width-2)} height={Math.max(1,props.height-2)}
       zIndex={4000} backgroundColor={props.theme.background} border={["top","bottom","left","right"]} borderColor={props.theme.borderActive}>
       <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between" backgroundColor={props.theme.panelRaised} paddingLeft={1} paddingRight={1}>
-        <text fg={props.theme.primary} wrapMode="none"><b>ACTIVITY INSPECTOR</b></text>
-        <text fg={props.theme.muted} wrapMode="none" onMouseUp={props.onClose}>Esc close</text>
+        <text fg={props.theme.primary} wrapMode="none"><b>{t("ACTIVITY INSPECTOR")}</b></text>
+        <text fg={props.theme.muted} wrapMode="none" onMouseUp={props.onClose}>{t("Esc close")}</text>
       </box>
       <box height={1} flexShrink={0} paddingLeft={1} flexDirection="row" backgroundColor={props.theme.panel}>
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={cycleFilter}>{"[F] "+filter().toUpperCase()}</text>
-        <text fg={props.theme.muted} wrapMode="none">{"  "+items().length+" events · newest first"}</text>
+        <text fg={props.theme.primary} wrapMode="none" onMouseUp={cycleFilter}>{"[F] "+t(filter().toUpperCase())}</text>
+        <text fg={props.theme.muted} wrapMode="none">{"  "+items().length+" "+t("events · newest first")}</text>
       </box>
       <box flexDirection="row" flexGrow={1} minHeight={1}>
         <Show when={wide()||!detail()}>
           <box width={leftWidth()} flexShrink={0} backgroundColor={props.theme.panel} paddingLeft={1} paddingRight={1}>
             <scrollbox flexGrow={1} ref={r=>listScroll=r}>
-              <Show when={items().length>0} fallback={<text fg={props.theme.muted}>No matching native activity.</text>}>
+              <Show when={items().length>0} fallback={<text fg={props.theme.muted}>{t("No matching native activity.")}</text>}>
                 <For each={items()}>{m=>(
                   <box height={2} flexShrink={0} backgroundColor={current()?.id===m.id?props.theme.panelSelected:props.theme.panel}
                     onMouseUp={()=>{choose(m.id);if(!wide())setDetail(true);}}>
-                    <text fg={color(m)} wrapMode="none"><b>{shortenByCellWidth((current()?.id===m.id?"> ":"  ")+m.role.toUpperCase()+" · "+observedToolState(m),Math.max(2,leftWidth()-4))}</b></text>
+                    <text fg={color(m)} wrapMode="none"><b>{shortenByCellWidth((current()?.id===m.id?"> ":"  ")+t(m.role==="file"?"FILE CHANGE":m.role.toUpperCase())+" · "+translateStatus(locale(),observedToolState(m)),Math.max(2,leftWidth()-4))}</b></text>
                     <text fg={props.theme.text} wrapMode="none">{shortenByCellWidth("  "+activityTitle(m),Math.max(2,leftWidth()-4))}</text>
                   </box>
                 )}</For>
@@ -108,10 +112,10 @@ export function ActivityInspector(props:{
         <Show when={wide()||detail()}>
           <box flexGrow={1} paddingLeft={1} paddingRight={1} border={wide()?["left"]:undefined} borderColor={props.theme.border}>
             <box height={1} flexShrink={0} backgroundColor={props.theme.panelRaised}>
-              <text fg={props.theme.primary} wrapMode="none"><b>{wide()?"DETAILS":"DETAILS · Tab back"}</b></text>
+              <text fg={props.theme.primary} wrapMode="none"><b>{wide()?t("DETAILS"):t("DETAILS · Tab back")}</b></text>
             </box>
             <scrollbox flexGrow={1} ref={r=>detailScroll=r}>
-              <Show when={current()} fallback={<text fg={props.theme.muted}>Select a native activity to inspect its details.</text>}>
+              <Show when={current()} fallback={<text fg={props.theme.muted}>{t("Select a native activity to inspect its details.")}</text>}>
                 <MessageBlock message={current()!} theme={props.theme} contentWidth={detailWidth()} expanded={expanded()}
                   onToggle={()=>setExpanded(v=>!v)} diffMode={mode()} hideDiffContext={hideContext()}
                   onDiffModeChange={setMode} onDiffContextChange={setHideContext}/>
@@ -121,7 +125,7 @@ export function ActivityInspector(props:{
         </Show>
       </box>
       <box height={1} flexShrink={0} backgroundColor={props.theme.panelRaised} paddingLeft={1}>
-        <text fg={props.theme.muted} wrapMode="none">{shortenByCellWidth(wide()?"↑↓ Select · PgUp/PgDn Detail · D Diff mode · C Context · Enter Fold · Esc Close":"↑↓ Select/scroll · Enter Detail · Tab Back · F Filter · Esc Close",Math.max(1,props.width-5))}</text>
+        <text fg={props.theme.muted} wrapMode="none">{shortenByCellWidth(t(wide()?"↑↓ Select · PgUp/PgDn Detail · D Diff mode · C Context · Enter Fold · Esc Close":"↑↓ Select/scroll · Enter Detail · Tab Back · F Filter · Esc Close"),Math.max(1,props.width-5))}</text>
       </box>
     </box>
   );

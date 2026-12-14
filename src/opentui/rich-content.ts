@@ -1,3 +1,4 @@
+import { tr, type TuiLocale } from "../tui-i18n.js";
 import { displayCellWidth, padRightCells, wrapLinesByCellWidth } from "../display-width.js";
 
 export type RichTone = "plain" | "strong" | "emphasis" | "code" | "link" | "keyword" | "string" | "number" | "comment" | "muted";
@@ -73,7 +74,7 @@ function isDivider(line:string):boolean{
   return line.includes("|")&&splitCells(line).every(s=>/^:?-{3,}:?$/.test(s));
 }
 
-export function richMarkdownRows(source:string,width:number):RichRow[]{
+export function richMarkdownRows(source:string,width:number,locale:TuiLocale="en"):RichRow[]{
   const w=Math.max(2,Math.floor(width));
   const rows:RichRow[]=[];
   const lines=cleanContent(source.replace(/\r\n?/g,"\n")).split("\n");
@@ -90,7 +91,7 @@ export function richMarkdownRows(source:string,width:number):RichRow[]{
     const marker=/^\s{0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
     if(fence){
       if(marker&&marker[1]![0]===fence.char&&marker[1]!.length>=fence.length&&!marker[2]!.trim()){
-        emit("fence",[token("  end code","muted")]);fence=null;
+        emit("fence",[token("  "+tr(locale,"end code"),"muted")]);fence=null;
       }else{
         fence.line++;
         emit("code",codeRuns(line,fence.language),fence.line);
@@ -99,7 +100,7 @@ export function richMarkdownRows(source:string,width:number):RichRow[]{
     }
     if(marker){
       fence={char:marker[1]![0]!,length:marker[1]!.length,language:marker[2]!.trim().split(/\s+/)[0]??"",line:0};
-      emit("fence",[token("  "+(fence.language||"code"),"strong"),token("  ·  SOURCE","muted")]);continue;
+      emit("fence",[token("  "+(fence.language||tr(locale,"code")),"strong"),token("  ·  "+tr(locale,"SOURCE"),"muted")]);continue;
     }
     if(line.includes("|")&&i+1<lines.length&&isDivider(lines[i+1]!)){
       const cells=[splitCells(line)];let end=i+2;

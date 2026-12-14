@@ -1,3 +1,5 @@
+import { tr } from "../tui-i18n.js";
+import { useTuiLocale } from "./i18n-context.js";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { displayCellWidth,padRightCells,shortenByCellWidth,wrapLinesByCellWidth } from "../display-width.js";
 import { diffMode,parseUnifiedDiff,inlineReviewRows,diffFileLabel,diffChangeCounts,type DiffCell,type DiffRow } from "./studio-layout.js";
@@ -5,6 +7,8 @@ import { cleanContent } from "./rich-content.js";
 import type { AgentTuiTheme } from "./theme";
 
 export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiTheme;preferredMode?:"auto"|"inline"|"side-by-side";hideContext?:boolean;onModeChange?:(mode:"auto"|"inline"|"side-by-side")=>void;onContextChange?:(hidden:boolean)=>void}) {
+  const locale=useTuiLocale();
+  const t=(source:string)=>tr(locale(),source);
   const [localMode,setLocalMode]=createSignal<"auto"|"inline"|"side-by-side">("auto");
   const [localContext,setLocalContext]=createSignal(false);
   const rows=createMemo(()=>parseUnifiedDiff(cleanContent(props.diff.slice(0,120000))));
@@ -16,7 +20,7 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
     const base=mode()==="inline"?inlineReviewRows(rows()):rows();
     if(!hidden())return base;
     const out:DiffRow[]=[];let skipped=0;
-    const flush=()=>{if(skipped){out.push({kind:"meta",text:"... "+skipped+" unchanged lines hidden ..."});skipped=0;}};
+    const flush=()=>{if(skipped){out.push({kind:"meta",text:"... "+skipped+" "+t("unchanged lines hidden")+" ..."});skipped=0;}};
     for(const row of base){if(row.kind==="line"&&row.left?.kind==="context"&&row.right?.kind==="context")skipped++;else{flush();out.push(row);}}
     flush();return out;
   });
@@ -26,25 +30,25 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
   const inlineWidth=()=>Math.max(1,props.width);
   const counts=createMemo(()=>diffChangeCounts(rows()));
   const digits=createMemo(()=>Math.min(9,rows().reduce((n,r)=>r.kind==="line"?Math.max(n,String(r.left?.number??0).length,String(r.right?.number??0).length):n,3)));
-  const title=()=>mode()==="side-by-side"?"SIDE-BY-SIDE DIFF":"INLINE DIFF";
+  const title=()=>t(mode()==="side-by-side"?"SIDE-BY-SIDE DIFF":"INLINE DIFF");
   return (
     <box flexShrink={0} backgroundColor={props.theme.panelRaised}>
       <box flexDirection="row" justifyContent="space-between" height={1} backgroundColor={props.theme.panelSelected}>
         <text fg={props.theme.primary} wrapMode="none"><b>{shortenByCellWidth(title(),Math.max(1,props.width-30))}</b></text>
         <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>
-          <span style={{fg:props.theme.success}}>+{counts().added}</span>{"  "}<span style={{fg:props.theme.error}}>-{counts().removed}</span>{" · "+counts().files+" file(s)"}
+          <span style={{fg:props.theme.success}}>+{counts().added}</span>{"  "}<span style={{fg:props.theme.error}}>-{counts().removed}</span>{" · "+counts().files+" "+t("file(s)")}
         </text>
       </box>
       <box height={1} flexDirection="row">
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={toggleMode}>{props.width>=88?(mode()==="inline"?"[ Split view ]":"[ Inline view ]"):"Inline"}</text>
+        <text fg={props.theme.primary} wrapMode="none" onMouseUp={toggleMode}>{t(props.width>=88?(mode()==="inline"?"[ Split view ]":"[ Inline view ]"):"Inline")}</text>
         <text fg={props.theme.muted}>  </text>
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={toggleContext}>{hidden()?"[ Show context ]":"[ Hide context ]"}</text>
+        <text fg={props.theme.primary} wrapMode="none" onMouseUp={toggleContext}>{t(hidden()?"[ Show context ]":"[ Hide context ]")}</text>
       </box>
       <Show when={mode()==="side-by-side"}>
         <box flexDirection="row" height={1} backgroundColor={props.theme.panel}>
-          <text width={sideWidth()} fg={props.theme.muted} wrapMode="none">{" OLD · BEFORE"}</text>
+          <text width={sideWidth()} fg={props.theme.muted} wrapMode="none">{t(" OLD · BEFORE")}</text>
           <text width={3} fg={props.theme.border} wrapMode="none"> | </text>
-          <text width={sideWidth()} fg={props.theme.muted} wrapMode="none">{" NEW · AFTER"}</text>
+          <text width={sideWidth()} fg={props.theme.muted} wrapMode="none">{t(" NEW · AFTER")}</text>
         </box>
       </Show>
       <For each={displayRows()}>{row=>(
@@ -54,15 +58,16 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
           </Show>
         </Show>
       )}</For>
-      <Show when={truncated()}><text fg={props.theme.warning} wrapMode="word">Preview limited; full native patch is in the event log.</text></Show>
+      <Show when={truncated()}><text fg={props.theme.warning} wrapMode="word">{t("Preview limited; full native patch is in the event log.")}</text></Show>
     </box>
   );
 }
 function DiffMeta(props:{text:string;width:number;theme:AgentTuiTheme}){
+  const locale=useTuiLocale();
   const file=()=>diffFileLabel(props.text);
   const hunk=()=>props.text.startsWith("@@");
   return <box flexShrink={0} backgroundColor={file()?props.theme.panelSelected:hunk()?props.theme.panel:undefined}>
-    <For each={wrapLinesByCellWidth([file()?"  FILE · "+file():props.text],props.width)}>{line=>
+    <For each={wrapLinesByCellWidth([file()?"  "+tr(locale(),"FILE")+" · "+file():props.text],props.width)}>{line=>
       <text fg={file()||hunk()?props.theme.primary:props.theme.muted} wrapMode="none">{file()?<b>{line||" "}</b>:line||" "}</text>
     }</For>
   </box>;
