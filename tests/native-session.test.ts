@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { NativeSession, defaultNativeSessionConfig, resumableThreadId, type Runner } from "../src/native-session.js";
+import { NativeSession, closeOwnedSession, defaultNativeSessionConfig, terminalSessionConfig, resumableThreadId, type Runner } from "../src/native-session.js";
 import { saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
 import { requestSteer, readPendingControls, controlPendingDir } from "../src/control.js";
 import type { CodexRunResult } from "../src/types.js";
+import { CodexAuthManager } from "../src/auth.js";
+import { defaultAppServerOptions } from "../src/app-server.js";
 
 function result(threadId:string, overrides:Partial<CodexRunResult>={}):CodexRunResult {
   return {returnCode:0,classification:"success",threadId,turnId:"turn",promptPath:"prompt",eventLogPath:"events",stderrPath:"stderr",durationSeconds:0,command:["codex","app-server"],...overrides};
@@ -207,4 +209,28 @@ test("normal completion records diagnostics without duplicating the result in pr
   const saved=JSON.parse(await readFile(join(root,".supercodex","runtime","session.json"),"utf8"));
   assert.equal(saved.lastClassification,"success");
   await assert.rejects(readFile(join(root,".supercodex","logs","supercodex","progress.jsonl"),"utf8"),{code:"ENOENT"});
+});
+
+
+test("closing a completed owned run retires only its unused close request",async()=>{
+  const root=await project();
+  const message=await requestSteer(root,"Keep this pending message","run");
+  await closeOwnedSession(root,"run",Promise.resolve(0));
+  const remaining=await readPendingControls(root,"run");
+  assert.deepEqual(remaining.map(item=>item.id),[message.id]);
+});
+
+test("terminal frontends share startup defaults without changing native options",async()=>{
+  const root=await project();
+  const authManager=new CodexAuthManager({codexHome:join(root,"codex"),root:join(root,"auth")});
+  const input={project:root,runId:"run",goal:"  Build  ",authManager,appServerOptions:{...defaultAppServerOptions,model:"native-model",sandbox:"read-only" as const}};
+  const line=terminalSessionConfig(input),tui=terminalSessionConfig(input,true);
+  assert.equal(line.initialPrompt,"/goal Build");
+  assert.equal(line.appServerOptions.model,"native-model");
+  assert.equal(line.appServerOptions.sandbox,"read-only");
+  assert.equal(line.appServerOptions.streamConsole,false);
+  assert.equal(line.sessionConsole,false);
+  assert.equal(line.keepAlive,false);
+  assert.deepEqual(tui,{...line,keepAlive:true});
+  assert.equal(input.appServerOptions.streamConsole,true);
 });

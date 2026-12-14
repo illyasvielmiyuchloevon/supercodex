@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { CodexAuthManager } from "./auth.js";
 import { defaultAppServerOptions, AppServerRunner, applySessionSettings, type AppServerOptions } from "./app-server.js";
-import { markControlHandled, readPendingControls } from "./control.js";
+import { markControlHandled, readPendingControls, requestCloseSession } from "./control.js";
 import {
   ensureSupercodexGitignore,
   loadNativeSessionState,
@@ -33,7 +33,7 @@ export interface Runner {
   run(input: NativeRunInput): Promise<CodexRunResult>;
 }
 
-export function defaultNativeSessionConfig(project: string): NativeSessionConfig {
+export function defaultNativeSessionConfig(project: string, overrides: Partial<Omit<NativeSessionConfig, "project">> = {}): NativeSessionConfig {
   return {
     project,
     initialPrompt: "",
@@ -42,7 +42,30 @@ export function defaultNativeSessionConfig(project: string): NativeSessionConfig
     authManager: null,
     runId: "default",
     sessionConsole: true,
+    ...overrides,
   };
+}
+
+/** Both terminal frontends use the same native session defaults. */
+export function terminalSessionConfig(input: {project:string;runId:string;goal?:string;authManager:CodexAuthManager;appServerOptions:AppServerOptions}, keepAlive = false): NativeSessionConfig {
+  return defaultNativeSessionConfig(input.project, {
+    initialPrompt: input.goal?.trim() ? "/goal " + input.goal.trim() : "",
+    runId: input.runId,
+    authManager: input.authManager,
+    appServerOptions: {...input.appServerOptions, streamConsole:false},
+    sessionConsole: false,
+    keepAlive,
+  });
+}
+
+/** Request closure and retire that exact request if the run finished first. */
+export async function closeOwnedSession(project: string, runId: string, task: Promise<number>): Promise<void> {
+  const request = await requestCloseSession(project, runId);
+  try { await task; }
+  finally {
+    const pending = (await readPendingControls(project, runId)).find(item => item.id === request.id);
+    if (pending) await markControlHandled(project, pending, runId);
+  }
 }
 
 export class DryRunRunner implements Runner {

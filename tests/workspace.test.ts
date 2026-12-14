@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ensureSupercodexGitignore, loadNativeSessionState, saveSessionRecord, saveRuntimeRecord } from "../src/workspace.js";
+import { saveNativeSessionInfo } from "../src/native-session-info.js";
 import { readSessionSettings, patchSessionSettings, copySessionPreferences } from "../src/settings.js";
 
 test("native status ignores legacy PRD, PLAN and delivery state without deleting them",async()=>{
@@ -17,7 +18,7 @@ test("native status ignores legacy PRD, PLAN and delivery state without deleting
   const snapshot=await loadNativeSessionState(root);
   assert.equal(snapshot.goalStatus,null);
   assert.equal(snapshot.status,"idle");
-  assert.deepEqual(Object.keys(snapshot).sort(),["goalStatus","runtime","session","status"]);
+  assert.deepEqual(Object.keys(snapshot).sort(),["goalStatus","nativeInfo","runtime","session","status"]);
   assert.equal(await readFile(join(root,".supercodex","PLAN.md"),"utf8"),plan);
 });
 test("native goal state is run scoped",async()=>{
@@ -211,4 +212,20 @@ test("malformed persisted native fields are not passed into the UI",async()=>{
   assert.equal(snapshot.runtime.eventLogPath,undefined);
   assert.equal(snapshot.runtime.durationSeconds,2.5);
   assert.equal(snapshot.runtime.returnCode,undefined);
+});
+
+
+test("scoped native goal observations override fallback fields and explicit clear stays cleared",async()=>{
+  const root=await mkdtemp(join(tmpdir(),"native-goal-snapshot-"));
+  await saveSessionRecord(root,{thread_id:"thread",goal_status:"active"});
+  await saveRuntimeRecord(root,{thread_id:"thread",status:"connected",goal_status:"paused"});
+  assert.equal((await loadNativeSessionState(root)).goalStatus,"paused");
+  await saveNativeSessionInfo(root,undefined,{threadId:"thread",agents:[],goal:{status:"complete",objective:"Build"}});
+  const snapshot=await loadNativeSessionState(root);
+  assert.equal(snapshot.goalStatus,"complete");
+  assert.equal(snapshot.nativeInfo.goal?.objective,"Build");
+  await saveNativeSessionInfo(root,undefined,{threadId:"thread",agents:[],goal:null});
+  assert.equal((await loadNativeSessionState(root)).goalStatus,null);
+  await saveNativeSessionInfo(root,undefined,{threadId:"other",agents:[],goal:{status:"complete"}});
+  assert.equal((await loadNativeSessionState(root)).goalStatus,"paused");
 });

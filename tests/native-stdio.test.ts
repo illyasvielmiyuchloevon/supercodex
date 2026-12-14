@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {mkdtemp,readFile,stat,rm} from "node:fs/promises";
+import {mkdir,mkdtemp,readFile,stat,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-import {AppServerRunner,defaultAppServerOptions,queryNativeModelCatalog} from "../src/app-server.js";
+import {AppServerClient,AppServerRunner,defaultAppServerOptions,queryNativeModelCatalog} from "../src/app-server.js";
 import {requestCloseSession,requestNativeRpc,requestSteer} from "../src/control.js";
 import {readPendingInteractions,answerInteraction} from "../src/interactions.js";
 import {readNativeRpcResults} from "../src/native-rpc.js";
@@ -77,4 +77,36 @@ test("cancel a stalled metadata-only process before opening a native session",{t
     assert.deepEqual((await readFile(trace,"utf8")).trim().split(/\r?\n/),["initialize","initialized","model/list"]);
     await assert.rejects(stat(join(root,".supercodex","runtime")));
   }finally{controller.abort();await rm(root,{recursive:true,force:true});}
+});
+
+
+test("client drains final replies and ordered stderr after process exit and shares shutdown", {timeout:20_000}, async()=>{
+  const root=await mkdtemp(join(tmpdir(),"native-final-response-"));
+  const fixture=fileURLToPath(new URL("./fixtures/native-app-server.js",import.meta.url));
+  const events=join(root,"events.jsonl"),stderr=join(root,"stderr.log");
+  const client=new AppServerClient({...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture],streamConsole:false},root,stderr,events);
+  try {
+    await client.start();
+    const result=await client.request("test/exit-reply",undefined,5000);
+    assert.deepEqual(result,{finished:true});
+    const a=client.stop(),b=client.stop();
+    assert.equal(a,b);
+    await Promise.all([a,b]);
+    assert.equal(client.hasExited(),true);
+    assert.match(await readFile(events,"utf8"),/"test\/final"/);
+    assert.equal((await readFile(stderr,"utf8")).trim().replace(/\r\n/g,"\n"),"final stderr one\nfinal stderr two");
+  } finally {await client.stop();await rm(root,{recursive:true,force:true});}
+});
+
+test("a diagnostic write failure does not drop a native protocol reply", {timeout:20_000}, async()=>{
+  const root=await mkdtemp(join(tmpdir(),"native-event-log-failure-"));
+  const fixture=fileURLToPath(new URL("./fixtures/native-app-server.js",import.meta.url));
+  const events=join(root,"events.jsonl");
+  await mkdir(events);
+  const client=new AppServerClient({...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture],streamConsole:false,startupTimeoutSeconds:5},root,join(root,"stderr.log"),events);
+  try {
+    await client.start();
+    const result=await client.request("test/ping",undefined,5000);
+    assert.equal(result.turnCount,0);
+  } finally {await client.stop();await rm(root,{recursive:true,force:true});}
 });

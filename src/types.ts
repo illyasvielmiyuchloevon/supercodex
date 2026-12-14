@@ -7,7 +7,11 @@ export type CodexSandboxMode = "danger-full-access" | "read-only" | "workspace-w
 
 export type CodexApprovalPolicy = "never" | "on-failure" | "on-request" | "untrusted";
 
-export type NativeGoalStatus = "active" | "paused" | "blocked" | "usageLimited" | "budgetLimited" | "complete";
+const nativeGoalStatuses = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"] as const;
+export type NativeGoalStatus = typeof nativeGoalStatuses[number];
+export function isNativeGoalStatus(value: unknown): value is NativeGoalStatus {
+  return nativeGoalStatuses.some(status => status === value);
+}
 
 /** One request shape shared by session startup, account routing and App Server. */
 export interface NativeRunRequest {

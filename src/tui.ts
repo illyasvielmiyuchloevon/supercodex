@@ -9,7 +9,7 @@ import { requestSteer, requestTurnInterrupt, requestResume, requestPause } from 
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
 import { isBulkOutputMethod, summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
-import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
+import { closeOwnedSession, terminalSessionConfig, NativeSession } from "./native-session.js";
 import {
   answerInteraction,
   chooseInteraction,
@@ -109,9 +109,15 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   }, options.pollMs ?? 1000);
 
   const rl = createInterface({ input, output });
+  const inputClosed = new AbortController();
+  rl.once("close", () => inputClosed.abort());
   try {
     while (true) {
-      const line = await rl.question(`\nsupercodex:${activeRunId} (/help)> `);
+      const line = await rl.question(`\nsupercodex:${activeRunId} (/help)> `, {signal: inputClosed.signal}).catch(error => {
+        if (inputClosed.signal.aborted || (error as NodeJS.ErrnoException).code === "ERR_USE_AFTER_CLOSE") return null;
+        throw error;
+      });
+      if (line === null) return 0;
       if (options.managed) {
         const command = parseSlashCommand(line);
         const goalRequest = command?.command === "goal" ? command.arg : null;
@@ -194,6 +200,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   } finally {
     clearInterval(interval);
     rl.close();
+    if (options.managed && sessionTask) await closeOwnedSession(project, activeRunId, sessionTask);
   }
 }
 
@@ -204,14 +211,7 @@ async function startLineSession(input: {
   authManager: CodexAuthManager;
   appServerOptions: AppServerOptions;
 }): Promise<number> {
-  const config = {
-    ...defaultNativeSessionConfig(input.project),
-    initialPrompt: input.goal?.trim() ? "/goal " + input.goal.trim() : "",
-    runId: input.runId,
-    authManager: input.authManager,
-    appServerOptions: { ...input.appServerOptions, streamConsole: false },
-    sessionConsole: false,
-  };
+  const config = terminalSessionConfig(input);
   console.log(`[supercodex] starting/resuming native session ${input.runId}.`);
   try {
     const code = await new NativeSession(config).run();

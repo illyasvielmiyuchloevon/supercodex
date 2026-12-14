@@ -8,7 +8,7 @@ import { CodexAuthManager, defaultCodexHome, defaultSupercodexHome, readEffectiv
 import { defaultAppServerOptions, resolveCodexInvocation, applySessionSettings, type AppServerOptions } from "./app-server.js";
 import { clearControl, readControl, requestSteer } from "./control.js";
 import { readPendingInteractions } from "./interactions.js";
-import { NativeSession, type NativeSessionConfig, resumableThreadId } from "./native-session.js";
+import { NativeSession, defaultNativeSessionConfig, resumableThreadId } from "./native-session.js";
 import { ensureSupercodexGitignore, loadNativeSessionState } from "./workspace.js";
 import { parseApprovalPolicy, parseReasoningEffort, parseSandboxMode, readSessionSettings, sanitizeRunId } from "./settings.js";
 import { runAttach } from "./tui.js";
@@ -165,38 +165,34 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
   const clarification = stringFlag(args, "clarify", "").trim();
   const goal = stringFlag(args, "goal", "").trim();
   const initialPrompt = clarification ? "/clarify " + clarification : goal ? "/goal " + goal : "";
-  const config: NativeSessionConfig = {
-    project,
+  const config = defaultNativeSessionConfig(project, {
     initialPrompt,
     dryRun,
     appServerOptions: appServerOptionsFromArgs(args),
     authManager: authManagerFromArgs(args),
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
     sessionConsole: !booleanFlag(args, "quiet-supercodex"),
-  };
+  });
   return await new NativeSession(config).run();
 }
 
 async function cmdTui(args: ParsedArgs): Promise<number> {
-  const project = projectFromArgs(args);
-  await ensureSupercodexGitignore(project);
-  return await runAttach({
-    project,
-    runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
-    authManager: authManagerFromArgs(args),
-    appServerOptions: appServerOptionsFromArgs({ ...args, flags: { ...args.flags, "no-stream": true } }),
-    managed: true,
-  });
+  return runTerminal(args, true);
 }
 
 async function cmdAttach(args: ParsedArgs): Promise<number> {
+  return runTerminal(args, false);
+}
+
+async function runTerminal(args: ParsedArgs, managed: boolean): Promise<number> {
   const project = projectFromArgs(args);
-  return await runAttach({
+  if (managed) await ensureSupercodexGitignore(project);
+  return runAttach({
     project,
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
     authManager: authManagerFromArgs(args),
-    appServerOptions: appServerOptionsFromArgs({ ...args, flags: { ...args.flags, "no-stream": true } }),
-    managed: false,
+    appServerOptions: { ...appServerOptionsFromArgs(args), streamConsole: false },
+    managed,
   });
 }
 

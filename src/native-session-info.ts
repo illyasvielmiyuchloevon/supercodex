@@ -10,13 +10,13 @@ export class NativeSessionProjection {
   private agents=new Map<string,NativeAgentInfo>();
   private info:Omit<NativeSessionInfo,"agents"|"threadId">={};
   setRoot(threadId:string):void{
-    if(this.root!==threadId)this.info={};
+    if(this.root!==threadId){this.info={};if(this.root!==null)this.agents.clear();}
     this.root=threadId;
   }
   snapshot():NativeSessionInfo {
     const known=new Set<string>(this.root?[this.root]:[]);
     for(let i=0;i<this.agents.size;i++)for(const a of this.agents.values())if(a.parent&&known.has(a.parent))known.add(a.id);
-    return {threadId:this.root,...this.info,agents:[...this.agents.values()].filter(a=>a.id!==this.root&&known.has(a.id))};
+    return {threadId:this.root,...this.info,agents:[...this.agents.values()].filter(a=>a.id!==this.root&&known.has(a.id)).map(a=>({...a}))};
   }
   private agent(id:string,parent?:string|null):NativeAgentInfo{
     let a=this.agents.get(id);
