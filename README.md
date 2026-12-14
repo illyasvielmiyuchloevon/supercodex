@@ -39,6 +39,9 @@ Type `/` for commands, Enter to send, Shift/Alt/Ctrl+Enter or Ctrl+J for newline
 
 ## Session management
 
+Multiple open conversations appear as tabs. Click a tab or press F8 to switch; F5 searches open and saved sessions and can create a blank tab. Switching never interrupts a native turn. Each tab keeps its own draft, transcript, settings and pending requests. Use `/close` to close the current tab and connection, or `/exit` to close all owned connections. Ordinary Codex authentication supports independent simultaneous App Server connections. The existing saved-account router retains its exclusive writable credential lease; other tabs remain browsable/editable and starting another thread releases idle connections without interrupting a running turn.
+
+
 The header's New and Sessions controls use the same paths as /new and F5. The directory prefers Codex's paginated `thread/list` for the current project. Opening a saved conversation uses `thread/read`, not `thread/resume`. Use `/rename <name>` to call `thread/name/set` and update the title after success. Local history files remain a fallback if native reads fail. Sending a message continues the native thread; old local pause/fresh-next settings and control.json are no longer replayed.
 
 ## Managed OpenTUI

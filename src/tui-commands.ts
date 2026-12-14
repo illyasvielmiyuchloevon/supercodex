@@ -63,7 +63,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     description: "List saved Codex/SuperCodex sessions for this project.",
   },
   { name: "sessions", usage: "/sessions [query]", description: "Switch open tabs or browse saved sessions (F5)." },
-  { name:"close",usage:"/close",description:"Close the current session tab." },
+  { name:"close",usage:"/close",description:"Close the current tab and its connection." },
   {
     name: "model",
     usage: "/model [id|--default]",

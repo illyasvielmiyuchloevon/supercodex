@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { readJson } from "./fs-utils.js";
 import { createCliRenderer, type CliRendererConfig, type KeyEvent, type TextareaRenderable } from "@opentui/core";
 import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { batch, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
 import { defaultAppServerOptions, queryNativeModelCatalog, withNativeMetadata, type AppServerOptions } from "./app-server.js";
 import { requestSteer, requestTurnInterrupt, requestNativeRpc, requestPause, requestResume, requestCloseSession, readPendingControls } from "./control.js";
@@ -163,6 +163,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   const dialogs = createMemo(() => currentInteraction() ? (props.dialogs??[]) : helpOpen() ? [...(props.dialogs??[]),helpDialog()] : (props.dialogs??[]));
   const toggleHelp=()=>{if(!currentInteraction()&&!props.picker&&!props.dialogs?.length&&!inspectorOpen()&&dimensions().width>=42&&dimensions().height>=18)setHelpOpen(v=>!v);};
   createEffect(()=>{if(currentInteraction())setHelpOpen(false);});
+  createEffect(on(()=>props.runId,()=>{setHelpOpen(false);setInspectorOpen(false);setInteractionSelection(0);},{defer:true}));
   createEffect(()=>{if(currentInteraction()||dialogs().length||props.picker)setInspectorOpen(false);});
   const toggleInspector=()=>{if(!currentInteraction()&&!dialogs().length&&!props.picker&&dimensions().width>=42&&dimensions().height>=15)setInspectorOpen(v=>!v);};
   const interactionPicker = createMemo(() => {
@@ -172,8 +173,8 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   const [pickerQuery,setPickerQuery] = createSignal("");
   createEffect(()=>{props.picker?.id;setPickerQuery("");});
   const activePicker = createMemo(() => {
-    // Native approval/input takes priority over all frontend pickers.
-    if(currentInteraction())return null;
+    // Only explicit workspace navigation may temporarily cover an approval.
+    if(currentInteraction()&&props.picker?.id!=="resume-sessions")return null;
     const source=props.picker?localizePicker(props.picker,locale()):null;
     if(!source || !source.searchable)return source??null;
     const words=pickerQuery().trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -192,7 +193,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   const toggleSidebar = () => {
     if (dimensions().width >= 58 && dimensions().height >= 18) setSidebarPreference(sidebarWidth() === 0);
   };
-  const showNavigation=()=>Boolean(props.onNewSession&&props.onShowSessions)&&dimensions().width>=72&&!currentInteraction();
+  const showNavigation=()=>Boolean(props.onNewSession&&props.onShowSessions)&&dimensions().width>=72;
   const titleRow = createMemo(() => {
     const right = currentInteraction() ? t("Waiting for input") : (activity().running ? activityGlyph(activityTick())+" " : "")+t(activity().label);
     const project = props.project.replaceAll("\\","/").replace(/\/+$/,"").split("/").at(-1) || "project";
@@ -214,15 +215,10 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
   });
 
   useKeyboard((event) => {
+    if(event.defaultPrevented)return;
     if (event.ctrl && event.name === "c") {
       void handleCtrlCCopyOnly(event, renderer, props.onSelectionCopied);
       return;
-    }
-    if (event.name==="f8"&&props.onSwitchTab&&(props.sessionTabs?.length??0)>1){
-      consumeKey(event);
-      const tabs=props.sessionTabs!;
-      const index=tabs.findIndex(tab=>tab.id===props.runId);
-      props.onSwitchTab(tabs[(index+1)%tabs.length]!.id);return;
     }
     if (handleOverlayKey(event)) return;
     if (event.defaultPrevented) return;
@@ -358,6 +354,9 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
 
   function handleOverlayKey(event: KeyEvent): boolean {
     if(event.defaultPrevented)return true;
+    if(event.name==="f5"&&props.onShowSessions&&props.mode==="managed"&&activePicker()?.id!=="resume-sessions"){
+      consumeKey(event);void props.onShowSessions();return true;
+    }
     if(event.name==="f8"&&props.onSwitchTab&&(props.sessionTabs?.length??0)>1){
       consumeKey(event);const tabs=props.sessionTabs!;const index=tabs.findIndex(tab=>tab.id===props.runId);props.onSwitchTab(tabs[(index+1)%tabs.length]!.id);return true;
     }
@@ -1753,6 +1752,75 @@ export async function smokeNativeThreadWorkspace():Promise<{list:string;history:
   }
 }
 
+/** Two independent real stdio children, both requesting approval with the same
+ * JSON-RPC ID. No model calls: the fixture observes exact thread ownership. */
+export async function smokeParallelSessionTabs():Promise<{waiting:string;alpha:string;beta:string;draft:string;methods:JsonObject[]}>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-parallel-tabs-"));
+  const manager=new CodexAuthManager({root:join(project,"auth"),codexHome:join(project,"codex")});
+  const trace=join(project,"trace.jsonl");
+  const fixture=fileURLToPath(new URL("../tests/fixtures/native-app-server"+(import.meta.url.endsWith(".tsx")?".ts":".js"),import.meta.url));
+  const options={...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--parallel-workspace",trace],streamConsole:false,startupTimeoutSeconds:5};
+  let prompt:TextareaRenderable|undefined;
+  let setup:Awaited<ReturnType<typeof testRender>>|undefined;
+  let exited=false;
+  const render=async()=>{await setup!.renderOnce();return setup!.captureCharFrame();};
+  const wait=async(predicate:(frame:string)=>boolean,label:string)=>{
+    const start=Date.now();let frame="";
+    while(Date.now()-start<10000){frame=await render();if(predicate(frame))return frame;await new Promise(r=>setTimeout(r,25));}
+    throw Error("Parallel workspace fixture timeout: "+label+"\n"+frame);
+  };
+  const enter=async(command:string)=>{
+    if(!prompt)throw Error("Missing workspace composer");
+    prompt.setText(command);prompt.gotoBufferEnd();prompt.focus();await render();setup!.mockInput.pressEnter();
+    await new Promise(r=>setTimeout(r,20));await render();
+  };
+  const next=async()=>{setup!.mockInput.pressKey("F8");await render();};
+  const methods=async()=> (await readFile(trace,"utf8").catch(()=>"")).trim().split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line) as JsonObject);
+  try{
+    await saveTuiLanguage(project,"en");
+    setup=await testRender(()=><OpenTuiRuntime project={project} initialRunId="default" mode="managed" authManager={manager}
+      appServerOptions={options} initialTuiConfig={{locale:"en",language:"en",theme:"studio"}} onExit={()=>{exited=true;}}
+      onPromptReady={input=>prompt=input}/>,{width:120,height:36});
+    await wait(f=>f.includes("New session")&&f.includes("mock"),"startup");
+    await enter("Alpha task");
+    await wait(f=>f.includes("Command Approval")&&f.includes("check Alpha task"),"alpha pending");
+    // Switch away from a native approval without dismissing or answering it.
+    setup.mockInput.pressKey("F5");
+    await wait(f=>f.includes("Resume Sessions")&&f.includes("+ New session"),"workspace navigation from approval");
+    setup.mockInput.pressKey("END");await render();setup.mockInput.pressEnter();
+    await wait(f=>f.includes("New session")&&f.includes("! Alpha task")&&!f.includes("check Alpha task"),"new tab");
+    await enter("Beta task");
+    const waiting=await wait(f=>f.includes("check Beta task")&&f.includes("! Alpha task")&&f.includes("! Beta task"),"two pending threads");
+    let seen=await methods();
+    if(seen.filter(m=>m.method==="turn/start").length!==2||seen.some(m=>m.method==="turn/interrupt"||m.method==="thread/resume"||m.response))throw Error("Navigation triggered execution or approval");
+    await next();
+    await wait(f=>f.includes("check Alpha task")&&!f.includes("check Beta task"),"alpha selected");
+    setup.mockInput.pressEnter();
+    const alpha=await wait(f=>f.includes("Result Alpha task accept")&&!f.includes("Command Approval")&&f.includes("! Beta task"),"alpha approval isolated");
+    // A draft belongs to the tab, including when the other tab has a pending request.
+    if(!prompt)throw Error("Missing draft composer");
+    prompt.setText("unsent alpha draft");prompt.gotoBufferEnd();await render();
+    await next();await wait(f=>f.includes("check Beta task")&&!f.includes("unsent alpha draft"),"beta selected");
+    setup.mockInput.pressArrow("down");await render();
+    setup.mockInput.pressEnter();
+    const beta=await wait(f=>f.includes("Result Beta task decline")&&!f.includes("Command Approval")&&!f.includes("Result Alpha task accept"),"beta approval isolated");
+    await next();const draft=await wait(f=>f.includes("unsent alpha draft")&&f.includes("Result Alpha task accept")&&!f.includes("Result Beta task decline"),"alpha draft restored");
+    seen=await methods();
+    const responses=seen.filter(m=>m.response);
+    if(responses.length!==2||responses[0]?.decision!=="accept"||responses[1]?.decision!=="decline"||responses[0]?.pid===responses[1]?.pid)throw Error("Incorrect approval ownership");
+    // Close only the selected idle connection; the other tab remains available.
+    await enter("/close");
+    await wait(f=>f.includes("Result Beta task decline")&&!f.includes("unsent alpha draft"),"close selected tab");
+    await enter("/exit");await wait(()=>exited,"exit closes remaining connections");
+    return {waiting,alpha,beta,draft,methods:seen};
+  }finally{
+    if(setup&&!exited){try{await enter("/exit");await wait(()=>exited,"fixture cleanup");}catch{}}
+    setup?.renderer.destroy();
+    await new Promise(r=>setTimeout(r,30));
+    await rm(project,{recursive:true,force:true}).catch(()=>{});
+  }
+}
+
 function OpenTuiRuntime(props: {
   project: string;
   initialRunId: string;
@@ -1964,6 +2032,7 @@ function OpenTuiRuntime(props: {
   const refreshNow = async () => {
     if(disposed)return;
     await refreshBackgroundTabs();
+    if(disposed)return;
     const run=runId(),source=transcript;
     const owned=props.mode==="attach"||Boolean(supervisorTask());
     const snapshot = await loadNativeSessionState(props.project, run);
@@ -2053,6 +2122,9 @@ function OpenTuiRuntime(props: {
 
   onCleanup(() => {
     disposed=true;
+    // Normal /exit awaits every owned connection. Also request shutdown when
+    // the renderer is destroyed by its host rather than the explicit command.
+    if(props.mode==="managed")for(const id of sessionTasks().keys())void requestCloseSession(props.project,id).catch(()=>{});
     catalog.close();
     const timer = pollTimer();
     if (timer) clearInterval(timer);
@@ -2269,6 +2341,7 @@ function OpenTuiRuntime(props: {
 
     nativeHistoryLoaded=Boolean(history);
     setThreadTitle(firstString(history?.name,prepared.name,prepared.preview));
+    setTabLabel(prepared.runId);
     if(history)transcript.loadThreadHistory(history);
     else await transcript.sync({nativeSessionPath:prepared.nativePath});
     publishTranscript();
@@ -2340,7 +2413,7 @@ function OpenTuiRuntime(props: {
   };
 
   const showResumePicker = (sessions: RunSessionSummary[]) => {
-    openPicker(resumeSessionsPicker(sessions,runId(),tabs().filter(row=>row.id!==runId())));
+    openPicker(resumeSessionsPicker(sessions,runId(),tabs().filter(row=>row.id!==runId()),props.mode==="managed"));
   };
 
   const canRefreshCatalog=()=>props.mode==="managed"&&!sessionTasks().size;
@@ -2421,6 +2494,7 @@ function OpenTuiRuntime(props: {
       return;
     }
     if (current.id === "resume-sessions") {
+      if(optionId==="__new_tab__"){await startFreshSession();return;}
       await resumeSavedRun(optionId);
       return;
     }
@@ -2487,7 +2561,15 @@ function OpenTuiRuntime(props: {
       sessionChoices=[];
       showToast(t("Session renamed"),"success");return;
     }
-    if(parsed.command==="auth"&&parsed.arg)await catalog.cancel();
+    if(parsed.command==="auth"&&parsed.arg){
+      await catalog.cancel();
+      if(!supervisorTask()&&sessionTasks().size){
+        const owners=[...sessionTasks().keys()];
+        const runtimes=await Promise.all(owners.map(id=>loadSupervisorRuntime(props.project,id)));
+        if(runtimes.some(runtime=>runtime.status!=="connected"))throw Error(t("Shared account connection is busy"));
+        await Promise.all(owners.map(closeConnection));
+      }
+    }
     const settingsRun=runId();
     await handleOpenTuiCommand({
       commandLine,
@@ -2573,7 +2655,7 @@ function OpenTuiRuntime(props: {
       onDialogClose={closeDialog}
       onDialogAction={chooseDialogAction}
       onPickerSelection={setPickerSelection}
-      onPickerChoice={id=>enqueueInput(()=>choosePickerOption(id)).catch(error=>showToast(formatError(error),"error"))}
+      onPickerChoice={id=>{const owner=runId(),record=picker()?.id;return enqueueInput(async()=>{if(runId()===owner&&picker()?.id===record)await choosePickerOption(id);}).catch(error=>showToast(formatError(error),"error"));}}
       onPickerClose={closePicker}
       onSelectionCopied={(copied)=>{if(copied)showToast(t("Copied"),"success");}}
       onStopRequest={requestStop}
@@ -2883,7 +2965,7 @@ function languagePicker(current:TuiLanguage):AgentPickerRecord{
     options:tuiLanguages.map(id=>({id,label:languageNames[id],description:id==="auto"?"Follow system language":id})),
     placement:"anchor",minWidth:56,footerText:"Up/Down select | Enter apply | Esc close"};
 }
-function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string,open:SessionTabSummary[]=[]): AgentPickerRecord {
+function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: string,open:SessionTabSummary[]=[],allowNew=false): AgentPickerRecord {
   return {
     id: "resume-sessions",
     title: "Sessions",
@@ -2896,7 +2978,7 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
       preview: session.preview??session.runId,
       description:formatSessionUpdated(session.updatedAt,session.mtimeMs),
       searchText:[session.runId,session.threadId,session.sessionId,session.name,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
-    }))],
+    })),...(allowNew?[{id:"__new_tab__",label:"+ "+ "New session",description:"Open a blank tab"}]:[])],
     emptyMessage: "No saved Codex/SuperCodex sessions were found for this project.",
     footerText: "Type filter · Up/Down select · Enter load · Esc close",
     placement: "bottom",
@@ -3276,9 +3358,11 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
   if(selectors.methods.join(",")!=="initialize,initialized,model/list"||selectors.launches!==0||selectors.saved.model!=="fixture-beta"||selectors.saved.reasoningEffort!=="max")throw Error("OpenTUI compiled native selector regression");
   const history=await smokeNativeThreadWorkspace();
   if(history.launches!==0||!history.history.includes("Native saved response"))throw Error("OpenTUI compiled native history regression");
+  const parallel=await smokeParallelSessionTabs();
+  if(!parallel.draft.includes("unsent alpha draft")||parallel.methods.filter(m=>m.response).length!==2)throw Error("OpenTUI compiled parallel workspace regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

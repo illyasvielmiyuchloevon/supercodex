@@ -30,7 +30,7 @@ const ui: Readonly<Record<string,Pair>> = {
   "Model override cleared":["已清除模型覆盖设置","モデルの上書きを解除しました"],"Reasoning override cleared":["已清除思考强度覆盖设置","推論強度の上書きを解除しました"],
   "Select model":["选择模型","モデルを選択"],"Select thinking depth":["选择思考深度","推論強度を選択"],"Could not load models":["无法加载模型目录","モデル一覧を取得できません"],"Could not refresh models · showing last list":["刷新失败 · 显示上次目录","更新失敗 · 前回の一覧を表示"],"Retry model list":["重新获取模型目录","モデル一覧を再取得"],"No models returned":["未返回模型","モデルが返されませんでした"],"Select a model first":["请先选择模型","先にモデルを選択してください"],"No thinking depths returned":["未返回思考深度","推論強度が返されませんでした"],
   "New":["新建","新規"],"Session renamed":["会话已重命名","セッション名を変更しました"],
-  "Next tab":["下一标签页","次のタブ"],"Open tab":["已打开","開いているタブ"],"Shared account connection is busy":["共享账号连接正在执行，请等待当前轮次结束。","共有アカウント接続は実行中です。現在のターンが終わるまでお待ちください。"],
+  "Open a blank tab":["打开空白标签页","空のタブを開く"],"Next tab":["下一标签页","次のタブ"],"Open tab":["已打开","開いているタブ"],"Shared account connection is busy":["共享账号连接正在执行，请等待当前轮次结束。","共有アカウント接続は実行中です。現在のターンが終わるまでお待ちください。"],
   "Ready":["就绪","準備完了"],"Connected":["已连接","接続済み"],"Connecting":["连接中","接続中"],"Running":["运行中","実行中"],"Error":["错误","エラー"],"Waiting for input":["等待输入","入力待ち"],"attach":["附加","接続"],
   "Help":["帮助","ヘルプ"],"Keyboard shortcuts":["快捷键","キーボードショートカット"],"Close":["关闭","閉じる"],"Cancel":["取消","キャンセル"],"Reset":["重置","リセット"],"UI Error":["界面错误","UI エラー"],
   "Details":["详情","詳細"],"Raw/cards":["原始记录／卡片","ログ／カード"],"Fold tools":["折叠工具","ツールを折りたたむ"],"Sessions":["会话","セッション"],"Agents":["代理","エージェント"],"Activity":["活动","アクティビティ"],"Send":["发送","送信"],"New line":["换行","改行"],"Stop/close":["停止／关闭","停止／閉じる"],"Scroll":["滚动","スクロール"],"Copy":["复制","コピー"],"History":["历史","履歴"],"Commands":["命令","コマンド"],

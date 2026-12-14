@@ -14,7 +14,8 @@ export function localizePicker(record:AgentPickerRecord,locale:TuiLocale):AgentP
   }
   return {...record,title,subtitle,emptyMessage:record.emptyMessage?t(record.emptyMessage):undefined,footerText:record.footerText?t(record.footerText):undefined,
     options:record.options.map(option=>{
-      if(record.id==="resume-sessions"||record.id==="native-agents"||record.id==="codex-model"&&!option.id.startsWith("__")&&option.description!=="Current configured model")return option;
+      if(record.id==="resume-sessions")return {...option,label:option.id==="__new_tab__"?"+ "+t("New session"):option.label,description:option.description?t(option.description):undefined};
+      if(record.id==="native-agents"||record.id==="codex-model"&&!option.id.startsWith("__")&&option.description!=="Current configured model")return option;
       return {...option,
         label:["permissions-preset","stop-supervisor","persistent-mode","account-routing"].includes(record.id)||option.id.startsWith("__")?t(option.label):option.label,
         description:option.description&&(builtInOptions.has(record.id)||record.id==="auth-account"||record.id==="codex-model")?t(option.description):option.description
