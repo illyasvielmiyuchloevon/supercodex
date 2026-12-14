@@ -42,7 +42,7 @@ TUI 配置按项目 `.supercodex/tui.json`、`.supercodex/runtime/tui.json`、�
 
 打开多个会话时显示标签栏。点击标签或按 F8 切换，F5 可搜索已打开及历史会话，也可新建空白标签页。切换不停止正在执行的原生线程；各标签保留草稿、消息、模型设置和独立待处理交互。使用 `/close` 关闭当前标签及其连接，`/exit` 关闭本工作台的全部连接。普通 Codex 登录支持多个独立 App Server 连接同时工作；已保存多账号的共享凭据路由沿用现有单连接锁，其他会话可以浏览和编辑草稿，开始另一线程前会释放空闲连接，不中断正在运行的任务。
 
-会话目录优先使用分页 `thread/list`，打开历史使用 `thread/read`，失败时回退到有界本地历史索引；浏览不恢复执行。`/rename <名称>` 更新原生线程标题；发送消息时才通过新的本地控制通道继续同一线程。
+会话目录优先使用分页 `thread/list`，打开历史使用 `thread/read` 或本地历史回退。浏览不恢复执行；继续会话时，已显示的历史快照与实时事件日志分开处理。`/rename <名称>` 更新原生线程标题；发送消息时才通过新的本地控制通道继续同一线程。
 
 ## OpenTUI 命令
 
@@ -97,7 +97,7 @@ RPC 复用当前连接，结果或错误只展示一次；元数据与审批响�
 
 ## 升级与运行状态
 
-`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。CLI 与 TUI 共用按线程归属的状态快照；其他线程的已结束运行记录不能提供当前线程的日志或 Goal。原生 Goal 观测（包括清除目标）优先于历史回退记录。
+`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。两种终端界面与事件检查共用按实际字节推进的 UTF-8 日志读取器，未完成的记录等待换行，检测到截断或文件替换时重置读取游标。原生消息按 thread 和 turn 隔离，助手最终文本替换流式内容，工具输出不会回退到无关的 item。直接 attach 时优先使用可用的事件日志，不重复读取原生会话 JSONL；更早的历史可以单独打开。CLI 与 TUI 共用按线程归属的状态快照；其他线程的已结束运行记录不能提供当前线程的日志或 Goal。原生 Goal 观测（包括清除目标）优先于历史回退记录。
 
 `supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
