@@ -634,6 +634,39 @@ export async function runOpenTuiFromEnvironment(): Promise<void> {
   }
 }
 
+export async function smokeOperateActivityInspector(width:number):Promise<{initial:string;detail:string;approval:string;submitted:string}> {
+  let setRequests!:(records:InteractionRecord[])=>void;
+  let submitted="";
+  const sample: TuiMessage[]=[
+    {id:"command",role:"command",title:"command",status:"completed",metadata:{exitCode:1,durationMs:340},parts:[{id:"command-line",type:"command",text:"npm test"},{id:"command-output",type:"command-output",text:"fatal fixture output"}]},
+    {id:"file",role:"file",title:"Native patch",status:"completed",metadata:{diff:"diff --git a/ui.ts b/ui.ts\n--- a/ui.ts\n+++ b/ui.ts\n@@ -1,2 +1,2 @@\n-const oldValue = 1;\n+const newValue = 2;\n // context"},parts:[{id:"file-line",type:"file-change",text:"ui.ts"}]},
+  ];
+  const Fixture=()=>{
+    const [requests,updateRequests]=createSignal<InteractionRecord[]>([]);
+    setRequests=updateRequests;
+    return <AgentSupervisorOpenTuiView project="C:/work/studio" runId="activity-fixture" mode="managed"
+      transcript={["canonical fallback"]} messages={sample} structuredByDefault={true} activityInspectorByDefault={true}
+      status={{runtimeStatus:"connected",settings:{model:"fixture-model",reasoningEffort:"high"}}}
+      tuiConfig={{theme:"studio",themeMode:"dark",resolvedMode:"dark"}}
+      interactions={requests} onSubmit={text=>{submitted=text;}}/>;
+  };
+  const setup=await testRender(()=><Fixture/>,{width,height:34});
+  try{
+    await setup.renderOnce();
+    const initial=setup.captureCharFrame();
+    if(width>=94)setup.mockInput.pressArrow("down");
+    else setup.mockInput.pressEnter();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    await setup.renderOnce();
+    const detail=setup.captureCharFrame();
+    setRequests([{id:"approval",requestId:7,method:"item/commandExecution/requestApproval",status:"pending",
+      title:"Command Approval",summary:"echo fixture",choices:[{id:"accept",label:"accept",response:{decision:"accept"}},{id:"decline",label:"decline",response:{decision:"decline"}}],params:{},createdAt:"2026-12-14T00:00:00Z",respondedAt:null,handledAt:null}]);
+    await setup.renderOnce();
+    const approval=setup.captureCharFrame();
+    return {initial,detail,approval,submitted};
+  }finally{setup.renderer.destroy();}
+}
+
 export async function smokeRenderOpenTuiStudio(width:number):Promise<string>{
   const patch="diff --git a/demo.ts b/demo.ts\n--- a/demo.ts\n+++ b/demo.ts\n@@ -1,2 +1,2 @@\n-const oldValue = 1;\n+const newValue = 2;\n // context";
   const setup=await testRender(()=>(
