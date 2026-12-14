@@ -4,7 +4,9 @@ import { diffMode, parseUnifiedDiff, type DiffCell, type DiffRow } from "./studi
 import type { AgentTuiTheme } from "./theme";
 
 export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiTheme}) {
-  const rows=createMemo(()=>parseUnifiedDiff(props.diff));
+  const rows=createMemo(()=>parseUnifiedDiff(props.diff.slice(0,120000)));
+  const displayRows=()=>rows().slice(0,800);
+  const truncated=()=>props.diff.length>120000||rows().length>800;
   const mode=()=>diffMode(props.width);
   const sideWidth=()=>Math.max(1,Math.floor((props.width-3)/2));
   const inlineWidth=()=>Math.max(1,props.width);
@@ -21,7 +23,7 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
           <text width={sideWidth()} fg={props.theme.muted} wrapMode="none">AFTER</text>
         </box>
       </Show>
-      <For each={rows()}>{(row)=>(
+      <For each={displayRows()}>{(row)=>(
         <Show when={row.kind==="line"} fallback={
           <For each={wrapLinesByCellWidth([(row as Extract<DiffRow,{kind:"meta"}>).text],inlineWidth())}>
             {line=><text fg={props.theme.muted} wrapMode="none">{line||" "}</text>}
@@ -32,6 +34,7 @@ export function NativeDiffView(props:{diff:string;width:number;theme:AgentTuiThe
           </Show>
         </Show>
       )}</For>
+      <Show when={truncated()}><text fg={props.theme.warning}>Preview limited; full native patch is in the event log.</text></Show>
     </box>
   );
 }
