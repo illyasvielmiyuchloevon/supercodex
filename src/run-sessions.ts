@@ -32,7 +32,7 @@ export interface RunSessionsPayload {
   sessions: RunSessionSummary[];
 }
 
-export async function listRunSessions(projectInput: string): Promise<RunSessionSummary[]> {
+export async function listRunSessions(projectInput: string,codexHome=defaultCodexHome()): Promise<RunSessionSummary[]> {
   const project = resolve(projectInput);
   const runIds = new Set<string>([defaultRunId]);
   const runsDir = join(project, ".supercodex", "runtime", "runs");
@@ -49,7 +49,7 @@ export async function listRunSessions(projectInput: string): Promise<RunSessionS
   const supercodexSessions = (await Promise.all([...runIds].map((runId) => readRunSession(project, runId))))
     .filter((session) => session.hasSession || session.hasRuntime || Boolean(session.threadId))
     .sort(compareRunSessions);
-  const codexSessions = await listCodexSessionsForProject(project);
+  const codexSessions = await listCodexSessionsForProject(project,codexHome);
   return mergeRunSessions(supercodexSessions, codexSessions)
     .sort(compareRunSessions);
 }
@@ -79,8 +79,8 @@ export async function prepareRunSessionForResume(projectInput: string, session: 
   };
 }
 
-export async function runSessionsPayload(project: string): Promise<RunSessionsPayload> {
-  const sessions = await listRunSessions(project);
+export async function runSessionsPayload(project: string,codexHome=defaultCodexHome()): Promise<RunSessionsPayload> {
+  const sessions = await listRunSessions(project,codexHome);
   return {
     count: sessions.length,
     resumableCount: sessions.filter((session) => session.hasSession || session.threadId).length,
@@ -167,8 +167,8 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
   };
 }
 
-async function listCodexSessionsForProject(project: string): Promise<RunSessionSummary[]> {
-  const sessionsRoot = join(defaultCodexHome(), "sessions");
+async function listCodexSessionsForProject(project: string,codexHome:string): Promise<RunSessionSummary[]> {
+  const sessionsRoot = join(codexHome, "sessions");
   let files: string[];
   try {
     files = await collectJsonlFiles(sessionsRoot);

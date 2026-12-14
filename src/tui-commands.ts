@@ -219,7 +219,7 @@ export function commandAvailable(name:string,context:CommandContext):boolean {
   if(requestCommands.has(name))return context.live&&context.pending;
   if(name==="interrupt")return context.live;
   if(name==="pause")return context.live&&context.goal;
-  if(name==="agents")return context.thread;
+  if(name==="agents")return context.live&&context.thread;
   if(name==="events")return context.events;
   return true;
 }

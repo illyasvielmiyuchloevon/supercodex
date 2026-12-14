@@ -157,6 +157,7 @@ export class Supervisor {
     await saveSupervisorSession(project, {
       thread_id: result.threadId ?? threadId ?? null,
       session_id: result.threadId ?? threadId ?? null,
+      nativeSessionPath: result.threadId===threadId?saved.nativeSessionPath:undefined,
       turn_id: result.turnId ?? null,
       goal_objective: this.config.goalMode && goal ? goal : saved.goal_objective,
       goal_status: result.goalStatus ?? null,

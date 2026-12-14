@@ -21,6 +21,8 @@ import {
 } from "./interactions.js";
 import {
   copySupervisorSessionPreferences,
+  initializeWorkspaceDraft,
+  saveWorkspacePreferences,
   parseApprovalPolicy,
   parsePermissionSetting,
   parseReasoningEffort,
@@ -34,7 +36,7 @@ import { defaultSupervisorConfig, Supervisor } from "./supervisor.js";
 import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload, type RunSessionSummary } from "./run-sessions.js";
 import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { loadNativeSessionState, loadSupervisorRuntime } from "./workspace.js";
+import { loadNativeSessionState, loadSupervisorRuntime, saveSupervisorSession } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
 import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
@@ -1674,6 +1676,7 @@ function OpenTuiRuntime(props: {
       effectiveCodexConfig:effective,
       activeAuth:account,
       catalogDefault:nativeModels().find(m=>m.isDefault)?.model??null,
+      catalogDefaultEffort:findNativeModel(nativeModels(),firstString(settings.model,effective.model))?.defaultReasoningEffort??null,
       nativeAgentCount: info.agents?.length ?? 0,
       nativeAgents: info.agents ?? [],
       nativePlan: info.plan ?? [],
@@ -1694,7 +1697,7 @@ function OpenTuiRuntime(props: {
 
   onMount(() => {
     publishTranscript();
-    void refresh().then(()=>{if(props.mode==="managed"&&!supervisorTask())void discoverCatalog();}).catch(error=>showToast(formatError(error),"error"));
+    void (async()=>{if(props.mode==="managed")await initializeWorkspaceDraft(props.project,runId());await refresh();if(props.mode==="managed"&&!supervisorTask())void discoverCatalog();})().catch(error=>showToast(formatError(error),"error"));
     let polling=false;
     const timer = setInterval(() => {
       if(polling)return;
@@ -1741,6 +1744,26 @@ function OpenTuiRuntime(props: {
     }finally{answeringQuestion=false;}
   };
 
+  // A viewed history is never a live control channel. When the user explicitly
+  // continues, create a new local run bound to the same native thread, without
+  // touching the old pending instructions or approvals.
+  const bindHistoryForExecution=async()=>{
+    if(!activeRunIsResume()||supervisorTask())return;
+    const previous=runId();
+    const {session,runtime}=await loadNativeSessionState(props.project,previous);
+    const thread=firstString(session.thread_id,runtime.thread_id,session.session_id);
+    if(!thread)throw Error(t("Open a saved session first."));
+    const next=createFreshRunId();
+    await copySupervisorSessionPreferences(props.project,previous,next);
+    await saveSupervisorSession(props.project,{thread_id:thread,session_id:thread,
+      nativeSessionPath:firstString(session.nativeSessionPath,runtime.nativeSessionPath),
+      lastEventLog:firstString(runtime.eventLogPath,session.lastEventLog),
+      lastStderrLog:firstString(runtime.stderrPath,session.lastStderrLog),
+      goal_status:session.goal_status??runtime.goal_status??null,goal_objective:session.goal_objective,
+      importedFrom:"history"},next);
+    setRunId(next);setActiveRunIsResume(false);setActiveRunStarted(true);
+    setInteractions([]);setQuestionDrafts({});shownQuestions.clear();shownRpcResults.clear();
+  };
   const submit = async (rawValue: string) => {
     const value = rawValue.trim();
     if (!value) return;
@@ -1758,6 +1781,7 @@ function OpenTuiRuntime(props: {
       showToast(formatError(error),"error");
       return;
     }
+    if(props.mode==="managed")await bindHistoryForExecution();
     appendUser(transcript, publishTranscript, value);
     if (props.mode === "managed") {
       let action = managedPlainTextAction({
@@ -1847,7 +1871,7 @@ function OpenTuiRuntime(props: {
       return;
     }
     if (!await closeCurrentSession()) return;
-    const selected = resolveRunSessionSelector(await listRunSessions(props.project), selectedRunId);
+    const selected = resolveRunSessionSelector(await listRunSessions(props.project,props.authManager.codexHome), selectedRunId);
     if(!selected){showToast(t("Session not found"),"warning");return;}
     const prepared = await prepareRunSessionForResume(props.project, selected);
     const nextRunId = prepared.runId;
@@ -1867,6 +1891,7 @@ function OpenTuiRuntime(props: {
     if(selectedRunId!==runId())return;
     const saved=await loadNativeSessionState(props.project,runId());
     if(!saved.session.thread_id&&!saved.runtime.thread_id)throw Error(t("Open a saved session first."));
+    await bindHistoryForExecution();
     setSupervisorTask(launchSession({project:props.project,runId:runId(),goalOrInstruction:"",operatorIntervention:false,
       authManager:props.authManager,appServerOptions:props.appServerOptions,transcript,publishTranscript,clearTask:()=>setSupervisorTask(null)}));
   };
@@ -1953,7 +1978,7 @@ function OpenTuiRuntime(props: {
         const models=await (props.catalogLoader??(()=>queryNativeModelCatalog(props.project,props.appServerOptions,props.authManager)))();
         if(disposed)return;
         catalogAccount=account;setNativeModels(models);setCatalogState(models.length?"ready":"error");
-        setStatus(old=>({...old,catalogDefault:models.find(m=>m.isDefault)?.model??null}));
+        setStatus(old=>({...old,catalogDefault:models.find(m=>m.isDefault)?.model??null,catalogDefaultEffort:findNativeModel(models,readModelFromStatus(old))?.defaultReasoningEffort??null}));
       }catch(error){
         if(!disposed)setCatalogState("error");
       }
@@ -2082,6 +2107,7 @@ function OpenTuiRuntime(props: {
     }
     if(!commandAvailable(parsed.command,ctx))throw Error(t("Command is not available in this session."));
     if(parsed.command==="auth"&&parsed.arg)await catalogProbe;
+    const settingsRun=runId();
     await handleOpenTuiCommand({
       commandLine,
       locale:locale(),
@@ -2110,6 +2136,7 @@ function OpenTuiRuntime(props: {
       notify:(message,variant)=>showToast(message,variant??"success"),
       exitSession,
     });
+    if(!activeRunStarted()&&settingsRun===runId()&&parsed.arg&&["model","reasoning","persistent","permissions","sandbox","approval","route"].includes(parsed.command))await saveWorkspacePreferences(props.project,await readSupervisorSettings(props.project,runId()));
     await refresh();
     if(parsed.command==="auth"&&parsed.arg&&!supervisorTask()){setNativeModels([]);setCatalogState("idle");void discoverCatalog();}
   };
@@ -2218,10 +2245,10 @@ async function handleOpenTuiCommand(input: {
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.status, null, 2));
       return;
     case "runs":
-      appendLocal(input.transcript, input.publishTranscript, JSON.stringify(await runSessionsPayload(input.project), null, 2));
+      appendLocal(input.transcript, input.publishTranscript, JSON.stringify(await runSessionsPayload(input.project,input.authManager.codexHome), null, 2));
       return;
     case "sessions": {
-      const sessions=filterSavedSessions(await listRunSessions(input.project),parsed.arg);
+      const sessions=filterSavedSessions(await listRunSessions(input.project,input.authManager.codexHome),parsed.arg);
       if(input.showResumePicker)input.showResumePicker(sessions);
       else appendLocal(input.transcript,input.publishTranscript,formatRunSessions(sessions));
       return;
@@ -2245,7 +2272,7 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "Attach mode cannot start a SuperCodex run. Use supercodex tui for managed mode.");
         return;
       }
-      if(!parsed.arg&&input.showResumePicker)input.showResumePicker(await listRunSessions(input.project));
+      if(!parsed.arg&&input.showResumePicker)input.showResumePicker(await listRunSessions(input.project,input.authManager.codexHome));
       else await input.resumeSavedRun(parsed.arg||"default");
       return;
     }
@@ -2284,9 +2311,10 @@ async function handleOpenTuiCommand(input: {
       const model=findNativeModel(input.nativeModels??[],parsed.arg);
       if(input.nativeModels?.length&&!model)throw Error(t("Model not in native catalog")+": "+parsed.arg);
       const saved=await readSupervisorSettings(input.project,input.runId);
-      const effort=saved.reasoningEffort;
-      await patchSupervisorSettings(input.project,{model:parsed.arg,...(model && effort && !model.efforts.some(e=>e.id===effort)?{reasoningEffort:model.defaultReasoningEffort,nonPersistentEffort:null}:{})},input.runId);
-      feedback(t("Model set for next turn")+": "+parsed.arg);
+      const effort=saved.reasoningEffort??readReasoningFromStatus(input.status);
+      const modelId=model?.model??parsed.arg;
+      await patchSupervisorSettings(input.project,{model:modelId,...(model && effort && !model.efforts.some(e=>e.id===effort)?{reasoningEffort:model.defaultReasoningEffort,nonPersistentEffort:null}:{})},input.runId);
+      feedback(t("Model set for next turn")+": "+modelId);
       return;
     case "reasoning":
       if (!parsed.arg && input.showReasoningPicker) {
@@ -2412,7 +2440,7 @@ async function handleOpenTuiCommand(input: {
         appendLocal(input.transcript, input.publishTranscript, "[supercodex] native resume requested.");
         return;
       }
-      const sessions = await listRunSessions(input.project);
+      const sessions = await listRunSessions(input.project,input.authManager.codexHome);
       if (!parsed.arg) {
         if (input.showResumePicker) {
           input.showResumePicker(sessions);
@@ -2569,7 +2597,7 @@ function authAccountPicker(accounts: string[], active: string | null): AgentPick
 function permissionsPresetPicker(status: JsonObject): AgentPickerRecord {
   const current = `${readSandboxFromStatus(status)} ${readApprovalFromStatus(status)}`;
   const options = [
-    { id: "default", label: "Default permissions", description: "normal default: danger-full-access, approval never" },
+    { id: "default", label: "Default permissions", description: "Inherit Codex configuration" },
     { id: "auto-review", label: "Auto-review", description: "workspace-write, approval on-request" },
     { id: "full-access", label: "Full access", description: "danger-full-access, approval never" },
   ];
@@ -2651,19 +2679,19 @@ function readModelFromStatus(status: JsonObject): string | null {
 function readReasoningFromStatus(status: JsonObject): string | null {
   const settings = isObject(status.settings) ? status.settings : {};
   const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.reasoningEffort, effective.reasoningEffort);
+  return firstString(settings.reasoningEffort, effective.reasoningEffort,status.catalogDefaultEffort);
 }
 
 function readSandboxFromStatus(status: JsonObject): string {
   const settings = isObject(status.settings) ? status.settings : {};
   const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.sandbox, effective.sandbox) ?? defaultAppServerOptions.sandbox;
+  return firstString(settings.sandbox, effective.sandbox) ?? "default";
 }
 
 function readApprovalFromStatus(status: JsonObject): string {
   const settings = isObject(status.settings) ? status.settings : {};
   const effective = isObject(status.effectiveCodexConfig) ? status.effectiveCodexConfig : {};
-  return firstString(settings.approvalPolicy, effective.approvalPolicy) ?? defaultAppServerOptions.approvalPolicy;
+  return firstString(settings.approvalPolicy, effective.approvalPolicy) ?? "default";
 }
 
 function permissionModeIdFromStatus(status: JsonObject): string | undefined {

@@ -331,3 +331,17 @@ function normalizeSettings(input: SupervisorRuntimeSettings): SupervisorRuntimeS
   }
   return next;
 }
+
+/** Only preferences for a new draft, never execution flags or pending controls. */
+function workspacePreferences(input:SupervisorRuntimeSettings):SupervisorSettingsPatch{
+  return {model:input.model,reasoningEffort:input.reasoningEffort,nonPersistentEffort:input.nonPersistentEffort,autoRoute:input.autoRoute,sandbox:input.sandbox,approvalPolicy:input.approvalPolicy};
+}
+export async function saveWorkspacePreferences(project:string,input:SupervisorRuntimeSettings):Promise<void>{
+  await writeJsonAtomic(join(resolve(project),".supercodex","workspace-preferences.json"),workspacePreferences(input));
+}
+export async function initializeWorkspaceDraft(project:string,runId:string):Promise<void>{
+  const preferences=await readJson<SupervisorRuntimeSettings>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
+  const patch=workspacePreferences(preferences);
+  const defined=Object.fromEntries(Object.entries(patch).filter(([,v])=>v!==undefined)) as SupervisorSettingsPatch;
+  if(Object.keys(defined).length)await patchSupervisorSettings(project,defined,runId);
+}
