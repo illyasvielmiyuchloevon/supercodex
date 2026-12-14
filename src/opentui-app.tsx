@@ -616,6 +616,24 @@ export async function runOpenTuiFromEnvironment(): Promise<void> {
   }
 }
 
+export async function smokeRenderOpenTuiStudio(width:number):Promise<string>{
+  const patch="diff --git a/demo.ts b/demo.ts\n--- a/demo.ts\n+++ b/demo.ts\n@@ -1,2 +1,2 @@\n-const oldValue = 1;\n+const newValue = 2;\n // context";
+  const setup=await testRender(()=>(
+    <AgentSupervisorOpenTuiView project="C:/work/studio" runId="studio" mode="managed"
+      transcript={["canonical transcript fallback"]} structuredByDefault={true}
+      messages={[
+        {id:"answer",role:"assistant",title:"assistant",status:"completed",parts:[{id:"answer-part",type:"text",text:"## Native result\n- Review output\n~~~ts\nconst value = 1;\n~~~"}]},
+        {id:"change",role:"file",title:"Patch",status:"completed",metadata:{diff:patch},parts:[{id:"change-part",type:"file-change",text:"demo.ts"}]},
+      ]}
+      status={{runtimeStatus:"connected",settings:{model:"mock-model",reasoningEffort:"high"}}}
+      interactions={[]} onShowSessions={()=>{}} onShowAgents={()=>{}}/>
+  ),{width,height:40});
+  try {
+    await setup.renderOnce();
+    return setup.captureCharFrame();
+  } finally {setup.renderer.destroy();}
+}
+
 export async function smokeRenderOpenTuiWorkbench(): Promise<{wide: string; narrow: string}> {
   const frames: string[] = [];
   for (const size of [{width: 140, height: 42}, {width: 60, height: 22}]) {
