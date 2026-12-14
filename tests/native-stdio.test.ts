@@ -54,3 +54,19 @@ test("home model discovery uses metadata RPC only: no thread, goal or turn",{tim
     await assert.rejects(stat(join(root,".supercodex","runtime")));
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+
+test("cancel a stalled metadata-only process before opening a native session",{timeout:20000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),"native-catalog-abort-"));
+  const controller=new AbortController();
+  try{
+    const trace=join(root,"methods.txt");
+    const fixture=fileURLToPath(new URL("./fixtures/native-app-server.js",import.meta.url));
+    const result=queryNativeModelCatalog(root,{...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--catalog-only",trace,"--catalog-stall"],startupTimeoutSeconds:5,streamConsole:false},null,controller.signal);
+    const rejected=assert.rejects(result);
+    await until(async()=>{const methods=await readFile(trace,"utf8").catch(()=>"");return methods.includes("model/list")?methods:undefined;});
+    controller.abort();await rejected;
+    assert.deepEqual((await readFile(trace,"utf8")).trim().split(/\r?\n/),["initialize","initialized","model/list"]);
+    await assert.rejects(stat(join(root,".supercodex","runtime")));
+  }finally{controller.abort();await rm(root,{recursive:true,force:true});}
+});
