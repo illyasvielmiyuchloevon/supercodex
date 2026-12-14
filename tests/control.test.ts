@@ -340,3 +340,12 @@ test("line-mode history is not an active control channel", async () => {
   }
   assert.deepEqual(await readPendingControls(project, "old"), []);
 });
+
+
+test("connected runtime queues an account switch instead of mutating a live connection",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-connected-auth-"));
+  await saveRuntimeRecord(project,{status:"connected",thread_id:"thread"});
+  const manager={async useAccount(){throw new Error("must not switch immediately");}} as unknown as CodexAuthManager;
+  await handleAttachInput(project,"default","/auth account-b",manager);
+  assert.equal((await readSessionSettings(project)).pendingAuthName,"account-b");
+});

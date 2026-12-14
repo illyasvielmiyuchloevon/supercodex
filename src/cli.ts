@@ -163,14 +163,14 @@ async function cmdRun(args: ParsedArgs): Promise<number> {
   const project = projectFromArgs(args);
   const dryRun = booleanFlag(args, "dry-run");
   const clarification = stringFlag(args, "clarify", "").trim();
-  const goal = clarification ? "/clarify " + clarification : stringFlag(args, "goal", "");
+  const goal = stringFlag(args, "goal", "").trim();
+  const initialPrompt = clarification ? "/clarify " + clarification : goal ? "/goal " + goal : "";
   const config: NativeSessionConfig = {
     project,
-    initialPrompt: goal,
+    initialPrompt,
     dryRun,
     appServerOptions: appServerOptionsFromArgs(args),
     authManager: authManagerFromArgs(args),
-    goalMode: !clarification && Boolean(goal.trim()),
     runId: sanitizeRunId(stringFlag(args, "run-id", "default")),
     sessionConsole: !booleanFlag(args, "quiet-supercodex"),
   };

@@ -11,6 +11,23 @@ const stateFile = "state.json";
 const configFile = "config.toml";
 const authFile = "auth.json";
 
+interface SavedAccountState {
+  accounts: string[];
+  active: string | null;
+  usageLimited: JsonObject;
+}
+
+function normalizeAccountState(value: unknown): SavedAccountState {
+  const state = isPlainObject(value) ? value : {};
+  const accounts = [...new Set(Array.isArray(state.accounts) ? state.accounts.filter((item): item is string => typeof item === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(item)) : [])];
+  const usageLimited = isPlainObject(state.usageLimited) ? state.usageLimited : {};
+  return {
+    accounts,
+    active: typeof state.active === "string" && accounts.includes(state.active) ? state.active : null,
+    usageLimited: Object.fromEntries(accounts.filter(name => Object.hasOwn(usageLimited, name)).map(name => [name, usageLimited[name]])),
+  };
+}
+
 export interface EffectiveCodexConfig {
   model: string | null;
   reasoningEffort: string | null;
@@ -53,44 +70,40 @@ export class CodexAuthManager {
     return join(this.codexHome, configFile);
   }
 
-  async loadState(): Promise<JsonObject> {
-    const state = await readJson<JsonObject>(this.statePath, { accounts: [], active: null, usageLimited: {} });
-    if (!Array.isArray(state.accounts)) {
-      state.accounts = [];
-    }
-    if (typeof state.usageLimited !== "object" || state.usageLimited === null || Array.isArray(state.usageLimited)) {
-      state.usageLimited = {};
-    }
-    return state;
+  async loadState(): Promise<SavedAccountState> {
+    return normalizeAccountState(await readJson<unknown>(this.statePath, {}));
   }
 
-  async saveState(state: JsonObject): Promise<void> {
-    await writeJsonAtomic(this.statePath, state);
+  async saveState(state: SavedAccountState): Promise<void> {
+    await writeJsonAtomic(this.statePath, normalizeAccountState(state));
   }
 
-  async listAccounts(): Promise<string[]> {
-    const state = await this.loadState();
+  private async availableRegisteredAccounts(state: SavedAccountState): Promise<string[]> {
     const result: string[] = [];
-    for (const item of state.accounts as unknown[]) {
-      if (typeof item === "string" && (await pathExists(this.accountAuthPath(item)))) {
-        result.push(item);
-      }
+    for (const account of state.accounts) {
+      if (await pathExists(this.accountAuthPath(account))) result.push(account);
     }
     return result;
   }
 
+  async listAccounts(): Promise<string[]> {
+    return this.availableRegisteredAccounts(await this.loadState());
+  }
+
   async activeAccount(): Promise<string | null> {
     const state = await this.loadState();
-    const accounts = await this.listAccounts();
-    return typeof state.active === "string" && accounts.includes(state.active) ? state.active : accounts[0] ?? null;
+    const accounts = await this.availableRegisteredAccounts(state);
+    return state.active && accounts.includes(state.active) ? state.active : accounts[0] ?? null;
   }
 
   async routingActiveAccount(): Promise<string | null> {
-    const active = await this.activeAccount();
+    const state = await this.loadState();
+    const accounts = await this.availableRegisteredAccounts(state);
+    const active = state.active && accounts.includes(state.active) ? state.active : accounts[0];
     if (!active) return null;
     const current = await readFile(this.codexAuthPath()).catch(()=>null);
     if (!current) return null;
-    for (const account of [active,...(await this.listAccounts()).filter(name=>name!==active)]) {
+    for (const account of [active,...accounts.filter(name=>name!==active)]) {
       const saved=await readFile(this.accountAuthPath(account)).catch(()=>null);
       if(saved&&credentialIdentity(saved)===credentialIdentity(current))return account;
     }
@@ -106,7 +119,7 @@ export class CodexAuthManager {
     await mkdir(target, { recursive: true });
     await copyFile(this.codexAuthPath(), join(target, authFile));
     const state = await this.loadState();
-    const accounts = (state.accounts as unknown[]).filter((item): item is string => typeof item === "string");
+    const accounts = state.accounts;
     if (!accounts.includes(account)) {
       accounts.push(account);
     }
@@ -132,9 +145,9 @@ export class CodexAuthManager {
 
   async markUsageLimited(account: string, resetAt?: number | null): Promise<void> {
     const state = await this.loadState();
-    const limits = isPlainObject(state.usageLimited) ? state.usageLimited : {};
+    const limits = state.usageLimited;
     const identity=credentialIdentity(await readFile(this.accountAuthPath(account)));
-    for(const alias of await this.listAccounts()){
+    for(const alias of await this.availableRegisteredAccounts(state)){
       const saved=await readFile(this.accountAuthPath(alias)).catch(()=>null);
       if(saved&&credentialIdentity(saved)===identity) limits[alias]={observedAt:Date.now(),resetAt:typeof resetAt==="number"?resetAt:null};
     }
@@ -144,10 +157,10 @@ export class CodexAuthManager {
 
   async eligibleAccounts(): Promise<string[]> {
     const state = await this.loadState();
-    const limits = isPlainObject(state.usageLimited) ? state.usageLimited : {};
+    const limits = state.usageLimited;
     const identities=new Set<string>();
     const eligible:string[]=[];
-    for(const account of await this.listAccounts()){
+    for(const account of await this.availableRegisteredAccounts(state)){
       const data=await readFile(this.accountAuthPath(account)).catch(()=>null);
       if(!data||!accountAvailable(limits[account]))continue;
       const identity=credentialIdentity(data);

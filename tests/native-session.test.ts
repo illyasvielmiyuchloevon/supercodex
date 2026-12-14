@@ -20,7 +20,7 @@ function recorder(response:CodexRunResult) {
 test("new goal dispatches once with no generated project governance documents",async()=>{
   const root=await project();
   const {calls,runner}=recorder(result("thr",{goalStatus:"complete"}));
-  assert.equal(await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"Build all",goalMode:true},runner).run(),0);
+  assert.equal(await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"/goal Build all"},runner).run(),0);
   assert.equal(calls.length,1);
   assert.equal(calls[0]?.prompt,"/goal Build all");
   assert.equal(calls[0]?.resume,false);
@@ -171,4 +171,30 @@ test("session completion preserves metadata only for the same native thread", as
   const replaced = JSON.parse(await readFile(file, "utf8"));
   assert.equal(replaced.thread_id, "new");
   for (const key of ["title","preview","nativeSessionPath","goal_objective"]) assert.equal(replaced[key], undefined);
+});
+
+
+test("goal selection uses the submitted native command rather than a separate mode flag", async () => {
+  const root=await project();
+  await saveSessionRecord(root,{thread_id:"existing",goal_objective:"Build all"});
+  const same=recorder(result("existing"));
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"/goal Build all"},same.runner).run();
+  assert.equal(same.calls[0]?.threadId,"existing");
+  assert.equal(same.calls[0]?.prompt,"/goal Build all");
+  const next=recorder(result("fresh"));
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"/goal New goal"},next.runner).run();
+  assert.equal(next.calls[0]?.threadId,null);
+  assert.equal(next.calls[0]?.prompt,"/goal New goal");
+});
+
+test("queued input cannot inherit a stale explicit goal-mode flag", async () => {
+  const root=await project();
+  await saveSessionRecord(root,{thread_id:"existing",goal_objective:"Original"});
+  await requestSteer(root,"Explain the current work");
+  const {calls,runner}=recorder(result("existing"));
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"/goal Unsubmitted"},runner).run();
+  assert.equal(calls[0]?.threadId,"existing");
+  assert.equal(calls[0]?.prompt,"Explain the current work");
+  const saved=JSON.parse(await readFile(join(root,".supercodex","runtime","session.json"),"utf8"));
+  assert.equal(saved.goal_objective,"Original");
 });

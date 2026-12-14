@@ -62,10 +62,18 @@ export async function saveRuntimeRecord(project: string, data: JsonObject, runId
   await writeJsonAtomic(runtimeRecordPath(project, runId), { ...runtimeRecord(data), updatedAt: nowIso() });
 }
 
+export function isActiveRuntimeStatus(value: unknown): boolean {
+  return value === "starting" || value === "thread-started" || value === "running";
+}
+
+export function isLiveRuntimeStatus(value: unknown): boolean {
+  return isActiveRuntimeStatus(value) || value === "connected";
+}
+
 function recoverSession(session: JsonObject, runtime: JsonObject): JsonObject {
   const runtimeThread = firstRuntimeString(runtime.thread_id);
   const runtimeStatus = firstRuntimeString(runtime.status);
-  if (!runtimeThread || !runtimeStatus || !["starting", "thread-started", "running", "connected"].includes(runtimeStatus)) return session;
+  if (!runtimeThread || !isLiveRuntimeStatus(runtimeStatus)) return session;
   // A new native thread must not inherit the old thread's title, history path,
   // goal or diagnostics. Runtime details stay in the separate runtime record.
   const metadata = session.thread_id === runtimeThread ? session : {};

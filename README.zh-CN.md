@@ -99,7 +99,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 本地 `.supercodex/runtime` 仅保存原生线程标识 `thread_id`、目标状态、用户控制请求和交互信息，以及日志。历史记录中的 `session_id` 在存储边界转换，新记录只保存 `thread_id`。会话元数据与实时运行诊断只保留前端使用的字段。Goal、Plan、子代理状态绑定原生 thread；无归属标识的旧投影不再使用，等待 Codex 提供当前状态。无作用域标识的旧模型列表缓存也不再使用。会话偏好直接保存，旧的设置和账号切换控制队列不再执行。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
 
-`supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
+`supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。 Goal 请求与 OpenTUI 共用原生命令入口；本地记录只用于识别线程，不判断目标是否完成。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
 升级注意：SuperCodex 不生成或注入 AGENTS.md。仓库根目录的 AGENTS.md 是本仓库贡献者说明，不是旧版工作流模板。旧工程内如果还存在之前版本写入的 AGENTS.md，请检查是否包含里程碑、外部监督或交付循环规则；Codex CLI 自身可能仍会读取它。请仅清理已确认废弃的规则，保留项目自身约定。升级不会自动删除项目文档或会话历史；旧调度字段在读写运行记录时被排除。
 
