@@ -1,5 +1,4 @@
-import { open } from "node:fs/promises";
-import { StringDecoder } from "node:string_decoder";
+import { LogTail } from "./log-tail.js";
 import { isBulkOutputMethod, summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
 import { TuiMessageProjection, type TuiMessage, type TuiMessagePartType, type TuiMessageRole } from "./opentui/message-projection.js";
@@ -23,19 +22,11 @@ interface TuiTranscriptSnapshot {
   sources: string[];
 }
 
-interface LogCursor {
-  offset: number;
-  dev: number;
-  ino: number;
-  decoder: StringDecoder;
-  fragment: string;
-}
-
 type TranscriptEntry = string | TuiMessage;
 
 export class TuiTranscriptSource {
   private readonly maxLines: number;
-  private readonly cursors = new Map<string, LogCursor>();
+  private readonly tail=new LogTail();
   private syncQueue: Promise<unknown> = Promise.resolve();
   private readonly sources: string[] = [];
   private readonly entries: TranscriptEntry[] = [];
@@ -66,7 +57,7 @@ export class TuiTranscriptSource {
   }
 
   reset(): void {
-    this.cursors.clear();
+    this.tail.reset();
     this.assistantEntries=new WeakSet();
     this.sources.splice(0, this.sources.length);
     this.entries.splice(0, this.entries.length);
@@ -119,7 +110,7 @@ export class TuiTranscriptSource {
     if (paths.eventLogPath) {
       changed = (await this.pollPath(paths.eventLogPath, "event")) || changed;
     }
-    if (paths.nativeSessionPath&&(!paths.eventLogPath||!this.cursors.has(paths.eventLogPath))) {
+    if (paths.nativeSessionPath&&(!paths.eventLogPath||!this.tail.has(paths.eventLogPath))) {
       changed = (await this.pollPath(paths.nativeSessionPath, "native")) || changed;
     }
     if (paths.stderrPath) {
@@ -128,51 +119,17 @@ export class TuiTranscriptSource {
     return changed;
   }
 
-  private async pollPath(path: string, kind: "event" | "native" | "stderr"): Promise<boolean> {
-    const handle = await open(path,"r").catch(error=>{
-      if((error as NodeJS.ErrnoException).code==="ENOENT")return null;
-      throw error;
-    });
-    if(!handle)return false;
-    try{
-      // Stat and read the same open file. A path may be replaced between polls.
-      const {size,dev,ino}=await handle.stat();
-      let cursor=this.cursors.get(path);
-      if(!cursor||cursor.dev!==dev||cursor.ino!==ino||size<cursor.offset){
-        cursor={offset:0,dev,ino,decoder:new StringDecoder("utf8"),fragment:""};
-        this.cursors.set(path,cursor);
-      }
-      this.addSource(path);
-      if(size<=cursor.offset)return false;
-      const buffer=Buffer.alloc(Math.min(64*1024,size-cursor.offset));
-      let changed=false;
-      while(cursor.offset<size){
-        const {bytesRead}=await handle.read(buffer,0,Math.min(buffer.length,size-cursor.offset),cursor.offset);
-        if(bytesRead===0)break;
-        // Advance by bytes actually returned, never by the earlier stat size.
-        cursor.offset+=bytesRead;
-        changed=true;
-        const text=cursor.decoder.write(buffer.subarray(0,bytesRead));
-        this.consumeLogText(path,cursor,text,kind);
-      }
-      return changed;
-    }finally{
-      await handle.close();
-    }
-  }
-
-  private consumeLogText(path:string,cursor:LogCursor,text:string,kind:"event"|"native"|"stderr"):void{
-    const lines=(cursor.fragment+text).split("\n");
-    cursor.fragment=lines.pop()??"";
-    for(const raw of lines){
-      const line=raw.endsWith("\r")?raw.slice(0,-1):raw;
+  private async pollPath(path:string,kind:"event"|"native"|"stderr"):Promise<boolean>{
+    const changed=await this.tail.poll(path,line=>{
       if(kind==="event")this.appendEventLine(line,path);
       else if(kind==="native")this.appendNativeSessionLine(path,line);
       else if(line&&!shouldSuppressCodexStderr(line)){
         this.projection.appendStderr(line);
         this.appendText(`[codex app-server] ${line}\n`,{inline:false});
       }
-    }
+    });
+    if(this.tail.has(path))this.addSource(path);
+    return changed;
   }
 
   private appendNativeSessionLine(source:string,line: string): void {
