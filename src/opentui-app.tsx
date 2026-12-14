@@ -34,10 +34,10 @@ import {
   sanitizeRunId,
 } from "./settings.js";
 import { defaultNativeSessionConfig, NativeSession } from "./native-session.js";
-import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
-import { canonicalSlashCommandName, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
+import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector, type RunSessionSummary } from "./run-sessions.js";
+import { parseSlashCommand, slashHelpText, slashCommandSuggestions, commandAvailable, type CommandContext, type SlashCommandSuggestion } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
-import { loadNativeSessionState, loadRuntimeRecord, saveSessionRecord } from "./workspace.js";
+import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
 import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth, padRightCells } from "./display-width.js";
 import type { JsonObject } from "./types.js";
@@ -982,19 +982,7 @@ export function OpenTuiRuntime(props: {
   // touching the old pending instructions or approvals.
   const bindHistoryForExecution=async()=>{
     if(tabKind()!=="history"||currentSessionTask())return;
-    const previous=runId();
-    const {session,runtime}=await loadNativeSessionState(props.project,previous);
-    const thread=firstString(session.thread_id,runtime.thread_id);
-    if(!thread)throw Error(t("Open a saved session first."));
-    const next=createFreshRunId();
-    await copySessionPreferences(props.project,previous,next);
-    await saveSessionRecord(props.project,{thread_id:thread,
-      nativeSessionPath:firstString(session.nativeSessionPath,runtime.nativeSessionPath),
-      lastEventLog:nativeHistoryLoaded?null:firstString(runtime.eventLogPath,session.lastEventLog),
-      lastStderrLog:nativeHistoryLoaded?null:firstString(runtime.stderrPath,session.lastStderrLog),
-      title:threadTitle(),
-      goal_status:session.goal_status??runtime.goal_status??null,goal_objective:session.goal_objective,
-      importedFrom:"history"},next);
+    const next=await bindSavedThread(props.project,runId(),{title:threadTitle(),nativeHistoryLoaded});
     rekeyCurrentTab(next);setTabKind("session");
     setInteractions([]);setQuestionDrafts({});shownQuestions.clear();shownRpcResults.clear();
   };
@@ -1328,6 +1316,7 @@ export function OpenTuiRuntime(props: {
   const submitCommand = async (commandLine: string) => {
     await draftReady;
     const parsed=parseSlashCommand(commandLine);
+    if(!parsed)return;
     const ctx=commandContext();
     if(parsed.command==="close"&&props.mode==="managed"){await closeTab();return;}
     if(parsed.command==="settings"){openPicker(settingsPicker(locale()));return;}
@@ -1485,6 +1474,7 @@ export async function handleOpenTuiCommand(input: {
 }): Promise<void> {
   const readSessions=()=>input.listSessions?input.listSessions():listRunSessions(input.project,input.authManager.codexHome);
   const parsed = parseSlashCommand(input.commandLine);
+  if(!parsed)return;
   const t=(source:string)=>tr(input.locale??"en",source);
   const feedback=(message:string,variant:AgentToastRecord["variant"]="success")=>input.notify?input.notify(message,variant):appendLocal(input.transcript,input.publishTranscript,message);
   const live=Boolean(input.currentSessionTask)&&Boolean(input.status.threadId)||input.mode==="attach"&&(isActiveRuntimeStatus(input.status.runtimeStatus)||input.status.runtimeStatus==="connected");
@@ -1989,11 +1979,6 @@ function startNativeSession(input: {
     });
 }
 
-function createFreshRunId(): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  return sanitizeRunId(`session-${stamp}-${randomUUID().slice(0, 8)}`);
-}
-
 function appendLocal(transcript: TuiTranscriptSource, publishTranscript: () => void, message: string): void {
   transcript.appendLocal(message);
   publishTranscript();
@@ -2002,15 +1987,6 @@ function appendLocal(transcript: TuiTranscriptSource, publishTranscript: () => v
 function appendUser(transcript: TuiTranscriptSource, publishTranscript: () => void, message: string): void {
   transcript.appendUser(message);
   publishTranscript();
-}
-
-function parseSlashCommand(line: string): { command: string; arg: string } {
-  const trimmed = line.slice(1).trim();
-  const space = trimmed.search(/\s/);
-  if (space < 0) {
-    return { command: canonicalSlashCommandName(trimmed), arg: "" };
-  }
-  return { command: canonicalSlashCommandName(trimmed.slice(0, space)), arg: trimmed.slice(space).trim() };
 }
 
 function shouldApplyAuthImmediately(currentSessionTask: Promise<number> | null, status: JsonObject): boolean {

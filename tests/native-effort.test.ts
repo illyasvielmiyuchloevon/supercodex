@@ -8,3 +8,9 @@ test("native reasoning effort supports persistent and new model-dependent IDs",(
   assert.deepEqual(enabled,{reasoningEffort:"persistent",nonPersistentEffort:"high"});
   assert.deepEqual(persistentEffortPatch(enabled,false),{reasoningEffort:"high",nonPersistentEffort:null});
 });
+
+
+test("leaving persistent mode without a saved effort inherits the native default", () => {
+  assert.deepEqual(persistentEffortPatch({reasoningEffort:"persistent"},false),{reasoningEffort:null,nonPersistentEffort:null});
+  assert.deepEqual(persistentEffortPatch({reasoningEffort:"persistent",nonPersistentEffort:null},false),{reasoningEffort:null,nonPersistentEffort:null});
+});

@@ -147,11 +147,13 @@ export class NativeSession {
         if (this.config.sessionConsole) console.log("[supercodex] account route: " + from + " -> " + to);
       });
     } finally { await release?.(); }
+    const resultThread = result.threadId ?? threadId ?? null;
+    const sameThread = Boolean(resultThread && resultThread === saved.thread_id);
     await saveSessionRecord(project, {
-      thread_id: result.threadId ?? threadId ?? null,
-      nativeSessionPath: result.threadId===threadId?saved.nativeSessionPath:undefined,
+      thread_id: resultThread,
+      ...(sameThread ? { nativeSessionPath: saved.nativeSessionPath, title: saved.title, preview: saved.preview } : {}),
       turn_id: result.turnId ?? null,
-      goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : saved.goal_objective,
+      goal_objective: this.config.goalMode && initialPrompt ? initialPrompt : sameThread ? saved.goal_objective : undefined,
       goal_status: result.goalStatus ?? null,
       lastClassification: result.classification,
       lastEventLog: result.eventLogPath,

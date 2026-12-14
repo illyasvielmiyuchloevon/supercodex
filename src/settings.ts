@@ -88,7 +88,7 @@ export function persistentEffortPatch(current: SessionSettings, enabled: boolean
     reasoningEffort: "persistent",
     nonPersistentEffort: effort === "persistent" ? current.nonPersistentEffort ?? null : effort,
   };
-  return { reasoningEffort: effort === "persistent" ? current.nonPersistentEffort ?? "medium" : effort, nonPersistentEffort: null };
+  return { reasoningEffort: effort === "persistent" ? current.nonPersistentEffort ?? null : effort, nonPersistentEffort: null };
 }
 
 export function parseSandboxMode(value: string): CodexSandboxMode {

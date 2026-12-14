@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { open, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { defaultCodexHome } from "./auth.js";
 import { pathExists, readJson } from "./fs-utils.js";
-import { defaultRunId, sanitizeRunId, supercodexDataRoot } from "./settings.js";
+import { copySessionPreferences, defaultRunId, sanitizeRunId, supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 import { loadNativeSessionState, saveSessionRecord, sessionRecordPath, runtimeRecordPath } from "./workspace.js";
 
@@ -114,6 +115,33 @@ export async function prepareRunSessionForResume(projectInput: string, session: 
     root,
     hasSession: true,
   };
+}
+
+export function createFreshRunId(): string {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return sanitizeRunId(`session-${stamp}-${randomUUID().slice(0, 8)}`);
+}
+
+/** Continue the same Codex thread through a fresh local control channel.
+ * Do not copy runtime state, pending controls, approvals or account switches. */
+export async function bindSavedThread(project: string, fromRunId: string, options: { title?: string | null; nativeHistoryLoaded?: boolean } = {}): Promise<string> {
+  const snapshot = await loadNativeSessionState(project, fromRunId);
+  const { session, runtime } = snapshot;
+  const thread = firstString(session.thread_id, runtime.thread_id);
+  if (!thread) throw Error("Open a saved session first.");
+  const next = createFreshRunId();
+  await copySessionPreferences(project, fromRunId, next);
+  await saveSessionRecord(project, {
+    thread_id: thread,
+    nativeSessionPath: firstString(session.nativeSessionPath, runtime.nativeSessionPath),
+    lastEventLog: options.nativeHistoryLoaded ? null : firstString(runtime.eventLogPath, session.lastEventLog),
+    lastStderrLog: options.nativeHistoryLoaded ? null : firstString(runtime.stderrPath, session.lastStderrLog),
+    title: firstString(options.title, session.title, session.name),
+    preview: session.preview,
+    goal_status: snapshot.goalStatus,
+    goal_objective: session.goal_objective,
+  }, next);
+  return next;
 }
 
 export async function runSessionsPayload(project: string,codexHome=defaultCodexHome()): Promise<RunSessionsPayload> {

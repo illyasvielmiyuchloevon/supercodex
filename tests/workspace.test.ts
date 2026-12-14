@@ -133,3 +133,21 @@ test("status and doctor do not initialize or modify a project", async () => {
     await assert.rejects(access(join(root, "auth")), { code: "ENOENT" });
   }
 });
+
+
+test("runtime recovery keeps different native threads' metadata separate", async () => {
+  const root = await mkdtemp(join(tmpdir(), "supercodex-thread-recovery-"));
+  await saveSessionRecord(root, { thread_id: "old", title: "Old title", nativeSessionPath: "old-history", goal_objective: "old goal", goal_status: "complete", lastEventLog: "old-events" });
+  await saveRuntimeRecord(root, { thread_id: "new", turn_id: "new-turn", status: "running", eventLogPath: "new-events", goal_status: "active" });
+  const snapshot = await loadNativeSessionState(root);
+  assert.equal(snapshot.session.thread_id, "new");
+  assert.equal(snapshot.session.turn_id, "new-turn");
+  assert.equal(snapshot.goalStatus, "active");
+  for (const field of ["title", "nativeSessionPath", "goal_objective", "lastEventLog", "eventLogPath", "status"]) assert.equal(snapshot.session[field], undefined);
+  assert.equal(snapshot.runtime.eventLogPath, "new-events");
+  await saveSessionRecord(root, { thread_id: "new", title: "New title", goal_objective: "new goal" });
+  const same = await loadNativeSessionState(root);
+  assert.equal(same.session.title, "New title");
+  assert.equal(same.session.goal_objective, "new goal");
+  assert.equal(same.session.eventLogPath, undefined);
+});

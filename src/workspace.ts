@@ -37,7 +37,8 @@ export async function loadNativeSessionState(projectInput: string, runId?: strin
     loadRuntimeRecord(project, runId),
   ]);
   const session = recoverSession(saved, runtime);
-  return { session, runtime, goalStatus: runtime.goal_status ?? session.goal_status ?? null,
+  const sameThread = !runtime.thread_id || runtime.thread_id === session.thread_id;
+  return { session, runtime, goalStatus: (sameThread ? runtime.goal_status : undefined) ?? session.goal_status ?? null,
     status: runtime.status ?? "idle" };
 }
 
@@ -65,11 +66,14 @@ function recoverSession(session: JsonObject, runtime: JsonObject): JsonObject {
   const runtimeThread = firstRuntimeString(runtime.thread_id);
   const runtimeStatus = firstRuntimeString(runtime.status);
   if (!runtimeThread || !runtimeStatus || !["starting", "thread-started", "running", "connected"].includes(runtimeStatus)) return session;
+  // A new native thread must not inherit the old thread's title, history path,
+  // goal or diagnostics. Runtime details stay in the separate runtime record.
+  const metadata = session.thread_id === runtimeThread ? session : {};
   return {
-    ...session,
-    ...runtime,
+    ...metadata,
     thread_id: runtimeThread,
     turn_id: firstRuntimeString(runtime.turn_id),
+    ...(runtime.goal_status !== undefined ? { goal_status: runtime.goal_status } : {}),
   };
 }
 
