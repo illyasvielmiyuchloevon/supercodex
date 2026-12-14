@@ -6,6 +6,9 @@ SuperCodex is an OpenTUI/TypeScript orchestration frontend for the installed Ope
 
 ## Interface languages and command layout
 
+Command, model, reasoning, settings, saved-session and native approval selectors are docked above the composer. They never cover the composer or settings bar; their lists shrink and scroll as the draft grows or the terminal resizes.
+
+
 English, Simplified Chinese and Japanese are supported. The default follows the system locale, with English fallback. Use `/language` (or `/lang`) to select a language, or `/language zh-CN`, `/language ja`, `/language en`, `/language auto`. Changes apply immediately and the project preference is saved in `.supercodex/tui-language.json`. Before an interactive preference is saved, set `SUPERCODEX_TUI_LANGUAGE` or the TUI configuration's `language` field.
 
 Type `/` or `/help` for the command list. Wide terminals use aligned command/description columns; narrow terminals use stacked rows. The selected command shows its argument syntax (very narrow terminals may wrap or truncate it). Codex messages, command names, model IDs, paths, server errors and user content are not translated.

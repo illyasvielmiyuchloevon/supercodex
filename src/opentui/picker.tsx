@@ -73,7 +73,7 @@ export function PickerPanel(props: {
     }
   });
 
-  const prefixWidth=()=>props.picker.commandColumns||props.picker.searchable?2:Math.max(4,String(props.picker.options.length).length+4);
+  const prefixWidth=()=>props.picker.commandColumns||props.picker.searchable?2:Math.max(6,String(props.picker.options.length).length+4);
   const labelWidth=()=>pickerLabelWidth(props.picker.options,Math.max(1,layout().rowWidth-prefixWidth()));
   const descriptionWidth=()=>Math.max(0,layout().rowWidth-prefixWidth()-labelWidth()-2);
   const description=(option:AgentPickerOption)=>[option.description,option.footer].filter(Boolean).join(" · ");
@@ -239,6 +239,7 @@ function clamp(value: number, min: number, max: number): number {
 export function pickerLabelWidth(options:readonly AgentPickerOption[],width:number):number{
   const max=options.reduce((n,o)=>Math.max(n,displayCellWidth(o.label)),0);
   if(!options.some(o=>o.description||o.footer))return Math.max(1,width);
+  if(width<32)return Math.max(1,Math.min(max,width));
   return Math.max(1,Math.min(max,Math.floor(width*0.47),Math.max(1,width-16)));
 }
 export function alignedPickerRow(option:AgentPickerOption,labelWidth:number,width:number):string {

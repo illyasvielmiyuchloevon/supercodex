@@ -6,10 +6,11 @@ import { tr } from "../src/tui-i18n";
 import { displayCellWidth as localeCells } from "../src/display-width";
 import { describe, expect, test } from "bun:test";
 import type { AgentToastRecord } from "../src/opentui/toast";
-import { autocompleteOverlayLayout, formatSuggestionRow } from "../src/opentui/autocomplete";
+import { formatSuggestionRow } from "../src/opentui/autocomplete";
 import { messagePartDisplayLines } from "../src/opentui/message-list";
 import { wrapTranscriptLineForDisplay, transcriptRole, transcriptBlockGap } from "../src/opentui/session-view";
-import { pickerOverlayLayout } from "../src/opentui/picker";
+import { pickerPanelLayout,workspaceInputLayout } from "../src/opentui/input-layout";
+import { smokeDockedSelectors } from "../src/opentui-app";
 import { fitFooterItems, compactSessionFields } from "../src/opentui/footer";
 import { hasNativeSidebarContent } from "../src/opentui/status-sidebar";
 import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, smokeRenderOpenTuiWorkbench, smokeRenderOpenTuiStudio, smokeOperateActivityInspector } from "../src/opentui-app";
@@ -155,19 +156,11 @@ describe("OpenTUI frontend", () => {
     expect(transcriptBlockGap("", "[operator] next")).toBe(0);
   });
 
-  test("fits picker chrome, footer and options inside an anchored small viewport", () => {
-    const layout = pickerOverlayLayout({
-      anchor: {x: 3, y: 8, width: 55},
-      parent: {x: 1, y: 7, width: 58},
-      terminal: {width: 60, height: 18},
-      itemCount: 20,
-      placement: "anchor",
-      chromeRows: 5,
-    });
-    expect(layout.top + 7).toBeGreaterThanOrEqual(0);
-    expect(layout.top + 7 + layout.height + 5).toBeLessThanOrEqual(8);
-    expect(layout.left + 1 + layout.width).toBeLessThanOrEqual(60);
-    expect(layout.rowWidth + 5).toBeLessThanOrEqual(layout.width);
+  test("fits picker chrome and scroll rows into a reserved region",()=>{
+    const layout=pickerPanelLayout({width:56,availableRows:8,itemCount:20,subtitle:true,searchable:true,preview:true});
+    expect(layout.totalRows).toBeLessThanOrEqual(8);
+    expect(layout.optionRows).toBeGreaterThanOrEqual(1);
+    expect(layout.rowWidth).toBeLessThan(layout.width);
   });
 
   test("renders with the real OpenTUI Solid renderer", async () => {
@@ -188,16 +181,12 @@ describe("OpenTUI frontend", () => {
     expect(frame).toContain("accept");
   });
 
-  test("keeps slash command palette inside the viewport and above the prompt", () => {
-    const layout = autocompleteOverlayLayout({
-      anchor: { x: 52, y: 22, width: 50 },
-      parent: { x: 0, y: 21, width: 60 },
-      terminal: { width: 60, height: 24 },
-      suggestionCount: 16,
-    });
-    expect(layout.left).toBeLessThanOrEqual(60 - layout.width - 1);
-    expect(layout.top).toBeLessThan(0);
-    expect(layout.height).toBeLessThanOrEqual(10);
+  test("keeps slash command syntax and options inside the docked region",()=>{
+    const input=workspaceInputLayout({width:60,height:24,headerRows:1,footerRows:1,text:"/",pickerOpen:true,interactionPending:false});
+    const layout=pickerPanelLayout({width:input.composerWidth,availableRows:input.pickerRows,itemCount:20,hasDetails:true,commandColumns:true});
+    expect(layout.totalRows+input.composerRows+input.gap+2).toBeLessThanOrEqual(24);
+    expect(layout.syntaxRows).toBeGreaterThan(0);
+    expect(layout.optionRows).toBeGreaterThan(0);
 
     const row = formatSuggestionRow({
       usage: "/reasoning <minimal|low|medium|high|xhigh>",
@@ -536,3 +525,13 @@ test("tab bar keeps active tab visible within CJK terminal cell widths",()=>{
     expect(visible.reduce((n,row)=>n+localeCells(row.text)+2,0)+Math.max(0,visible.length-1)+(hidden?localeCells("+"+hidden)+1:0)).toBeLessThanOrEqual(width);
   }
 });
+
+
+test("all selectors dock above the composer across real resize, long drafts and three locales",async()=>{
+  const result=await smokeDockedSelectors();
+  expect(result.frames).toBeGreaterThanOrEqual(180);
+  expect(result.scroll).toContain("Dock Model 24");
+  expect(result.scroll).toContain("draft-marker");
+  console.log("DOCKED_SELECTOR_FRAME_BEGIN\n"+result.sample+"\nDOCKED_SELECTOR_FRAME_END");
+  console.log("COMPACT_SELECTOR_FRAME_BEGIN\n"+result.compact+"\nCOMPACT_SELECTOR_FRAME_END");
+},60000);

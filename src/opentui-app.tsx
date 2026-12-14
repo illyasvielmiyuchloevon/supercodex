@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson } from "./fs-utils.js";
-import { createCliRenderer, type CliRendererConfig, type KeyEvent, type TextareaRenderable } from "@opentui/core";
+import { createCliRenderer, type CliRendererConfig, type KeyEvent, type Renderable, type TextareaRenderable } from "@opentui/core";
 import { render, testRender, useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
@@ -264,7 +264,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
         </box>
         {(props.sessionTabs?.length??0)>1&&<SessionTabs tabs={props.sessionTabs!} currentId={props.runId} theme={theme()} onSelect={id=>props.onSwitchTab?.(id)}/>}
         <box id="workspace-transcript-area" flexDirection="row" flexGrow={1} minHeight={0} overflow="hidden">
-          <box flexGrow={1} paddingLeft={2} paddingRight={2} paddingBottom={1}>
+          <box flexGrow={1} minHeight={0} paddingLeft={2} paddingRight={2} paddingBottom={1}>
             {props.home&&!props.transcript.length&&!props.messages?.length ? <box flexGrow={1} justifyContent="center" alignItems="center">
               <text fg={theme().text}><b>{t("New session")}</b></text>
               <box height={1}/>
@@ -330,7 +330,7 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
         <SessionFooter status={props.status} theme={theme()} onHelp={toggleHelp} onCommand={currentInteraction()?undefined:props.onSettingCommand} />
         {inspectorOpen()&&!currentInteraction()&&!dialogs().length&&!activePicker() && <ActivityInspector messages={props.messages??[]} width={dimensions().width} height={dimensions().height} theme={theme()} onClose={()=>setInspectorOpen(false)} ref={handle=>inspectorHandle=handle}/>}
       </OpenTuiErrorBoundary>
-      <ToastStack toasts={props.toasts ?? []} theme={theme()} />
+      <ToastStack toasts={keyboardPicker()||paletteOpen()?[]:props.toasts??[]} theme={theme()} />
       <DialogHost
         dialogs={dialogs()}
         theme={theme()}
@@ -718,6 +718,106 @@ export async function smokeLocalizedSwitch():Promise<{zh:string;ja:string;choice
     setup.mockInput.pressEnter();
     await new Promise(resolve=>setTimeout(resolve,0));
     return {zh,ja,choice:chosen};
+  }finally{setup.renderer.destroy();}
+}
+
+/**
+ * Validate real renderable bounds, not only a guessed popup position.
+ * The same mounted workbench is resized with menus open and a multiline draft.
+ */
+export async function smokeDockedSelectors():Promise<{frames:number;sample:string;compact:string;scroll:string}>{
+  let prompt:TextareaRenderable|undefined;
+  let setMenu!:(menu:AgentPickerRecord|null)=>void;
+  let setRequests!:(requests:InteractionRecord[])=>void;
+  let setLocale!:(locale:TuiLocale)=>void;
+  let chosen="";
+  const models:NativeModel[]=Array.from({length:24},(_,i)=>({
+    id:"dock-model-"+i,model:"dock-model-"+i,displayName:"Dock Model "+(i+1),
+    description:"Model description 日本語 中文",isDefault:i===0,
+    defaultReasoningEffort:"medium",efforts:[{id:"medium",description:"Balanced"},{id:"high",description:"High"}]
+  }));
+  const modelRecord=modelPicker("dock-model-0",{...emptyCatalog(),models,source:"native"});
+  const menus=[
+    modelRecord,
+    reasoningEffortPicker("medium",models[0],{...emptyCatalog(),models,source:"native"}),
+    permissionsPresetPicker({}),sandboxModePicker("read-only"),approvalPolicyPicker("on-request"),
+    settingsPicker("en"),languagePicker("en"),stopConfirmationPicker(),
+    resumeSessionsPicker([fakeRunSession("dock-history","history-thread","success","2026-12-14T00:00:00Z")],"dock-history"),
+    commandHelpPicker("en")
+  ];
+  const approval:InteractionRecord={id:"dock-request",requestId:8,method:"item/commandExecution/requestApproval",status:"pending",title:"Command Approval",summary:"git status",choices:[{id:"accept",label:"accept",response:{decision:"accept"}},{id:"decline",label:"decline",response:{decision:"decline"}}],params:{},createdAt:"2026-12-14T00:00:00Z",respondedAt:null,handledAt:null};
+  const Fixture=()=>{
+    const [menu,updateMenu]=createSignal<AgentPickerRecord|null>(null);
+    const [requests,updateRequests]=createSignal<InteractionRecord[]>([]);
+    const [locale,updateLocale]=createSignal<TuiLocale>("en");
+    setMenu=updateMenu;setRequests=updateRequests;setLocale=updateLocale;
+    return <AgentSupervisorOpenTuiView project="C:/work/selector-layout" runId="dock" mode="managed"
+      transcript={Array.from({length:60},(_,i)=>"Conversation line "+i)}
+      status={{runtimeStatus:"connected",settings:{model:"dock-model",reasoningEffort:"high"},nativeGoal:{objective:"Native goal",status:"active"}}}
+      sessionTabs={[{id:"dock",label:"Current",threadId:null,state:"connected",pending:0},{id:"other",label:"Other",threadId:null,state:"idle",pending:0}]}
+      tuiConfig={{locale:locale(),language:locale(),theme:"studio"}} interactions={requests()} picker={menu()}
+      promptInputReady={input=>prompt=input} onPickerChoice={id=>{chosen=id;}}/>;
+  };
+  const setup=await testRender(()=><Fixture/>,{width:130,height:20});
+  const find=(node:Renderable,id:string):Renderable|undefined=>{
+    if(node.id===id)return node;
+    for(const child of node.getChildren()){
+      const result=find(child,id);if(result)return result;
+    }
+    return undefined;
+  };
+  let frames=0,sample="",compact="",scroll="";
+  const render=async()=>{await setup.renderOnce();return setup.captureCharFrame();};
+  const verify=async(width:number,height:number,label:string)=>{
+    const frame=await render();
+    const root=setup.renderer.root;
+    const panel=find(root,"workspace-picker-panel"),composer=find(root,"workspace-composer"),footer=find(root,"workspace-settings-bar");
+    const body=find(root,"workspace-transcript-area");
+    const bounds=(node:Renderable|undefined)=>node?[node.x,node.y,node.width,node.height]:null;
+    if(!panel||!composer||!footer||!body||!prompt||panel.height<1||prompt.height<1||
+      panel.y<2||panel.y+panel.height>composer.y||
+      composer.y+composer.height>footer.y||footer.y+footer.height>height||
+      body.y+body.height>panel.y||panel.x!==composer.x||panel.width!==composer.width||
+      panel.x<0||panel.x+panel.width>width||
+      prompt.y<composer.y||prompt.y+prompt.height>composer.y+composer.height){
+      throw Error("Overlapping docked layout "+label+" "+width+"x"+height+" "+JSON.stringify({panel:bounds(panel),composer:bounds(composer),footer:bounds(footer),body:bounds(body),prompt:bounds(prompt)})+"\n"+frame);
+    }
+    if(frame.split(/\r?\n/).length>height+1)throw Error("Frame exceeds terminal height");
+    frames++;return frame;
+  };
+  try{
+    await render();await new Promise(r=>setTimeout(r,20));
+    if(!prompt)throw Error("Missing workspace composer");
+    // Reproduce the reported short, wide window, then resize the same open menu.
+    for(const size of [{width:130,height:20},{width:48,height:12},{width:96,height:30},{width:42,height:9},{width:144,height:42}]){
+      setup.resize(size.width,size.height);
+      await render();
+      for(const locale of ["en","zh-CN","ja"] as const){
+        setLocale(locale);
+        setRequests([]);
+        for(const menu of menus){
+          setMenu(menu);
+          prompt.setText("draft-marker\nsecond line\nthird line\nfourth line\nfifth line\nsixth line\nseventh line\neighth line");
+          prompt.gotoBufferEnd();
+          const frame=await verify(size.width,size.height,locale+" "+menu.id);
+          if(menu.id==="codex-model"&&locale==="zh-CN"&&size.height===20)sample=frame;
+          if(menu.id==="codex-model"&&locale==="en"&&size.height===9)compact=frame;
+        }
+        setMenu(null);prompt.setText("/");prompt.gotoBufferEnd();
+        await verify(size.width,size.height,locale+" autocomplete");
+        setRequests([approval]);prompt.setText("approval draft");
+        await verify(size.width,size.height,locale+" native approval");
+        setRequests([]);
+      }
+    }
+    setup.resize(130,20);setLocale("en");setRequests([]);setMenu(modelRecord);prompt.setText("draft-marker");
+    await render();setup.mockInput.pressKey("END");await render();scroll=await verify(130,20,"scroll to last model");
+    if(!scroll.includes("Dock Model 24")||!scroll.includes("draft-marker"))throw Error("Last option or draft not visible\n"+scroll);
+    setup.mockInput.pressEnter();await render();
+    if(chosen!=="dock-model-23")throw Error("Wrong selected model: "+chosen);
+    setMenu(null);await render();
+    if(!prompt.plainText.includes("draft-marker"))throw Error("Closing the menu changed the draft");
+    return {frames,sample,compact,scroll};
   }finally{setup.renderer.destroy();}
 }
 
@@ -2949,11 +3049,11 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
 
 function settingsPicker(locale:TuiLocale):AgentPickerRecord{
   const commands=["model","reasoning","persistent","auth","route","permissions","sandbox","approval","language"];
-  return {id:"workspace-settings",title:"Settings",currentId:null,options:commands.map(id=>({id,label:tr(locale,({model:"Model",reasoning:"Reasoning",persistent:"Persistent",auth:"Account",route:"Account routing",permissions:"Permissions",sandbox:"Sandbox",approval:"Approval",language:"Language"} as Record<string,string>)[id]??id),description:"/"+id})),minWidth:60};
+  return {id:"workspace-settings",title:"Settings",currentId:null,options:commands.map(id=>({id,label:tr(locale,({model:"Model",reasoning:"Reasoning",persistent:"Persistent",auth:"Account",route:"Account routing",permissions:"Permissions",sandbox:"Sandbox",approval:"Approval",language:"Language"} as Record<string,string>)[id]??id),description:"/"+id}))};
 }
 function toggleSettingPicker(id:string,on:boolean):AgentPickerRecord{
   return {id,title:id==="persistent-mode"?"Persistent":"Account routing",currentId:on?"on":"off",
-    options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}],minWidth:48};
+    options:[{id:"on",label:"on",description:"Enabled"},{id:"off",label:"off",description:"Disabled"}]};
 }
 function catalogSubtitle(view:CatalogView,effort=false):string{
   if(view.refreshing&&!view.models.length)return "Loading native model catalog…";
@@ -2965,18 +3065,18 @@ function modelPicker(current:string|null,view:CatalogView,canRefresh=true):Agent
   if(canRefresh&&view.failed)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Retry model list"});
   const selected=findNativeModel(view.models,current);
   return {id:"codex-model",title:"Slash commands > /model",subtitle:catalogSubtitle(view),
-    currentId:selected?.model??null,options,emptyMessage:view.refreshing?"Loading native model catalog…":"No models returned",footerText:"Up/Down select | Enter apply | Esc close",minWidth:66};
+    currentId:selected?.model??null,options,emptyMessage:view.refreshing?"Loading native model catalog…":"No models returned",footerText:"Up/Down select | Enter apply | Esc close"};
 }
 function reasoningEffortPicker(current:string|null,model:NativeModel|undefined,view:CatalogView,canRefresh=true):AgentPickerRecord {
   const options=(model?.efforts??[]).map(e=>({id:e.id,label:e.id,description:e.description||"Native effort"}));
   if(canRefresh&&view.failed)options.push({id:"__refresh_catalog__",label:"Refresh catalog",description:"Retry model list"});
   return {id:"reasoning-effort",title:"Slash commands > /reasoning",subtitle:catalogSubtitle(view,true),
-    currentId:preferredEffort(model,current),options,emptyMessage:view.refreshing?"Loading native model catalog…":!model?"Select a model first":"No thinking depths returned",footerText:"Up/Down select | Enter apply | Esc close",minWidth:66};
+    currentId:preferredEffort(model,current),options,emptyMessage:view.refreshing?"Loading native model catalog…":!model?"Select a model first":"No thinking depths returned",footerText:"Up/Down select | Enter apply | Esc close"};
 }
 function agentTeamPicker(agents:NativeAgentInfo[]):AgentPickerRecord {
   return {id:"native-agents",title:"Codex Agents",subtitle:"Live native child threads · select to inspect",
     options:agents.map(a=>({id:a.id,label:a.name+" · "+a.status,description:[a.role,a.model,a.effort,a.id].filter(Boolean).join(" · ")})),
-    emptyMessage:"No native subagent events have been observed for this thread.",footerText:"Up/Down · Enter inspect · Esc close",minWidth:60};
+    emptyMessage:"No native subagent events have been observed for this thread.",footerText:"Up/Down · Enter inspect · Esc close"};
 }
 
 function authAccountPicker(accounts: string[], active: string | null): AgentPickerRecord {
@@ -3282,6 +3382,8 @@ function isDirectEntry(): boolean {
 if (isDirectEntry() && process.argv.includes("--smoke")) {
   // Exercise the same compiled frontend entry and preload as the installed CLI.
   // The fixtures use testRender only; no App Server, auth or model is started.
+  const docked=await smokeDockedSelectors();
+  if(docked.frames<100)throw Error("Docked selector coverage incomplete");
   const frame = await smokeRenderOpenTuiStudio(144);
   if (!frame.includes("SuperCodex") || !frame.includes("Native result") || !frame.includes("F1 Help") || !frame.includes("View diff")) {
     throw new Error("OpenTUI startup smoke render failed");
@@ -3312,7 +3414,7 @@ if (isDirectEntry() && process.argv.includes("--smoke")) {
   if(!parallel.draft.includes("unsent alpha draft")||parallel.methods.filter(m=>m.response).length!==2)throw Error("OpenTUI compiled parallel workspace regression");
   const workspace=await smokeOperateNativeWorkspace();
   if(workspace.launches!==1||workspace.oldPending!==1||workspace.continuedThread!=="saved-native-thread"||workspace.newPending.join("")!=="Continue explicitly")throw new Error("OpenTUI compiled workspace regression");
-  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs and passive workspace: OK");
+  console.log("OpenTUI compiled startup, activity inspector, zh-CN/ja command columns, native model selectors, native history, parallel tabs, docked selectors and passive workspace: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }

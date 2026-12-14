@@ -56,6 +56,6 @@ export function pickerPanelLayout(input:{
   const chrome=titleRows+subtitleRows+searchRows+syntaxRows+footerRows+previewRows;
   const requested=Math.max(1,Math.min(input.maxRows??10,Math.max(1,input.itemCount)))*rowHeight;
   const capacity=Math.max(0,budget-chrome);
-  const optionRows=Math.min(requested,capacity);
+  const optionRows=Math.min(requested,Math.floor(capacity/rowHeight)*rowHeight);
   return {width,rowWidth,rowHeight,optionRows,titleRows,subtitleRows,searchRows,previewRows,syntaxRows,footerRows,totalRows:chrome+optionRows};
 }
