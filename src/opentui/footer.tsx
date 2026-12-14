@@ -1,5 +1,6 @@
 import { useTerminalDimensions } from "@opentui/solid";
-import { shortenByCellWidth } from "../display-width.js";
+import { createMemo } from "solid-js";
+import { displayCellWidth, shortenByCellWidth } from "../display-width.js";
 import type { InteractionRecord } from "../interactions.js";
 import type { JsonObject } from "../types.js";
 import type { AgentTuiConfig } from "./config";
@@ -13,33 +14,53 @@ export function SessionFooter(props: {
   lineCount: number;
   tuiConfig?: AgentTuiConfig;
   theme: AgentTuiTheme;
+  sidebarVisible?: boolean;
+  onToggleSidebar?: () => void;
 }) {
   const dimensions = useTerminalDimensions();
-  const settings = isObject(props.status.settings) ? props.status.settings : {};
-  const effectiveConfig = isObject(props.status.effectiveCodexConfig) ? props.status.effectiveCodexConfig : {};
-  const model = String(settings.model ?? effectiveConfig.model ?? "unset");
-  const reasoning = String(settings.reasoningEffort ?? effectiveConfig.reasoningEffort ?? "unset");
-  const sandbox = String(settings.sandbox ?? effectiveConfig.sandbox ?? "danger-full-access");
-  const approval = String(settings.approvalPolicy ?? effectiveConfig.approvalPolicy ?? "never");
-  const runtime = String(props.status.runtimeStatus ?? "idle");
-  const tuiTheme = `${props.tuiConfig?.theme ?? "opencode"}/${props.tuiConfig?.resolvedMode ?? props.tuiConfig?.themeMode ?? "auto"}`;
-  const mouse = props.tuiConfig?.mouse === false ? "off" : "on";
-  const thread = shorten(String(props.status.threadId ?? "none"), 18);
-  const turn = shorten(String(props.status.turnId ?? "none"), 18);
+  const width = () => Math.max(1, dimensions().width - 2);
+  const settings = createMemo(() => isObject(props.status.settings) ? props.status.settings : {});
+  const effective = createMemo(() => isObject(props.status.effectiveCodexConfig) ? props.status.effectiveCodexConfig : {});
+  const sandbox = () => String(settings().sandbox ?? effective().sandbox ?? "unknown");
+  const approval = () => String(settings().approvalPolicy ?? effective().approvalPolicy ?? "unknown");
+  const detailsKey = () => dimensions().width >= 58 && dimensions().height >= 18 ? (props.sidebarVisible ? "F2 hide details" : "F2 details") : "";
+  const first = () => fitFooterItems([
+    "model " + String(settings().model ?? effective().model ?? "unset"),
+    "effort " + String(settings().reasoningEffort ?? effective().reasoningEffort ?? "unset"),
+    "msgs " + props.messages.length,
+    "req " + props.interactions.length,
+    "auth " + String(props.status.activeAuth ?? "none"),
+    "route " + (settings().autoRoute === false ? "off" : "on"),
+  ], width());
+  const second = () => fitFooterItems([
+    "perm " + sandbox() + "/" + approval(),
+    "theme " + (props.tuiConfig?.theme ?? "opencode") + "/" + (props.tuiConfig?.resolvedMode ?? props.tuiConfig?.themeMode ?? "auto"),
+    "mouse " + (props.tuiConfig?.mouse === false ? "off" : "on"),
+    "lines " + props.lineCount,
+  ], Math.max(0, width() - displayCellWidth(detailsKey()) - (detailsKey() ? 3 : 0)));
   return (
     <box height={2} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panel}>
-      <text fg={props.theme.muted} wrapMode="none">
-        {shortenByCellWidth(["msgs " + props.messages.length, "req " + props.interactions.length, "model " + model, "effort " + reasoning, "auth " + String(props.status.activeAuth ?? "none")].join(" · "), Math.max(1, dimensions().width - 2))}
-      </text>
-      <text fg={props.theme.muted} wrapMode="none">
-        {shortenByCellWidth(["theme " + tuiTheme, "mouse " + mouse, "status " + runtime, "route " + (settings.autoRoute === false ? "off" : "on"), "perm " + sandbox + "/" + approval, "thread " + thread, "turn " + turn, "lines " + props.lineCount].join(" · "), Math.max(1, dimensions().width - 2))}
-      </text>
+      <text fg={props.interactions.length ? props.theme.warning : props.theme.muted} wrapMode="none">{first()}</text>
+      <box flexDirection="row" justifyContent="space-between" height={1}>
+        <text fg={sandbox() === "danger-full-access" || approval() === "never" ? props.theme.warning : props.theme.muted} wrapMode="none" flexShrink={0}>{second()}</text>
+        <text fg={props.theme.primary} wrapMode="none" flexShrink={0} onMouseUp={() => props.onToggleSidebar?.()}>{detailsKey()}</text>
+      </box>
     </box>
   );
 }
 
-function shorten(value: string, width: number): string {
-  return shortenByCellWidth(value, width);
+// Do not cut a following field in half. Only the leading field may need elision.
+export function fitFooterItems(items: string[], width: number): string {
+  if (width <= 0) return "";
+  let result = "";
+  for (const item of items) {
+    if (!item) continue;
+    const next = result ? result + " · " + item : item;
+    if (displayCellWidth(next) <= width) result = next;
+    else if (!result) return shortenByCellWidth(item, width);
+    else break;
+  }
+  return result;
 }
 
 function isObject(value: unknown): value is JsonObject {

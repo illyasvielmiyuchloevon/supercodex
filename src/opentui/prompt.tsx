@@ -1,5 +1,6 @@
 import { decodePasteBytes, type BoxRenderable, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
-import { useRenderer } from "@opentui/solid";
+import { useRenderer, useTerminalDimensions } from "@opentui/solid";
+import { shortenByCellWidth } from "../display-width.js";
 import { createMemo, createSignal, onMount, Show } from "solid-js";
 import type { SlashCommandSuggestion } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
@@ -36,6 +37,7 @@ export function AgentPrompt(props: {
   inputId?: string;
   onInputReady?: (textarea: TextareaRenderable) => void;
   supervisorRunning?: boolean;
+  interactionPending?: boolean;
   onSubmit?: (value: string, textarea: TextareaRenderable) => void | Promise<void>;
   recordHistory?: boolean;
   suppressPalette?: boolean;
@@ -52,6 +54,9 @@ export function AgentPrompt(props: {
 }) {
   let input: TextareaRenderable | undefined;
   const renderer = useRenderer();
+  const dimensions = useTerminalDimensions();
+  const composerTitle = () => props.interactionPending ? "CODEX REQUEST" : props.supervisorRunning ? "STEER CODEX" : props.mode === "attach" ? "INTERVENTION" : "MESSAGE";
+  const composerHint = () => shortenByCellWidth((props.interactionPending ? "Enter respond" : "Enter send") + " · Shift+Enter newline · / commands" + (props.supervisorRunning ? " · Esc stop" : "") + (dimensions().width >= 110 ? " · Ctrl+P/N history" : ""), Math.max(1, dimensions().width - 8));
   const [value, setValue] = createSignal(props.initialValue ?? "");
   const [selection, setSelection] = createSignal(0);
   const [anchor, setAnchor] = createSignal<BoxRenderable>();
@@ -287,7 +292,7 @@ export function AgentPrompt(props: {
   }
 
   return (
-    <box flexShrink={0} paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1} backgroundColor={props.theme.panel}>
+    <box flexShrink={0} paddingLeft={1} paddingRight={1} paddingTop={0} paddingBottom={0} backgroundColor={props.theme.panel}>
       <AutocompleteOverlay suggestions={suggestions()} selection={selection()} anchor={anchor()} theme={props.theme} onSelect={setSelection} onChoose={(suggestion) => chooseCommand(suggestion, true)} />
       <Show when={props.picker && anchor()}>
         <PickerOverlay
@@ -305,10 +310,12 @@ export function AgentPrompt(props: {
           setAnchor(ref);
         }}
         border={["left"]}
-        borderColor={props.theme.borderActive}
-        paddingLeft={2}
+        borderColor={props.interactionPending ? props.theme.warning : props.theme.borderActive}
+        paddingLeft={1}
+        paddingRight={1}
         backgroundColor={props.theme.panelRaised}
       >
+        <text fg={props.interactionPending ? props.theme.warning : props.theme.primary} wrapMode="none"><b>{composerTitle()}</b></text>
         <textarea
           id={props.inputId ?? "agent-prompt-input"}
           ref={(ref: TextareaRenderable) => {
@@ -334,7 +341,7 @@ export function AgentPrompt(props: {
           initialValue={props.initialValue}
           wrapMode="word"
           scrollMargin={2}
-          placeholder={props.mode === "managed" ? "Type a message, /goal, or / command" : "Type an intervention or / command"}
+          placeholder={props.interactionPending ? "Respond to the active Codex request" : props.supervisorRunning ? "Send an instruction to the active turn..." : props.mode === "managed" ? "Ask Codex anything, or type / for commands..." : "Send an intervention..."}
           placeholderColor={props.theme.muted}
           textColor={props.theme.text}
           focusedTextColor={props.theme.text}
@@ -351,11 +358,11 @@ export function AgentPrompt(props: {
           onSubmit={() => void submit()}
           onMouseDown={(event) => event.target?.focus()}
         />
-        <box flexDirection="row" paddingTop={1}>
-          <text fg={props.theme.muted} wrapMode="word">
-            OpenTUI textarea · Enter submit · Shift/Alt/Ctrl+Enter newline · Ctrl+C copy selection · Ctrl+J newline · Ctrl+P/N history · Ctrl+S/R stash {stash().length ? `(${stash().length})` : ""} · paste summary {pasteSummaries().length ? `(${pasteSummaries().length})` : ""} · / commands
-            {props.supervisorRunning ? " · Esc stop" : ""}
-          </text>
+        <box flexDirection="row" justifyContent="space-between" height={1}>
+          <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>{composerHint()}</text>
+          <Show when={dimensions().width >= 140 && (stash().length > 0 || pasteSummaries().length > 0)}>
+            <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>{shortenByCellWidth("stash " + stash().length + " · paste " + pasteSummaries().length, 24)}</text>
+          </Show>
         </box>
       </box>
     </box>

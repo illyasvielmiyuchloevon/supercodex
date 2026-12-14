@@ -36,6 +36,7 @@ import { canonicalSlashCommandName, type SlashCommandSuggestion } from "./tui-co
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { chooseNextWork, loadSnapshotForRun, loadSupervisorRuntime } from "./workspace.js";
 import { SUPERCODEX_VERSION } from "./version.js";
+import { displayCellWidth, shortenByCellWidth, sliceTextEndByCellWidth } from "./display-width.js";
 import type { JsonObject } from "./types.js";
 import { managedPlainTextAction } from "./managed-input.js";
 import { readAgentTuiConfig, type AgentTuiConfig } from "./opentui/config";
@@ -115,8 +116,24 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   const floatingPicker = createMemo(() => globalPicker() ?? (!activePicker() ? interactionPicker() : null));
   const keyboardPicker = createMemo(() => activePicker() ?? interactionPicker());
   createEffect(()=>{currentInteraction()?.id;setInteractionSelection(0);});
-  const sidebarWidth = createMemo(() => stableSidebarWidth(dimensions().width));
-  const transcriptWidth = createMemo(() => Math.max(12, dimensions().width - sidebarWidth() - 7));
+  // null = responsive default; an explicit choice survives terminal resize.
+  const [sidebarPreference, setSidebarPreference] = createSignal<boolean | null>(null);
+  const sidebarWidth = createMemo(() => workbenchSidebarWidth(dimensions().width, dimensions().height, sidebarPreference()));
+  const transcriptWidth = createMemo(() => Math.max(1, dimensions().width - sidebarWidth() - 7));
+  const toggleSidebar = () => {
+    if (dimensions().width >= 58 && dimensions().height >= 18) setSidebarPreference(sidebarWidth() === 0);
+  };
+  const titleRow = createMemo(() => fitWorkbenchPair(
+    "SuperCodex v" + SUPERCODEX_VERSION,
+    dimensions().width >= 84 ? activity().label : compactActivityLabel(props.status, activity().running),
+    dimensions().width,
+  ));
+  const contextRow = createMemo(() => fitWorkbenchPair(
+    (props.mode === "managed" ? "OpenTUI managed" : "OpenTUI attach") + " · " + shortenByCellWidth(props.runId, 20),
+    props.project,
+    dimensions().width,
+    true,
+  ));
 
   createEffect(() => {
     const picker = activePicker();
@@ -135,6 +152,12 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
     }
     if (handleOverlayKey(event)) return;
     if (event.defaultPrevented) return;
+    if (event.name === "f2") {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleSidebar();
+      return;
+    }
     if (event.ctrl && event.name === "y") {
       event.preventDefault();
       void copyRendererSelection(renderer).then((copied) => props.onSelectionCopied?.(copied));
@@ -158,13 +181,13 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
     <box width={dimensions().width} height={dimensions().height} backgroundColor={theme().background} flexDirection="column">
       <OpenTuiErrorBoundary theme={theme()}>
         <MaybeThrow message={props.forceError} />
-        <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} height={1} flexShrink={0}>
-          <text fg={theme().primary}>SuperCodex v{SUPERCODEX_VERSION}</text>
-          <text fg={activityFg(activity().kind, theme())}>{activity().label}</text>
+        <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} height={1} flexShrink={0} backgroundColor={theme().panelRaised}>
+          <text fg={theme().primary} wrapMode="none" flexShrink={0}><b>{titleRow().left}</b></text>
+          <text fg={activityFg(activity().kind, theme())} wrapMode="none" flexShrink={0}>{titleRow().right}</text>
         </box>
-        <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} height={1} flexShrink={0}>
-          <text fg={theme().muted}>run {props.runId} · {props.mode === "managed" ? "OpenTUI managed" : "OpenTUI attach"}</text>
-          <text fg={theme().muted}>{props.project}</text>
+        <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} height={1} flexShrink={0} backgroundColor={theme().panel}>
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>{contextRow().left}</text>
+          <text fg={theme().muted} wrapMode="none" flexShrink={0}>{contextRow().right}</text>
         </box>
         <box flexDirection="row" flexGrow={1} minHeight={3} border={["top"]} borderColor={theme().border}>
           <box flexGrow={1} paddingLeft={2} paddingRight={1} paddingBottom={1}>
@@ -178,7 +201,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
               }}
             />
           </box>
-          <StatusSidebar
+          {sidebarWidth() > 0 && <StatusSidebar
             status={props.status}
             interactions={props.interactions}
             width={sidebarWidth()}
@@ -186,9 +209,8 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
             lineCount={props.transcript.length}
             tuiConfig={props.tuiConfig}
             theme={theme()}
-          />
+          />}
         </box>
-        <SessionFooter status={props.status} interactions={props.interactions} messages={props.messages ?? []} lineCount={props.transcript.length} tuiConfig={props.tuiConfig} theme={theme()} />
         <AgentPrompt
           mode={props.mode}
           project={props.project}
@@ -198,6 +220,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           inputId={props.promptInputId}
           onInputReady={props.promptInputReady}
           supervisorRunning={activity().running}
+          interactionPending={Boolean(currentInteraction())}
           onSubmit={props.onSubmit}
           recordHistory={!currentInteraction()}
           suppressPalette={Boolean(interactionPicker() || activePicker())}
@@ -214,6 +237,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           onStopRequest={props.onStopRequest}
           onExit={props.onExit}
         />
+        <SessionFooter status={props.status} interactions={props.interactions} messages={props.messages ?? []} lineCount={props.transcript.length} tuiConfig={props.tuiConfig} theme={theme()} sidebarVisible={sidebarWidth() > 0} onToggleSidebar={toggleSidebar} />
         {floatingPicker() && (
           <PickerOverlay
             picker={floatingPicker()!}
@@ -449,9 +473,35 @@ function clampSelection(index: number, length: number): number {
   return Math.min(index, length - 1);
 }
 
+export function workbenchSidebarWidth(width: number, height: number, preference: boolean | null = null): number {
+  if (width < 58 || height < 18 || preference === false) return 0;
+  if (preference === null && (width < 72 || height < 23)) return 0;
+  return stableSidebarWidth(width);
+}
+
+export function fitWorkbenchPair(left: string, right: string, terminalWidth: number, keepRightTail = false): {left: string; right: string} {
+  const available = Math.max(0, Math.floor(terminalWidth) - 2);
+  const leftWidth = Math.min(displayCellWidth(left), Math.max(0, available - 1));
+  const rightWidth = Math.max(0, available - leftWidth - 1);
+  return {
+    left: shortenByCellWidth(left, leftWidth),
+    right: keepRightTail && displayCellWidth(right) > rightWidth && rightWidth > 3
+      ? "..." + sliceTextEndByCellWidth(right, rightWidth - 3)
+      : shortenByCellWidth(right, rightWidth),
+  };
+}
+
+function compactActivityLabel(status: JsonObject, running: boolean): string {
+  const runtime = String(status.runtimeStatus ?? "idle");
+  if (running) return "CODEX " + runtime.toUpperCase() + " · Esc stop";
+  if (runtime === "connected") return "CODEX CONNECTED";
+  if (runtime === "failed" || runtime === "error") return "CODEX " + runtime.toUpperCase();
+  return "CODEX IDLE";
+}
+
 export function stableSidebarWidth(terminalWidth: number): number {
   const width = Number.isFinite(terminalWidth) ? Math.floor(terminalWidth) : 100;
-  return Math.min(36, Math.max(24, Math.floor(width * 0.26)));
+  return Math.min(38, Math.max(26, Math.floor(width * 0.26)));
 }
 
 function MaybeThrow(props: { message?: string }) {
@@ -521,6 +571,36 @@ export async function runOpenTuiFromEnvironment(): Promise<void> {
   } finally {
     await cleanup();
   }
+}
+
+export async function smokeRenderOpenTuiWorkbench(): Promise<{wide: string; narrow: string}> {
+  const frames: string[] = [];
+  for (const size of [{width: 140, height: 42}, {width: 60, height: 22}]) {
+    const setup = await testRender(() => (
+      <AgentSupervisorOpenTuiView
+        project="C:/work/中文项目/supercodex"
+        runId="workbench-smoke"
+        mode="managed"
+        transcript={["[operator] inspect the native Goal", "[assistant] Native continuation stays visible."]}
+        status={{
+          runtimeStatus: "connected",
+          settings: {model: "mock-model", reasoningEffort: "persistent", sandbox: "read-only", approvalPolicy: "on-request"},
+          nativeGoal: {status: "active", objective: "Verify native UI"},
+          nativeAgentCount: 1,
+          nativeAgents: [{name: "Explorer", status: "running"}],
+          nativePlan: [{step: "Inspect layout", status: "completed"}],
+        }}
+        interactions={[]}
+      />
+    ), size);
+    try {
+      await setup.renderOnce();
+      frames.push(setup.captureCharFrame());
+    } finally {
+      setup.renderer.destroy();
+    }
+  }
+  return {wide: frames[0]!, narrow: frames[1]!};
 }
 
 export async function smokeRenderOpenTui(): Promise<string> {
@@ -1399,6 +1479,8 @@ function OpenTuiRuntime(props: {
       effectiveCodexConfig: await readEffectiveCodexConfig(props.authManager),
       activeAuth: await props.authManager.activeAccount(),
       nativeAgentCount: info.agents?.length ?? 0,
+      nativeAgents: info.agents ?? [],
+      nativePlan: info.plan ?? [],
       nativeGoal: info.goal ?? null,
       nativeSettings: info.settings ?? null,
       nativeTokenUsage: info.tokenUsage ?? null,

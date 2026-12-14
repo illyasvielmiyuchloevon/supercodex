@@ -82,6 +82,7 @@ export function PickerOverlay(props: {
       maxRows: props.picker.maxRows,
       minWidth: props.picker.minWidth,
       placement,
+      chromeRows: 4 + (props.picker.subtitle ? 1 : 0),
     });
   });
 
@@ -121,7 +122,7 @@ export function PickerOverlay(props: {
             onMouseUp={() => void props.onChoose?.(option)}
           >
             <text fg={optionText(option, props.theme, selected(), current())} wrapMode="none">
-              {formatter()(option, index(), layout().rowWidth, current())}
+              {selected() ? "> " : "  "}{formatter()(option, index(), Math.max(1, layout().rowWidth - 2), current())}
             </text>
           </box>
         );
@@ -142,7 +143,7 @@ export function PickerOverlay(props: {
     >
       <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised} flexDirection="row" justifyContent="space-between">
         <text fg={props.theme.primary} wrapMode="none">
-          {truncateAscii(props.picker.title, Math.max(1, layout().rowWidth - 4))}
+          <b>{truncateAscii(props.picker.title, Math.max(1, layout().rowWidth - 4))}</b>
         </text>
         <Show when={props.onClose}>
           <text fg={props.theme.muted} wrapMode="none" onMouseUp={() => props.onClose?.()}>
@@ -191,15 +192,11 @@ export function PickerOverlay(props: {
           </scrollbox>
         </Show>
       </Show>
-      <Show when={props.picker.footerText}>
-        {(footer) => (
-          <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
-            <text fg={props.theme.muted} wrapMode="none">
-              {truncateAscii(footer(), layout().rowWidth)}
-            </text>
-          </box>
-        )}
-      </Show>
+      <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
+        <text fg={props.theme.muted} wrapMode="none">
+          {truncateAscii(props.picker.footerText ?? "Up/Down select · Enter apply · Esc close", layout().rowWidth)}
+        </text>
+      </box>
     </box>
   );
 }
@@ -212,16 +209,23 @@ export function pickerOverlayLayout(input: {
   maxRows?: number;
   minWidth?: number;
   placement?: "anchor" | "bottom";
+  chromeRows?: number;
 }): PickerLayout {
   const terminalWidth = finiteFloor(input.terminal.width, 80);
   const terminalHeight = finiteFloor(input.terminal.height, 24);
   const placement = input.placement ?? (input.anchor ? "anchor" : "bottom");
   const maxRows = Math.max(1, Math.min(input.maxRows ?? 10, input.itemCount || 1));
-  const height = placement === "anchor" ? maxRows : Math.max(1, Math.min(maxRows, Math.max(1, terminalHeight - 12)));
+  const chromeRows = Math.max(3, finiteFloor(input.chromeRows ?? 4, 4));
+  const bottomHeight = Math.max(1, Math.min(maxRows, terminalHeight - chromeRows - 5));
 
   if (placement === "anchor") {
     const anchor = input.anchor ?? { x: 0, y: terminalHeight - 3, width: terminalWidth };
     const parent = input.parent ?? { x: 0, y: 0, width: terminalWidth };
+    const anchorY = clamp(finiteFloor(anchor.y, terminalHeight - 3), 0, terminalHeight);
+    // During initial render the anchor can still report y=0. Preserve a negative
+    // offset relative to the composer instead of placing the popup over its footer.
+    const availableAbove = anchorY > chromeRows ? anchorY - chromeRows : terminalHeight - chromeRows - 5;
+    const height = Math.max(1, Math.min(maxRows, availableAbove));
     const minWidth = Math.max(1, Math.min(input.minWidth ?? 40, terminalWidth));
     const maxWidth = Math.max(1, terminalWidth - 2);
     const desiredWidth = Math.max(minWidth, finiteFloor(anchor.width, minWidth));
@@ -229,11 +233,11 @@ export function pickerOverlayLayout(input: {
     const maxGlobalLeft = Math.max(0, terminalWidth - width - 1);
     const globalLeft = clamp(finiteFloor(anchor.x, 0), 0, maxGlobalLeft);
     return {
-      top: finiteFloor(anchor.y, terminalHeight - 3) - finiteFloor(parent.y, 0) - height - 3,
+      top: anchorY > chromeRows ? anchorY - finiteFloor(parent.y, 0) - height - chromeRows : -height - chromeRows,
       left: globalLeft - finiteFloor(parent.x, 0),
       width,
       height,
-      rowWidth: Math.max(1, width - 2),
+      rowWidth: Math.max(1, width - 5),
     };
   }
 
@@ -241,11 +245,11 @@ export function pickerOverlayLayout(input: {
   const minWidth = Math.max(1, Math.min(input.minWidth ?? 56, maxWidth));
   const width = clamp(terminalWidth - 4, minWidth, maxWidth);
   return {
-    top: Math.max(2, terminalHeight - height - 9),
+    top: Math.max(0, terminalHeight - bottomHeight - chromeRows - 3),
     left: Math.max(1, Math.floor((terminalWidth - width) / 2)),
     width,
-    height,
-    rowWidth: Math.max(1, width - 2),
+    height: bottomHeight,
+    rowWidth: Math.max(1, width - 5),
   };
 }
 
