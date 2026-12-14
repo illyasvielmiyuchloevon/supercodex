@@ -252,7 +252,7 @@ export function slashHelpText(locale:TuiLocale="en",width=80): string {
     if(width-col-4>=18){
       const wrapped=wrapLinesByCellWidth([desc],width-col-4);
       lines.push(...wrapped.map((line,i)=>(i?" ".repeat(col+4):prefix)+line));
-      if(c.usage!=="/"+c.name)lines.push(" ".repeat(col+4)+c.usage);
+      if(c.usage!=="/"+c.name)lines.push(...wrapLinesByCellWidth([c.usage],Math.max(2,width-col-4)).map(line=>" ".repeat(col+4)+line));
     }else{
       lines.push("  /"+c.name,...wrapLinesByCellWidth([desc],Math.max(2,width-4)).map(line=>"    "+line));
       if(c.usage!=="/"+c.name)lines.push(...wrapLinesByCellWidth([c.usage],Math.max(2,width-4)).map(line=>"    "+line));

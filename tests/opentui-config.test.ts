@@ -106,6 +106,6 @@ test("language auto-detection, aliases, persistence and all command translations
       assert.equal(actual.description,commandDescription(locale,spec.name,spec.description));
     }
     assert.ok(slashCommandSuggestions(locale==="ja"?"/言語":"/语言",locale==="ja"?3:3,locale).some(c=>c.name==="language"));
-    for(const width of [48,100])assert.ok(slashHelpText(locale,width).split("\n").every(line=>displayCellWidth(line)<=Math.max(width,72)));
+    for(const width of [48,100])assert.ok(slashHelpText(locale,width).split("\n").every(line=>displayCellWidth(line)<=width));
   }
 });
