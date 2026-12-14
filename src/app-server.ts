@@ -964,14 +964,8 @@ export class AppServerRunner {
           }
           continue;
         }
-        if (observed.action === "fresh_next") {
-          await patchSupervisorSettings(input.project, { forceFreshNext: true }, input.runId);
-          await markControlHandled(input.project, pending, input.runId);
-          continue;
-        }
         if (observed.action === "pause" || observed.action === "resume") {
           if (input.nativeGoal) await input.client.request("thread/goal/set", { threadId: input.threadId, status: observed.action === "pause" ? "paused" : "active", origin: "user" });
-          await patchSupervisorSettings(input.project, { paused: observed.action === "pause" }, input.runId);
           await markControlHandled(input.project, pending, input.runId);
           continue;
         }

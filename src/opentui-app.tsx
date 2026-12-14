@@ -1946,20 +1946,11 @@ function OpenTuiRuntime(props: {
     if(props.mode==="managed")await bindHistoryForExecution();
     appendUser(transcript, publishTranscript, value);
     if (props.mode === "managed") {
-      let action = managedPlainTextAction({
+      const action = managedPlainTextAction({
         supervisorRunning: Boolean(supervisorTask()),
         activeRunStarted: activeRunStarted(),
         activeRunIsResume: activeRunIsResume(),
       });
-      if (action === "new_message") {
-        const previousRunId = runId();
-        const nextRunId = createFreshRunId();
-        setRunId(nextRunId);
-        await copySupervisorSessionPreferences(props.project, previousRunId, nextRunId);
-        transcript=new TuiTranscriptSource();shownQuestions.clear();shownRpcResults.clear();setInteractions([]);setQuestionDrafts({});
-        appendUser(transcript, publishTranscript, value);
-        action = "initial_message";
-      }
       if (action === "initial_message") {
         setActiveRunStarted(true);
         setSupervisorTask(launchSession({

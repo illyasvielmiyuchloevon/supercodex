@@ -27,7 +27,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     name: "new",
     usage: "/new [prompt]",
     description: "Start a new session with a fresh thread.",
-    aliases: ["clear","fresh-next","fresh"],
+    aliases: ["clear"],
     insertText: "/new ",
   },
   {
