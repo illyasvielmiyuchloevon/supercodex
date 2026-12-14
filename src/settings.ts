@@ -52,8 +52,20 @@ export async function patchSessionSettings(
   patch: SessionSettingsPatch,
   runId?: string | null,
 ): Promise<SessionSettings> {
+  return updateSessionSettings(project, patch, runId);
+}
+
+async function updateSessionSettings(
+  project: string, patch: SessionSettingsPatch, runId?: string | null, defaultsOnly = false,
+): Promise<SessionSettings> {
   const current = await readSessionSettings(project, runId);
-  const next = normalizeSettings({ ...current, ...patch, updatedAt: nowIso() });
+  // Undefined means no change; null is an explicit native-default override.
+  const defined = Object.fromEntries(Object.entries(patch).filter(([key,value]) =>
+    value !== undefined && (!defaultsOnly || current[key] === undefined)));
+  const next = normalizeSettings({ ...current, ...defined });
+  // Normalization has stable field order. Compare before changing the timestamp.
+  if (JSON.stringify(next) === JSON.stringify(current)) return current;
+  next.updatedAt = nowIso();
   await writeJsonAtomic(settingsPath(project, runId), next);
   return next;
 }
@@ -301,5 +313,5 @@ export async function saveWorkspacePreferences(project:string,input:SessionSetti
 export async function initializeWorkspaceDraft(project:string,runId:string):Promise<void>{
   const preferences=await readJson<unknown>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
   const patch=workspacePreferences(preferences);
-  if(Object.keys(patch).length)await patchSessionSettings(project,patch,runId);
+  if(Object.keys(patch).length)await updateSessionSettings(project,patch,runId,true);
 }

@@ -13,7 +13,7 @@ import { catalogScope, emptyCatalog, WorkspaceModelCatalog, type CatalogView } f
 import { modelPreference, effortPreference, preferredEffort, readDisplaySetting } from "./model-preferences.js";
 import { nativeSlashCall } from "./native-commands.js";
 import type { NativeAgentInfo } from "./native-session-info.js";
-import { questionView, questionStep, advanceQuestion, nativeQuestions, type QuestionDraft } from "./native-question-flow.js";
+import { questionView, questionStep, advanceQuestion, nativeQuestions, retainQuestionDrafts, type QuestionDraft } from "./native-question-flow.js";
 import { recentNativeEvents } from "./native-events.js";
 import {
   answerInteraction,
@@ -684,6 +684,10 @@ export function OpenTuiRuntime(props: {
   let observedAccount:string|null|undefined;
   const nativeAgents=()=>Array.isArray(status().nativeAgents) ? status().nativeAgents as NativeAgentInfo[] : [];
   const [questionDrafts,setQuestionDrafts]=createSignal<Record<string,QuestionDraft>>({});
+  const updateInteractions=(pending:InteractionRecord[])=>batch(()=>{
+    setInteractions(pending);
+    setQuestionDrafts(drafts=>retainQuestionDrafts(drafts,pending));
+  });
   const presentedInteractions=createMemo(()=>interactions().map(record=>record.method==="item/tool/requestUserInput"?questionView(record,questionDrafts()[record.id]??{answers:{}},locale()):record));
   let answeringQuestion=false;
   const [sessionTasks,setSessionTasks]=createSignal<ReadonlyMap<string,Promise<number>>>(new Map());
@@ -717,8 +721,9 @@ export function OpenTuiRuntime(props: {
     if(tabKind()==="draft"&&!currentSessionTask()&&!promptInput?.plainText.trim()){
       parked.delete(id);setTabOrder(order=>order.filter(key=>key!==id));return;
     }
+    const pending=currentSessionTask()?interactions():[];
     parked.set(id,{transcript,nativeHistoryLoaded,title:threadTitle(),label:tabLabel(),kind:tabKind(),
-      status:status(),interactions:interactions(),questionDrafts:questionDrafts(),questions:shownQuestions,rpcResults:shownRpcResults});
+      status:status(),interactions:pending,questionDrafts:retainQuestionDrafts(questionDrafts(),pending),questions:shownQuestions,rpcResults:shownRpcResults});
   };
   const showTab=(id:string,saved?:ParkedSession)=>{
     batch(()=>{
@@ -729,8 +734,9 @@ export function OpenTuiRuntime(props: {
       shownRpcResults=saved?.rpcResults??new Set();
       setRunId(id);setThreadTitle(saved?.title??null);setTabLabel(saved?.label??null);
       setTabKind(saved?.kind??"draft");
-      setStatus(saved?.status??{runtimeStatus:"idle"});setInteractions(saved?.interactions??[]);
-      setQuestionDrafts(saved?.questionDrafts??{});
+      const pending=sessionTasks().has(id)?saved?.interactions??[]:[];
+      setStatus(saved?.status??{runtimeStatus:"idle"});setInteractions(pending);
+      setQuestionDrafts(retainQuestionDrafts(saved?.questionDrafts??{},pending));
       if(!tabOrder().includes(id))setTabOrder(order=>[...order,id]);
       parked.delete(id);syncParkedRows();publishTranscript();
     });
@@ -754,11 +760,12 @@ export function OpenTuiRuntime(props: {
     const entries=[...parked];
     await Promise.all(entries.map(async([id,tab])=>{
       const owned=sessionTasks().has(id);
-      if(!owned){tab.interactions=[];return;}
+      if(!owned){tab.interactions=[];tab.questionDrafts={};return;}
       const [runtime,pending]=await Promise.all([loadRuntimeRecord(props.project,id),readPendingInteractions(props.project,id)]);
       if(parked.get(id)!==tab||!sessionTasks().has(id))return;
       tab.status={...tab.status,threadId:runtime.thread_id??tab.status.threadId,runtimeStatus:runtime.status??"starting"};
-      tab.interactions=pending;
+      tab.interactions=isLiveRuntimeStatus(runtime.status)?pending:[];
+      tab.questionDrafts=retainQuestionDrafts(tab.questionDrafts,tab.interactions);
     }));
     if(!disposed)syncParkedRows();
   };
@@ -773,7 +780,15 @@ export function OpenTuiRuntime(props: {
       return (props.sessionRunner??startNativeSession)({...input,
         publishTranscript:()=>{if(!disposed&&runId()===owner&&transcript===source)publishTranscript();}});
     })().finally(()=>{
-      setSessionTasks(old=>{if(old.get(owner)!==task)return old;const next=new Map(old);next.delete(owner);return next;});
+      // Clear only the interaction cache of the connection that actually ended.
+      if(sessionTasks().get(owner)===task){
+        batch(()=>{
+          setSessionTasks(old=>{const next=new Map(old);next.delete(owner);return next;});
+          if(runId()===owner)updateInteractions([]);
+          const tab=parked.get(owner);
+          if(tab){tab.interactions=[];tab.questionDrafts={};}
+        });
+      }
       if(!sessionTasks().size)catalog.resume();
       if(!disposed)syncParkedRows();
     });
@@ -856,7 +871,7 @@ export function OpenTuiRuntime(props: {
     const historyLoaded = nativeHistoryLoaded;
     const kind = tabKind();
     const excludedRpcIds = new Set([...shownRpcResults, ...metadataRequests]);
-    const [snapshot, pending, currentTuiConfig, settings, effective, account, modelRecord, rpcResults] = await Promise.all([
+    const [snapshot, observedPending, currentTuiConfig, settings, effective, account, modelRecord, rpcResults] = await Promise.all([
       loadNativeSessionState(props.project, run),
       owned ? readPendingInteractions(props.project, run) : Promise.resolve([]),
       readAgentTuiConfig(props.project, run),
@@ -870,6 +885,7 @@ export function OpenTuiRuntime(props: {
       owned === (props.mode === "attach" || Boolean(currentSessionTask()));
     if (!stillCurrent()) return;
     const {runtime, session, nativeInfo: info} = snapshot;
+    const pending=isLiveRuntimeStatus(runtime.status)?observedPending:[];
     const nativeSessionPath = firstString(session.nativeSessionPath, runtime.nativeSessionPath);
     const eventLogPath = firstString(runtime.eventLogPath, session.lastEventLog);
     const stderrPath = firstString(runtime.stderrPath, session.lastStderrLog);
@@ -890,7 +906,7 @@ export function OpenTuiRuntime(props: {
       catalog.observe(modelRecord);
     }
     if (!stillCurrent()) return;
-    setInteractions(pending);
+    updateInteractions(pending);
     for (const question of pending) {
       if (question.method === "item/tool/requestUserInput" && !question.choices.length && !shownQuestions.has(question.id)) {
         shownQuestions.add(question.id);
@@ -916,7 +932,6 @@ export function OpenTuiRuntime(props: {
       threadTitle:threadTitle(),
       turnId: owned?runtime.turn_id??null:null,
       settings,
-      tuiConfig: currentTuiConfig,
       effectiveCodexConfig:effective,
       activeAuth:account,
       catalogSource:catalogView().source,
@@ -969,6 +984,12 @@ export function OpenTuiRuntime(props: {
     if(answeringQuestion)return;
     answeringQuestion=true;
     try{
+      // A request can expire between rendering the picker and entering input.
+      if(!(await readPendingInteractions(props.project,runId())).some(item=>item.id===record.id)
+        || (props.mode==="managed"&&!currentSessionTask())){
+        await refresh();
+        throw Error("No pending Codex interaction request.");
+      }
       const draft=questionDrafts()[record.id]??{answers:{}};
       if(!selected&&value.trim().startsWith("{")){
         if(nativeQuestions(record).some(q=>q.secret))throw Error("Secret-input requests require the official client.");
@@ -997,7 +1018,7 @@ export function OpenTuiRuntime(props: {
     if(tabKind()!=="history"||currentSessionTask())return;
     const next=await bindSavedThread(props.project,runId(),{title:threadTitle(),nativeHistoryLoaded});
     rekeyCurrentTab(next);setTabKind("session");
-    setInteractions([]);setQuestionDrafts({});shownQuestions.clear();shownRpcResults.clear();
+    updateInteractions([]);shownQuestions.clear();shownRpcResults.clear();
   };
   const submit = async (rawValue: string) => {
     const value = rawValue.trim();

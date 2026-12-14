@@ -3,6 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { listJsonFiles, nowIso, readJson, writeJsonAtomic } from "./fs-utils.js";
 import { supercodexDataRoot } from "./settings.js";
+import { isLiveRuntimeStatus, loadRuntimeRecord } from "./workspace.js";
 import type { JsonObject } from "./types.js";
 
 export type InteractionStatus = "handled" | "pending" | "responded";
@@ -119,6 +120,9 @@ export async function captureInteractionRequest(project: string, request: JsonOb
 }
 
 export async function readPendingInteractions(project: string, runId?: string | null): Promise<Array<InteractionRecord & { path: string }>> {
+  // Requests belong to the native connection. A finished run's files are
+  // diagnostics, not actionable approvals (including direct attach and CLI).
+  if (!isLiveRuntimeStatus((await loadRuntimeRecord(project, runId)).status)) return [];
   const dir = pendingInteractionsDir(project, runId);
   const result: Array<InteractionRecord & { path: string }> = [];
   for (const entry of await listJsonFiles(dir)) {
