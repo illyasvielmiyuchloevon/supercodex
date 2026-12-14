@@ -2,8 +2,7 @@ import type { CodexRunResult, JsonObject, NativeRunRequest } from "./types.js";
 
 export interface AccountRoutingBackend {
   listAccounts(): Promise<string[]>;
-  activeAccount(): Promise<string | null>;
-  routingActiveAccount?(): Promise<string | null>;
+  routingActiveAccount(): Promise<string | null>;
   markUsageLimited(account: string, resetAt?: number | null): Promise<void>;
   eligibleAccounts(): Promise<string[]>;
   activateRoutedAccount(account: string): Promise<void>;
@@ -35,7 +34,7 @@ export async function runWithAccountRouting(
   let current = attempt;
   const visited = new Set<string>();
   while (true) {
-    const active = backend ? await (backend.routingActiveAccount?.() ?? backend.activeAccount()) : null;
+    const active = backend ? await backend.routingActiveAccount() : null;
     if (active) visited.add(active);
     const result = await run(current);
     if (backend && result.classification === "auth_switch" && result.requestedAuthName && result.threadId) {
@@ -46,7 +45,7 @@ export async function runWithAccountRouting(
       continue;
     }
     if (!backend || !active || result.classification !== "usage_limit") return result;
-    if (await (backend.routingActiveAccount?.() ?? backend.activeAccount()) !== active) return result;
+    if (await backend.routingActiveAccount() !== active) return result;
     await backend.markUsageLimited(active, result.rateLimitResetAt);
     if(!await enabled())return result;
     const next = selectAccount(await backend.listAccounts(), await backend.eligibleAccounts(), active, visited);

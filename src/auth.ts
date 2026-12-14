@@ -98,14 +98,16 @@ export class CodexAuthManager {
 
   async routingActiveAccount(): Promise<string | null> {
     const state = await this.loadState();
-    const accounts = await this.availableRegisteredAccounts(state);
-    const active = state.active && accounts.includes(state.active) ? state.active : accounts[0];
-    if (!active) return null;
     const current = await readFile(this.codexAuthPath()).catch(()=>null);
-    if (!current) return null;
-    for (const account of [active,...accounts.filter(name=>name!==active)]) {
+    return current ? this.matchActiveCredential(state, current) : null;
+  }
+
+  private async matchActiveCredential(state: SavedAccountState, current: Buffer): Promise<string | null> {
+    const identity = credentialIdentity(current);
+    const accounts = state.active ? [state.active,...state.accounts.filter(name=>name!==state.active)] : state.accounts;
+    for (const account of accounts) {
       const saved=await readFile(this.accountAuthPath(account)).catch(()=>null);
-      if(saved&&credentialIdentity(saved)===credentialIdentity(current))return account;
+      if(saved&&credentialIdentity(saved)===identity)return account;
     }
     return null;
   }
@@ -140,14 +142,15 @@ export class CodexAuthManager {
     try { await handle.writeFile(String(process.pid)); }
     catch (error) { await handle.close(); await rm(path,{force:true}); throw error; }
     await handle.close();
-    return async () => { await rm(path, { force: true }); };
+    let release: Promise<void> | undefined;
+    return () => release ??= rm(path, { force: true });
   }
 
   async markUsageLimited(account: string, resetAt?: number | null): Promise<void> {
     const state = await this.loadState();
     const limits = state.usageLimited;
     const identity=credentialIdentity(await readFile(this.accountAuthPath(account)));
-    for(const alias of await this.availableRegisteredAccounts(state)){
+    for(const alias of state.accounts){
       const saved=await readFile(this.accountAuthPath(alias)).catch(()=>null);
       if(saved&&credentialIdentity(saved)===identity) limits[alias]={observedAt:Date.now(),resetAt:typeof resetAt==="number"?resetAt:null};
     }
@@ -160,7 +163,7 @@ export class CodexAuthManager {
     const limits = state.usageLimited;
     const identities=new Set<string>();
     const eligible:string[]=[];
-    for(const account of await this.availableRegisteredAccounts(state)){
+    for(const account of state.accounts){
       const data=await readFile(this.accountAuthPath(account)).catch(()=>null);
       if(!data||!accountAvailable(limits[account]))continue;
       const identity=credentialIdentity(data);
@@ -174,18 +177,18 @@ export class CodexAuthManager {
   // quota state untouched; atomically replace the credential file.
   async activateRoutedAccount(account: string): Promise<void> {
     const name = sanitizeAccountName(account);
-    if (!(await this.listAccounts()).includes(name)) throw new Error("Account is not registered: " + name);
-    const previous=await this.routingActiveAccount();
-    if(previous){
-      const current=await readFile(this.codexAuthPath());
-      await atomicCredentialWrite(this.accountAuthPath(previous),current);
-    }
+    const state = await this.loadState();
+    if (!state.accounts.includes(name) || !(await pathExists(this.accountAuthPath(name)))) throw new Error("Account is not registered: " + name);
+    const current=await readFile(this.codexAuthPath()).catch(()=>null);
+    const previous=current?await this.matchActiveCredential(state,current):null;
+    if(previous&&current)await atomicCredentialWrite(this.accountAuthPath(previous),current);
     const data = await readFile(this.accountAuthPath(name));
     await mkdir(this.codexHome,{recursive:true});
     await atomicCredentialWrite(this.codexAuthPath(),data);
-    const state = await this.loadState();
-    state.active = name;
-    await this.saveState(state);
+    // Preserve independently updated registrations and quota markers.
+    const latest = await this.loadState();
+    latest.active = name;
+    await this.saveState(latest);
   }
 
   async useAccount(name: string): Promise<string> {

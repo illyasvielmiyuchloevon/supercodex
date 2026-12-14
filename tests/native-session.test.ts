@@ -9,6 +9,8 @@ import { requestSteer, readPendingControls, controlPendingDir } from "../src/con
 import type { CodexRunResult } from "../src/types.js";
 import { CodexAuthManager } from "../src/auth.js";
 import { defaultAppServerOptions } from "../src/app-server.js";
+import { patchSessionSettings, readSessionSettings } from "../src/settings.js";
+import { saveNativeSessionInfo } from "../src/native-session-info.js";
 
 function result(threadId:string, overrides:Partial<CodexRunResult>={}):CodexRunResult {
   return {returnCode:0,classification:"success",threadId,turnId:"turn",promptPath:"prompt",eventLogPath:"events",stderrPath:"stderr",durationSeconds:0,command:["codex","app-server"],...overrides};
@@ -233,4 +235,45 @@ test("terminal frontends share startup defaults without changing native options"
   assert.equal(line.keepAlive,false);
   assert.deepEqual(tui,{...line,keepAlive:true});
   assert.equal(input.appServerOptions.streamConsole,true);
+});
+
+
+test("queued account selection shares the session lease and dry-run leaves credentials untouched",async()=>{
+  const root=await project();
+  const manager=new CodexAuthManager({codexHome:join(root,"codex"),root:join(root,"accounts")});
+  await mkdir(manager.codexHome,{recursive:true});
+  const a=JSON.stringify({OPENAI_API_KEY:"fixture-a"}),b=JSON.stringify({OPENAI_API_KEY:"fixture-b"});
+  await writeFile(manager.codexAuthPath(),a);await manager.captureCurrent("a");
+  await writeFile(manager.codexAuthPath(),b);await manager.captureCurrent("b");
+  await patchSessionSettings(root,{pendingAuthName:"a"});
+  const config=defaultNativeSessionConfig(root,{initialPrompt:"Inspect",authManager:manager});
+  await new NativeSession({...config,dryRun:true}).run();
+  assert.equal(await readFile(manager.codexAuthPath(),"utf8"),b);
+  assert.equal((await readSessionSettings(root)).pendingAuthName,"a");
+  const release=await manager.acquireRoutingLease();
+  try{
+    const {runner}=recorder(result("native"));
+    await assert.rejects(new NativeSession(config,runner).run(),/holds the shared Codex account lease/);
+    assert.equal((await readSessionSettings(root)).pendingAuthName,"a");
+  }finally{await release();}
+  const runner:Runner={async run(){
+    assert.equal(await readFile(manager.codexAuthPath(),"utf8"),a);
+    await assert.rejects(manager.acquireRoutingLease(),/holds the shared Codex account lease/);
+    return result("native");
+  }};
+  assert.equal(await new NativeSession(config,runner).run(),0);
+  assert.equal((await readSessionSettings(root)).pendingAuthName,null);
+  const later=await manager.acquireRoutingLease();await later();
+});
+
+test("explicit goal thread selection follows the latest native observation",async()=>{
+  const root=await project();
+  await saveSessionRecord(root,{thread_id:"native",goal_objective:"Old goal"});
+  await saveNativeSessionInfo(root,undefined,{threadId:"native",agents:[],goal:{objective:"Current goal",status:"paused"}});
+  const {runner,calls}=recorder(result("native"));
+  await new NativeSession(defaultNativeSessionConfig(root,{initialPrompt:"/goal Current goal"}),runner).run();
+  assert.equal(calls[0]?.threadId,"native");
+  await saveNativeSessionInfo(root,undefined,{threadId:"native",agents:[],goal:null});
+  await new NativeSession(defaultNativeSessionConfig(root,{initialPrompt:"/goal Current goal"}),runner).run();
+  assert.equal(calls[1]?.threadId,null);
 });

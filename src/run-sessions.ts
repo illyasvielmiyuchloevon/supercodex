@@ -35,8 +35,7 @@ interface RunSessionsPayload {
 
 export async function listRunSessions(projectInput: string,codexHome=defaultCodexHome()): Promise<RunSessionSummary[]> {
   const project = resolve(projectInput);
-  const supercodexSessions=await listLocalRuns(project);
-  const codexSessions=await listCodexSessionsForProject(project,codexHome);
+  const [supercodexSessions,codexSessions]=await Promise.all([listLocalRuns(project),listCodexSessionsForProject(project,codexHome)]);
   return mergeRunSessions(supercodexSessions,codexSessions).sort(compareRunSessions);
 }
 
@@ -61,7 +60,8 @@ async function listLocalRuns(project:string):Promise<RunSessionSummary[]>{
  * existing SuperCodex run IDs, not additional threads omitted by Codex. */
 export async function listNativeThreadSessions(projectInput:string,request:(method:string,params:JsonObject)=>Promise<JsonObject>):Promise<RunSessionSummary[]>{
   const project=resolve(projectInput);
-  const local=await listLocalRuns(project);
+  const localByThread=new Map<string,RunSessionSummary>();
+  for(const row of await listLocalRuns(project))if(row.threadId&&!localByThread.has(row.threadId))localByThread.set(row.threadId,row);
   const rows=new Map<string,RunSessionSummary>();
   let cursor:string|undefined;
   const seen=new Set<string>();
@@ -71,7 +71,7 @@ export async function listNativeThreadSessions(projectInput:string,request:(meth
     for(const item of response.data){
       if(!isObject(item)||typeof item.id!=="string"||!item.id||typeof item.cwd!=="string"||!sameProjectPath(item.cwd,project))continue;
       if(rows.has(item.id))continue;
-      const existing=local.find(row=>row.threadId===item.id);
+      const existing=localByThread.get(item.id);
       const runId=existing?.runId??sanitizeRunId("codex-"+item.id);
       const time=typeof item.updatedAt==="number"&&Number.isFinite(item.updatedAt)?item.updatedAt*1000:0;
       const date=time>0&&time<=8640000000000000?new Date(time).toISOString():null;
@@ -137,7 +137,7 @@ export async function bindSavedThread(project: string, fromRunId: string, option
     title: firstString(options.title, session.title, session.name),
     preview: session.preview,
     goal_status: snapshot.goalStatus,
-    goal_objective: session.goal_objective,
+    goal_objective: snapshot.nativeInfo.goal === null ? undefined : firstString(snapshot.nativeInfo.goal?.objective, session.goal_objective),
   }, next);
   return next;
 }
@@ -260,24 +260,21 @@ async function collectJsonlFiles(root: string): Promise<string[]> {
 }
 
 async function readCodexSessionForProject(project: string, filePath: string): Promise<RunSessionSummary | null> {
-  const metadata = await readCodexSessionMetadata(filePath);
-  if (!metadata?.id || !metadata.cwd || !sameProjectPath(metadata.cwd, project)) {
-    return null;
-  }
+  const metadata = await readCodexHistoryIndex(filePath, project);
+  if (!metadata) return null;
 
   const runId = sanitizeRunId(`codex-${metadata.id}`);
   const root = supercodexDataRoot(project, runId);
   const sessionPath = join(root, "session.json");
   const runtimePath = join(root, "runtime.json");
-  const [fileStat, rootStat, sessionStat, runtimeStat] = await Promise.all([
-    statIfPresent(filePath),
+  const [rootStat, sessionStat, runtimeStat] = await Promise.all([
     statIfPresent(root),
     statIfPresent(sessionPath),
     statIfPresent(runtimePath),
   ]);
   const hasSession = Boolean(sessionStat);
   const hasRuntime = Boolean(runtimeStat);
-  const mtimeMs = Math.max(fileStat?.mtimeMs ?? 0, rootStat?.mtimeMs ?? 0, sessionStat?.mtimeMs ?? 0,
+  const mtimeMs = Math.max(metadata.mtimeMs, rootStat?.mtimeMs ?? 0, sessionStat?.mtimeMs ?? 0,
     runtimeStat?.mtimeMs ?? 0, metadata.timestamp ? Date.parse(metadata.timestamp) || 0 : 0);
 
   return {
@@ -295,7 +292,7 @@ async function readCodexSessionForProject(project: string, filePath: string): Pr
     cwd: metadata.cwd,
     nativePath: filePath,
     originator: metadata.originator,
-    preview: await readNativeSessionPreview(filePath),
+    preview: metadata.preview,
   };
 }
 
@@ -304,101 +301,71 @@ function sessionPreview(value: string | null | undefined): string | null {
   return value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240) || null;
 }
 
-// Read only a bounded prefix and only actual user-authored message content.
-async function readNativeSessionPreview(path: string): Promise<string | null> {
-  try {
-    const handle = await open(path, "r");
-    try {
-      const buffer = Buffer.alloc(64 * 1024);
-      const {bytesRead} = await handle.read(buffer, 0, buffer.length, 0);
-      for (const line of buffer.subarray(0, bytesRead).toString("utf8").split(/\r?\n/)) {
-        let record: unknown;
-        try { record = JSON.parse(line); } catch { continue; }
-        if (!isObject(record) || !isObject(record.payload)) continue;
-        const item = record.payload;
-        if (record.type === "event_msg" && item.type === "user_message") return sessionPreview(firstString(item.message));
-        if (record.type === "response_item" && item.type === "message" && item.role === "user") {
-          const text = Array.isArray(item.content) ? item.content.filter(isObject).map(c=>firstString(c.text)??"").join(" ") : firstString(item.content);
-          // Avoid exposing injected environment instructions as user previews.
-          if (text && !/^\s*<(?:environment_context|user_instructions)>/i.test(text)) return sessionPreview(text);
+// The first 64 KiB contains both metadata and the bounded preview. Extend
+// only a long first record, up to the existing 1 MiB metadata limit.
+async function readCodexHistoryIndex(filePath:string,project:string):Promise<{
+  id:string;cwd:string;timestamp:string|null;originator:string|null;source:string|null;preview:string|null;mtimeMs:number;
+}|null>{
+  try{
+    const handle=await open(filePath,"r");
+    try{
+      const buffer=Buffer.alloc(64*1024);
+      const {bytesRead}=await handle.read(buffer,0,buffer.length,0);
+      const prefix=Buffer.from(buffer.subarray(0,bytesRead));
+      let first=prefix;
+      const newline=first.indexOf(0x0a);
+      if(newline<0){
+        const chunks=[prefix];let position=bytesRead;
+        while(position<1024*1024){
+          const {bytesRead:count}=await handle.read(buffer,0,Math.min(buffer.length,1024*1024-position),position);
+          if(!count)break;
+          const chunk=buffer.subarray(0,count);
+          const end=chunk.indexOf(0x0a);
+          chunks.push(Buffer.from(end<0?chunk:chunk.subarray(0,end)));
+          position+=count;
+          if(end>=0)break;
         }
-      }
-      return null;
-    } finally { await handle.close(); }
-  } catch { return null; }
+        first=Buffer.concat(chunks);
+      }else first=first.subarray(0,newline);
+      const record:unknown=JSON.parse(first.toString("utf8"));
+      if(!isObject(record)||record.type!=="session_meta"||!isObject(record.payload))return null;
+      const payload=record.payload;
+      const id=firstString(payload.id),cwd=firstString(payload.cwd);
+      if(!id||!cwd||!sameProjectPath(cwd,project))return null;
+      return {id,cwd,timestamp:firstString(payload.timestamp,record.timestamp),originator:firstString(payload.originator),
+        source:firstString(payload.source),preview:previewFromPrefix(prefix.toString("utf8")),mtimeMs:(await handle.stat()).mtimeMs};
+    }finally{await handle.close();}
+  }catch{return null;}
 }
 
-async function readCodexSessionMetadata(filePath: string): Promise<{ id: string | null; cwd: string | null; timestamp: string | null; originator: string | null; source: string | null } | null> {
-  let firstLine: string;
-  try {
-    firstLine = (await readFirstLine(filePath)).trim();
-  } catch {
-    return null;
-  }
-  if (!firstLine) {
-    return null;
-  }
-
-  let parsed: JsonObject;
-  try {
-    parsed = JSON.parse(firstLine) as JsonObject;
-  } catch {
-    return null;
-  }
-  if (parsed.type !== "session_meta" || !isObject(parsed.payload)) {
-    return null;
-  }
-  const payload = parsed.payload;
-  return {
-    id: firstString(payload.id),
-    cwd: firstString(payload.cwd),
-    timestamp: firstString(payload.timestamp, parsed.timestamp),
-    originator: firstString(payload.originator),
-    source: firstString(payload.source),
-  };
-}
-
-async function readFirstLine(filePath: string): Promise<string> {
-  const handle = await open(filePath, "r");
-  try {
-    const chunks: Buffer[] = [];
-    const buffer = Buffer.alloc(64 * 1024);
-    let position = 0;
-    let total = 0;
-    const maxBytes = 1024 * 1024;
-    while (total < maxBytes) {
-      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, maxBytes - total), position);
-      if (bytesRead === 0) {
-        break;
-      }
-      const chunk = buffer.subarray(0, bytesRead);
-      const newlineIndex = chunk.indexOf(0x0a);
-      if (newlineIndex >= 0) {
-        chunks.push(chunk.subarray(0, newlineIndex));
-        break;
-      }
-      chunks.push(Buffer.from(chunk));
-      position += bytesRead;
-      total += bytesRead;
+function previewFromPrefix(text:string):string|null{
+  for(const line of text.split(/\r?\n/)){
+    let record:unknown;
+    try{record=JSON.parse(line);}catch{continue;}
+    if(!isObject(record)||!isObject(record.payload))continue;
+    const item=record.payload;
+    if(record.type==="event_msg"&&item.type==="user_message")return sessionPreview(firstString(item.message));
+    if(record.type==="response_item"&&item.type==="message"&&item.role==="user"){
+      const value=Array.isArray(item.content)?item.content.filter(isObject).map(c=>firstString(c.text)??"").join(" "):firstString(item.content);
+      // Environment context is not a user-authored preview.
+      if(value&&!/^\s*<(?:environment_context|user_instructions)>/i.test(value))return sessionPreview(value);
     }
-    return Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
-  } finally {
-    await handle.close();
   }
+  return null;
 }
 
 function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions: RunSessionSummary[]): RunSessionSummary[] {
   const result: RunSessionSummary[] = [];
   const seenRunIds = new Set<string>();
-  const seenThreadIds = new Set<string>();
+  const byThreadId = new Map<string, RunSessionSummary>();
   const add = (session: RunSessionSummary) => {
     const runId = sanitizeRunId(session.runId);
     const threadId = session.threadId;
     if (seenRunIds.has(runId)) {
       return;
     }
-    if (threadId && seenThreadIds.has(threadId)) {
-      const existing = result.find(item => item.threadId === threadId);
+    if (threadId && byThreadId.has(threadId)) {
+      const existing = byThreadId.get(threadId);
       if (existing && !existing.preview && session.preview) existing.preview = session.preview;
       if (existing && !existing.name && session.name) existing.name=session.name;
       if (existing && !existing.nativePath && session.nativePath) existing.nativePath=session.nativePath;
@@ -406,7 +373,7 @@ function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions
     }
     seenRunIds.add(runId);
     if (threadId) {
-      seenThreadIds.add(threadId);
+      byThreadId.set(threadId, session);
     }
     result.push(session);
   };

@@ -77,7 +77,8 @@ export function agentTuiConfigPaths(projectInput: string, runId?: string | null,
   if (custom) {
     paths.push(custom);
   }
-  return paths;
+  // Keep the highest-priority occurrence if a custom path repeats a built-in path.
+  return paths.filter((path,index)=>paths.lastIndexOf(path)===index);
 }
 
 export async function readAgentTuiConfig(
@@ -89,16 +90,18 @@ export async function readAgentTuiConfig(
   let merged: AgentTuiConfig = {};
   const sourceFiles: string[] = [];
 
-  for (const path of agentTuiConfigPaths(project, runId, env)) {
-    const data = await readAgentTuiConfigFile(path);
-    if (!data) continue;
-    merged = mergeAgentTuiConfig(merged, data);
-    sourceFiles.push(path);
+  const paths=agentTuiConfigPaths(project,runId,env);
+  const [files,preference]=await Promise.all([
+    Promise.all(paths.map(readAgentTuiConfigFile)),
+    readJson<{language?:unknown}>(join(resolve(project),".supercodex","tui-language.json"),{}),
+  ]);
+  for(const [index,data] of files.entries()){
+    if(!data)continue;
+    merged=mergeAgentTuiConfig(merged,data);
+    sourceFiles.push(paths[index]!);
   }
-
   merged = mergeAgentTuiConfig(merged, configFromEnvironment(env));
-  // The explicit interactive choice is project-scoped and survives changing runs.
-  const preference = await readJson<{language?:unknown}>(join(resolve(project),".supercodex","tui-language.json"),{});
+  // The explicit interactive choice is project-scoped.
   const language = normalizeTuiLanguage(preference?.language) ?? merged.language ?? "auto";
   const themeMode = merged.themeMode ?? "auto";
   return {
@@ -187,9 +190,6 @@ export function inferTerminalThemeMode(env: NodeJS.ProcessEnv = process.env): Ag
     if (typeof background === "number") {
       return background >= 7 ? "light" : "dark";
     }
-  }
-  if (env.WT_SESSION && env.TERM_PROGRAM === "Windows_Terminal") {
-    return "dark";
   }
   return "dark";
 }

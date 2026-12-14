@@ -92,20 +92,14 @@ const builtinThemes: Record<string, Record<AgentTuiResolvedMode, Palette>> = {
     dark: supercodexDark,
     light: opencodeLight,
   },
-  supervisor: {
-    dark: supercodexDark,
-    light: opencodeLight,
-  },
-  agent: {
-    dark: supercodexDark,
-    light: opencodeLight,
-  },
 };
 
 export function themeForStatus(status: JsonObject, config: AgentTuiConfig = {}): AgentTuiTheme {
   const running = status.runtimeStatus === "running";
   const mode = config.resolvedMode ?? (config.themeMode === "light" ? "light" : "dark");
-  const selected = builtinThemes[config.theme ?? "opencode"] ?? builtinThemes.opencode!;
+  // Historical theme names are aliases, not separate palettes.
+  const name = config.theme === "supervisor" || config.theme === "agent" ? "supercodex" : config.theme ?? "opencode";
+  const selected = builtinThemes[name] ?? builtinThemes.opencode!;
   const palette = {
     ...(selected[mode] ?? selected.dark),
     ...(config.colors ?? {}),

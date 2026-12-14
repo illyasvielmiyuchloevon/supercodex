@@ -109,3 +109,21 @@ test("language auto-detection, aliases, persistence and all command translations
     for(const width of [48,100])assert.ok(slashHelpText(locale,width).split("\n").every(line=>displayCellWidth(line)<=width));
   }
 });
+
+
+test("repeated TUI config paths are read once at their highest precedence",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-tui-config-repeat-"));
+  const projectConfig=join(project,".supercodex","tui.json");
+  await mkdir(join(project,".supercodex","runtime"),{recursive:true});
+  await writeFile(projectConfig,JSON.stringify({theme:"studio",colors:{primary:"#111111"}}));
+  await writeFile(join(project,".supercodex","runtime","tui.json"),JSON.stringify({theme:"supercodex",colors:{primary:"#222222",muted:"#333333"}}));
+  const env={SUPERCODEX_TUI_CONFIG:projectConfig};
+  const paths=agentTuiConfigPaths(project,"default",env);
+  assert.equal(paths.length,2);
+  assert.equal(paths.at(-1),projectConfig);
+  const result=await readAgentTuiConfig(project,"default",{env});
+  assert.equal(result.theme,"studio");
+  assert.equal(result.colors?.primary,"#111111");
+  assert.equal(result.colors?.muted,"#333333");
+  assert.deepEqual(result.sourceFiles,paths);
+});
