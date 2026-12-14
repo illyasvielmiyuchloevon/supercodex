@@ -51,6 +51,7 @@ import { PickerOverlay, type AgentPickerRecord } from "./opentui/picker";
 import { AgentPrompt } from "./opentui/prompt";
 import { SessionTranscript, type SessionTranscriptHandle } from "./opentui/session-view";
 import { StatusSidebar } from "./opentui/status-sidebar";
+import { ActivityInspector, type ActivityInspectorHandle } from "./opentui/activity-inspector.js";
 import { activityGlyph, filterSavedSessions, brief } from "./opentui/studio-layout.js";
 import { applyTerminalTitle, consoleOptionsForSelectionCopy, copyRendererSelection, handleCtrlCCopyOnly, restoreTerminalTitle, terminalTitleForRun } from "./opentui/terminal-lifecycle";
 import { themeForStatus } from "./opentui/theme";
@@ -78,6 +79,7 @@ export interface OpenTuiViewProps {
   promptInputReady?: (textarea: TextareaRenderable) => void;
   supervisorActive?: boolean;
   structuredByDefault?: boolean;
+  activityInspectorByDefault?: boolean;
   onShowSessions?: () => void | Promise<void>;
   onShowAgents?: () => void | Promise<void>;
   onInspectAgent?: (id:string) => void | Promise<void>;
@@ -101,6 +103,8 @@ export interface OpenTuiViewProps {
 
 export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   let transcriptView: SessionTranscriptHandle | undefined;
+  let inspectorHandle: ActivityInspectorHandle | undefined;
+  const [inspectorOpen,setInspectorOpen]=createSignal(Boolean(props.activityInspectorByDefault));
   const renderer = useRenderer();
   const dimensions = useTerminalDimensions();
   const [interactionSelection, setInteractionSelection] = createSignal(props.interactionSelection ?? 0);
@@ -119,6 +123,8 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   });
   const currentInteraction = createMemo(() => props.interactions[0] ?? null);
   const dialogs = createMemo(() => props.dialogs ?? []);
+  createEffect(()=>{if(currentInteraction()||dialogs().length||props.picker)setInspectorOpen(false);});
+  const toggleInspector=()=>{if(!currentInteraction()&&!dialogs().length&&!props.picker&&dimensions().width>=42&&dimensions().height>=15)setInspectorOpen(v=>!v);};
   const interactionPicker = createMemo(() => {
     const interaction = currentInteraction();
     return interaction && (interaction.method !== "item/tool/requestUserInput" || interaction.choices.length > 0) ? interactionPickerRecord(interaction) : null;
@@ -181,11 +187,12 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
       toggleSidebar();
       return;
     }
-    if (currentInteraction() && ["f3","f4","f5","f6"].includes(event.name)) {consumeKey(event);return;}
+    if (currentInteraction() && ["f3","f4","f5","f6","f7"].includes(event.name)) {consumeKey(event);return;}
     if (event.name === "f3") {consumeKey(event);setStructured(v=>!v);transcriptView?.scrollToBottom();return;}
     if (event.name === "f4") {consumeKey(event);setStructured(true);setExpandTools(v=>!v);return;}
     if (event.name === "f5" && props.onShowSessions) {consumeKey(event);void props.onShowSessions();return;}
     if (event.name === "f6" && props.onShowAgents) {consumeKey(event);void props.onShowAgents();return;}
+    if (event.name === "f7") {consumeKey(event);toggleInspector();return;}
     if (event.ctrl && event.name === "y") {
       event.preventDefault();
       void copyRendererSelection(renderer).then((copied) => props.onSelectionCopied?.(copied));
@@ -255,7 +262,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           interactionPending={Boolean(currentInteraction())}
           onSubmit={props.onSubmit}
           recordHistory={!currentInteraction()}
-          suppressPalette={Boolean(interactionPicker() || activePicker())}
+          suppressPalette={Boolean(interactionPicker() || activePicker() || inspectorOpen())}
           onCommandChoice={props.onCommandChoice}
           picker={promptPicker()}
           pickerSelection={pickerSelection()}
@@ -269,7 +276,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           onStopRequest={props.onStopRequest}
           onExit={props.onExit}
         />
-        <SessionFooter status={props.status} interactions={props.interactions} messages={props.messages ?? []} lineCount={props.transcript.length} tuiConfig={props.tuiConfig} theme={theme()} sidebarVisible={sidebarWidth() > 0} onToggleSidebar={toggleSidebar} structured={props.structuredByDefault===undefined?undefined:structured()} expanded={expandTools()} onToggleStructured={()=>{if(!currentInteraction()){setStructured(v=>!v);transcriptView?.scrollToBottom();}}} onToggleTools={()=>{if(!currentInteraction()){setStructured(true);setExpandTools(v=>!v);}}} onShowSessions={currentInteraction()?undefined:props.onShowSessions} onShowAgents={currentInteraction()?undefined:props.onShowAgents} />
+        <SessionFooter status={props.status} interactions={props.interactions} messages={props.messages ?? []} lineCount={props.transcript.length} tuiConfig={props.tuiConfig} theme={theme()} sidebarVisible={sidebarWidth() > 0} onToggleSidebar={toggleSidebar} structured={props.structuredByDefault===undefined?undefined:structured()} expanded={expandTools()} onToggleStructured={()=>{if(!currentInteraction()){setStructured(v=>!v);transcriptView?.scrollToBottom();}}} onToggleTools={()=>{if(!currentInteraction()){setStructured(true);setExpandTools(v=>!v);}}} onShowSessions={currentInteraction()?undefined:props.onShowSessions} onShowAgents={currentInteraction()?undefined:props.onShowAgents} onShowActivity={currentInteraction()?undefined:toggleInspector} />
         {floatingPicker() && (
           <PickerOverlay
             picker={floatingPicker()!}
@@ -280,6 +287,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
             onClose={closeFloatingPicker}
           />
         )}
+        {inspectorOpen()&&!currentInteraction()&&!dialogs().length&&!activePicker() && <ActivityInspector messages={props.messages??[]} width={dimensions().width} height={dimensions().height} theme={theme()} onClose={()=>setInspectorOpen(false)} ref={handle=>inspectorHandle=handle}/>}
       </OpenTuiErrorBoundary>
       <ToastStack toasts={props.toasts ?? []} theme={theme()} />
       <DialogHost
@@ -294,8 +302,10 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   );
 
   function handleOverlayKey(event: KeyEvent): boolean {
+    if(event.defaultPrevented)return true;
     const dialog = dialogs().at(-1);
     if (dialog && handleDialogKey(event, dialog)) return true;
+    if(inspectorOpen()&&!currentInteraction()&&!activePicker()&&!dialog&&inspectorHandle)return inspectorHandle.handleKey(event);
     return handlePickerKey(event);
   }
 
@@ -353,7 +363,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
       const selected = picker.options[clampSelection(keyboardPickerSelection(), picker.options.length)];
       if (selected) {
         void chooseKeyboardPickerOption(selected.id);
-      } else {
+      } else if(!picker.searchable) {
         closeKeyboardPicker();
       }
       return true;
@@ -420,7 +430,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
       selectKeyboardPickerOption(0);
       return;
     }
-    const next = (keyboardPickerSelection() + delta + count) % count;
+    const next = ((keyboardPickerSelection() + delta) % count + count) % count;
     selectKeyboardPickerOption(next);
   }
 
