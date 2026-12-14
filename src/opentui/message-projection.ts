@@ -32,7 +32,7 @@ export interface TuiMessage {
   metadata?: JsonObject;
 }
 
-export interface TuiMessageProjectionSnapshot {
+interface TuiMessageProjectionSnapshot {
   messages: TuiMessage[];
   totalMessages: number;
   truncatedMessages: number;

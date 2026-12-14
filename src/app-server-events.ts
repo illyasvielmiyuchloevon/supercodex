@@ -1,7 +1,7 @@
 import type { JsonObject } from "./types.js";
 import { fileChangeCount, summarizeFileChanges } from "./file-change-summary.js";
 
-export interface AppServerNotificationSummary {
+interface AppServerNotificationSummary {
   text: string;
   stream?: "stderr" | "stdout";
   inline?: boolean;

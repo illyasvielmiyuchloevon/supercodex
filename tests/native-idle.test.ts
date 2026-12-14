@@ -35,6 +35,7 @@ test("connected runtime retains its native thread ID",async()=>{
 
 test("only the live connection's native request ID can receive an approval response",async()=>{
   const project=await mkdtemp(join(tmpdir(),"native-response-id-"));
+  await saveRuntimeRecord(project,{status:"running"});
   const record=await captureInteractionRequest(project,{id:42,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["accept","decline"]}});
   await chooseInteraction(project,record.id,"decline");
   const [response]=await readInteractionResponses(project);

@@ -246,7 +246,9 @@ export async function handleAttachInput(
   const parsed = parseSlashCommand(line);
   if (!parsed) return false;
   const { command, arg } = parsed;
-  if (options.historyOnly && ["approve","approve-session","deny","cancel","answer","interrupt","pause"].includes(command)) {
+  const answering=["approve","approve-session","deny","cancel","answer"].includes(command);
+  if ((options.historyOnly&&(answering||command==="interrupt"||command==="pause"))
+      || (answering&&!isLiveRuntimeStatus((await loadRuntimeRecord(project,runId)).status))) {
     console.log("No live native session. Send a message to continue.");
     return false;
   }

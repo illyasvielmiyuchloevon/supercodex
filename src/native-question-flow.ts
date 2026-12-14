@@ -2,7 +2,15 @@ import type { InteractionRecord } from "./interactions.js";
 import type { JsonObject } from "./types.js";
 import { tr, type TuiLocale } from "./tui-i18n.js";
 export interface QuestionDraft {answers:Record<string,string[]>;freeform?:boolean}
-export interface NativeQuestion {id:string;text:string;header:string;allowOther:boolean;secret:boolean;options:Array<{label:string;description:string}>}
+
+/** Keep partial answers only while their native request is pending. */
+export function retainQuestionDrafts(drafts:Record<string,QuestionDraft>,pending:InteractionRecord[]):Record<string,QuestionDraft>{
+  const live=new Set(pending.filter(record=>record.method==="item/tool/requestUserInput").map(record=>record.id));
+  const entries=Object.entries(drafts);
+  const retained=entries.filter(([id])=>live.has(id));
+  return retained.length===entries.length?drafts:Object.fromEntries(retained);
+}
+interface NativeQuestion {id:string;text:string;header:string;allowOther:boolean;secret:boolean;options:Array<{label:string;description:string}>}
 const object=(v:unknown):v is JsonObject=>!!v&&typeof v==="object"&&!Array.isArray(v);
 export function nativeQuestions(record:InteractionRecord):NativeQuestion[]{
   return (Array.isArray(record.params.questions)?record.params.questions:[]).filter(object).flatMap(q=>{

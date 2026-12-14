@@ -3,7 +3,7 @@ import test from "node:test";
 import {mkdtemp,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {advanceQuestion,questionStep,questionView} from "../src/native-question-flow.js";
+import {advanceQuestion,questionStep,questionView,retainQuestionDrafts} from "../src/native-question-flow.js";
 import {recentNativeEvents,redactNativeValue} from "../src/native-events.js";
 import type {InteractionRecord} from "../src/interactions.js";
 const record:InteractionRecord={id:"r",requestId:1,method:"item/tool/requestUserInput",status:"pending",title:"questions",summary:"",choices:[],params:{questions:[
@@ -28,4 +28,14 @@ test("event inspector preserves method and structured parameters and redacts cre
  await writeFile(path,[{method:"thread/goal/updated",params:{goal:{status:"active",tokensUsed:42}}},{method:"account/updated",params:{accessToken:"secret"}}].map(x=>JSON.stringify(x)).join("\n")+"\n");
  assert.deepEqual(await recentNativeEvents(path,"thread/goal"),[{method:"thread/goal/updated",params:{goal:{status:"active",tokensUsed:42}}}]);
  assert.deepEqual(redactNativeValue({refresh_token:"x",tokensUsed:42}),{refresh_token:"[redacted]",tokensUsed:42});
+});
+
+test("partial answers are retained only for still-pending native questions",()=>{
+  const request=(id:string,method="item/tool/requestUserInput"):InteractionRecord=>({id,method} as InteractionRecord);
+  const drafts={first:{answers:{q:["first"]}},second:{answers:{q:["second"]},freeform:true},approval:{answers:{q:["wrong kind"]}}};
+  const retained=retainQuestionDrafts(drafts,[request("second"),request("approval","item/commandExecution/requestApproval")]);
+  assert.deepEqual(retained,{second:drafts.second});
+  assert.equal(retainQuestionDrafts(retained,[request("second")]),retained);
+  assert.deepEqual(retainQuestionDrafts(retained,[]),{});
+  assert.deepEqual(retainQuestionDrafts({},[request("first")]),{});
 });

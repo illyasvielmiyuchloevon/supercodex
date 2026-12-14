@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, readdir, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -14,6 +14,7 @@ import { parseSlashCommand, shouldShowSlashPalette, slashCommandSuggestions } fr
 import { loadNativeSessionState, loadRuntimeRecord, saveRuntimeRecord, saveSessionRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
 import { saveNativeSessionInfo } from "../src/native-session-info.js";
+import { captureInteractionRequest, readInteractionResponses } from "../src/interactions.js";
 
 test("control queue stores and handles run-scoped steering requests", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-control-"));
@@ -467,4 +468,68 @@ test("workspace and run preferences share normalization without copying pending 
   assert.equal(fresh.pendingAuthName,undefined);
   await saveWorkspacePreferences(project,await readSessionSettings(project,"draft"));
   assert.deepEqual(JSON.parse(await readFile(workspacePath,"utf8")),{model:"native-model",reasoningEffort:null,autoRoute:false});
+});
+
+test("workspace defaults fill only missing run fields, including explicit null and false",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-settings-inheritance-"));
+  await saveWorkspacePreferences(project,{model:"workspace-model",reasoningEffort:"high",sandbox:"workspace-write",approvalPolicy:"on-request",autoRoute:true});
+  await patchSessionSettings(project,{model:"session-model",reasoningEffort:null,autoRoute:false,pendingAuthName:"queued"},"draft");
+  await initializeWorkspaceDraft(project,"draft");
+  const current=await readSessionSettings(project,"draft");
+  assert.equal(current.model,"session-model");
+  assert.equal(current.reasoningEffort,null);
+  assert.equal(current.autoRoute,false);
+  assert.equal(current.sandbox,"workspace-write");
+  assert.equal(current.approvalPolicy,"on-request");
+  assert.equal(current.pendingAuthName,"queued");
+  const path=settingsPath(project,"draft");
+  const contents=await readFile(path,"utf8");
+  await initializeWorkspaceDraft(project,"draft");
+  assert.equal(await readFile(path,"utf8"),contents);
+  // New tabs inherit explicit source preferences over workspace defaults.
+  await patchSessionSettings(project,{model:null,autoRoute:false,pendingAuthName:"old"},"source");
+  await patchSessionSettings(project,{approvalPolicy:"never"},"new");
+  await initializeWorkspaceDraft(project,"new","source");
+  const next=await readSessionSettings(project,"new");
+  assert.equal(next.model,null);
+  assert.equal(next.autoRoute,false);
+  assert.equal(next.reasoningEffort,"high");
+  assert.equal(next.approvalPolicy,"never");
+  assert.equal(next.pendingAuthName,undefined);
+});
+
+test("undefined and normalized no-op patches preserve settings and file timestamps",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-settings-noop-"));
+  assert.deepEqual(await patchSessionSettings(project,{model:undefined},"empty"),{});
+  await assert.rejects(stat(settingsPath(project,"empty")),error=>(error as NodeJS.ErrnoException).code==="ENOENT");
+  await patchSessionSettings(project,{model:"native",reasoningEffort:null,autoRoute:false,pendingAuthName:"queued"},"run");
+  const path=settingsPath(project,"run");
+  const current=await readSessionSettings(project,"run");
+  const fixed={...current,updatedAt:"2026-01-01T00:00:00.000Z"};
+  await writeFile(path,JSON.stringify(fixed,null,2)+"\n");
+  await utimes(path,new Date("2026-01-01T00:00:00Z"),new Date("2026-01-01T00:00:00Z"));
+  const before=await stat(path);
+  const contents=await readFile(path,"utf8");
+  const unchanged=await patchSessionSettings(project,{model:"  native  ",reasoningEffort:undefined,autoRoute:undefined,pendingAuthName:undefined,sandbox:undefined},"run");
+  assert.deepEqual(unchanged,fixed);
+  assert.equal(await readFile(path,"utf8"),contents);
+  assert.equal((await stat(path)).mtimeMs,before.mtimeMs);
+  const changed=await patchSessionSettings(project,{model:null,pendingAuthName:null},"run");
+  assert.equal(changed.model,null);
+  assert.equal(changed.pendingAuthName,null);
+  assert.equal(changed.reasoningEffort,null);
+  assert.equal(changed.autoRoute,false);
+  assert.notEqual(changed.updatedAt,fixed.updatedAt);
+  assert.deepEqual(await readSessionSettings(project,"run"),changed);
+});
+
+test("line attach to a finished run cannot queue replies to retained interaction records",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-finished-line-"));
+  const manager={} as CodexAuthManager;
+  const request=await captureInteractionRequest(project,{id:12,method:"item/commandExecution/requestApproval",params:{command:"old approval",availableDecisions:["accept","decline"]}},"finished");
+  await saveRuntimeRecord(project,{status:"finished"},"finished");
+  for(const command of ["/approve "+request.id,"/deny","/cancel","/answer stale","/interactions"]){
+    assert.equal(await handleAttachInput(project,"finished",command,manager),false);
+  }
+  assert.deepEqual(await readInteractionResponses(project,"finished"),[]);
 });

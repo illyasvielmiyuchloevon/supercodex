@@ -13,9 +13,11 @@ import {
   readInteractionResponses,
   readPendingInteractions,
 } from "../src/interactions.js";
+import { saveRuntimeRecord } from "../src/workspace.js";
 
 test("captures command approval request and writes selected response", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-interaction-"));
+  await saveRuntimeRecord(project,{status:"running"},"run-a");
   const request = {
     id: 42,
     method: "item/commandExecution/requestApproval",
@@ -48,6 +50,7 @@ test("captures command approval request and writes selected response", async () 
 
 test("answers request_user_input with freeform response", async () => {
   const project = await mkdtemp(join(tmpdir(), "supercodex-user-input-"));
+  await saveRuntimeRecord(project,{status:"running"},"default");
   await captureInteractionRequest(
     project,
     {
@@ -75,6 +78,7 @@ test("answers request_user_input with freeform response", async () => {
 
 test("multi-question input requires every ID and sends native response shape", async () => {
   const project=await mkdtemp(join(tmpdir(),"supercodex-multi-input-"));
+  await saveRuntimeRecord(project,{status:"running"},"run-multi");
   const record=await captureInteractionRequest(project,{id:7,method:"item/tool/requestUserInput",params:{questions:[
     {id:"language",question:"Language?",isOther:false,options:[{label:"Rust"},{label:"TypeScript"}]},
     {id:"scope",question:"Scope?",isOther:true,options:null},
@@ -89,6 +93,7 @@ test("multi-question input requires every ID and sends native response shape", a
 
 test("wrong approval choice never falls back to accept", async () => {
   const project=await mkdtemp(join(tmpdir(),"supercodex-bad-choice-"));
+  await saveRuntimeRecord(project,{status:"running"},"run");
   const record=await captureInteractionRequest(project,{id:8,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["accept","decline"]}},"run");
   await assert.rejects(chooseInteraction(project,record.id,"invalid","run"),/Invalid choice/);
   assert.equal((await readInteractionResponses(project,"run")).length,0);
@@ -97,6 +102,7 @@ test("wrong approval choice never falls back to accept", async () => {
 
 test("handling one native request preserves the other pending requests",async()=>{
   const project=await mkdtemp(join(tmpdir(),"supercodex-approval-isolation-"));
+  await saveRuntimeRecord(project,{status:"running"},"run");
   const request=(id:number)=>({id,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["accept","decline"]}});
   const first=await captureInteractionRequest(project,request(1),"run");
   const second=await captureInteractionRequest(project,request(2),"run");
@@ -117,6 +123,7 @@ test("handling one native request preserves the other pending requests",async()=
 
 test("malformed cached interactions are ignored rather than rendered as native choices",async()=>{
   const project=await mkdtemp(join(tmpdir(),"supercodex-invalid-interaction-"));
+  await saveRuntimeRecord(project,{status:"running"},"default");
   await captureInteractionRequest(project,{id:1,method:"item/commandExecution/requestApproval",params:{command:"npm test",availableDecisions:["decline"]}});
   const [record]=await readPendingInteractions(project);
   assert.ok(record);
@@ -126,4 +133,27 @@ test("malformed cached interactions are ignored rather than rendered as native c
   assert.deepEqual(await readPendingInteractions(project),[]);
   await writeFile(record.path,JSON.stringify(record));
   assert.equal((await readPendingInteractions(project)).length,1);
+});
+
+test("finished runs hide cached approvals and questions without rewriting historical files",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-finished-interactions-"));
+  const approval={id:9,method:"item/commandExecution/requestApproval",params:{command:"old command",availableDecisions:["accept","decline"]}};
+  const question={id:10,method:"item/tool/requestUserInput",params:{questions:[{id:"q",question:"old question",isOther:true,options:null}]}};
+  await saveRuntimeRecord(project,{status:"running"},"old");
+  await saveRuntimeRecord(project,{status:"connected"},"live");
+  const old=await captureInteractionRequest(project,approval,"old");
+  const oldQuestion=await captureInteractionRequest(project,question,"old");
+  const live=await captureInteractionRequest(project,approval,"live");
+  const records=await readPendingInteractions(project,"old");
+  assert.equal(records.length,2);
+  const contents=await Promise.all(records.map(record=>readFile(record.path,"utf8")));
+  await saveRuntimeRecord(project,{status:"finished"},"old");
+  assert.deepEqual(await readPendingInteractions(project,"old"),[]);
+  await assert.rejects(chooseInteraction(project,old.id,"accept","old"),/No pending/);
+  await assert.rejects(answerInteraction(project,"stale",oldQuestion.id,"old"),/No pending/);
+  assert.deepEqual(await readInteractionResponses(project,"old"),[]);
+  assert.deepEqual(await Promise.all(records.map(record=>readFile(record.path,"utf8"))),contents);
+  assert.deepEqual((await readPendingInteractions(project,"live")).map(record=>record.id),[live.id]);
+  await chooseInteraction(project,live.id,"decline","live");
+  assert.equal((await readInteractionResponses(project,"live")).length,1);
 });

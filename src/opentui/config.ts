@@ -4,7 +4,7 @@ import { normalizeTuiLanguage, resolveTuiLocale, type TuiLanguage, type TuiLocal
 import { defaultRunId, sanitizeRunId, supercodexDataRoot } from "../settings.js";
 import type { JsonObject } from "../types.js";
 
-export const agentTuiColorKeys = [
+const agentTuiColorKeys = [
   "background",
   "panel",
   "panelRaised",
@@ -21,7 +21,7 @@ export const agentTuiColorKeys = [
 ] as const;
 
 export type AgentTuiColorName = (typeof agentTuiColorKeys)[number];
-export type AgentTuiThemeMode = "dark" | "light" | "auto";
+type AgentTuiThemeMode = "dark" | "light" | "auto";
 export type AgentTuiResolvedMode = "dark" | "light";
 
 export interface AgentTuiConfig extends JsonObject {
@@ -36,7 +36,7 @@ export interface AgentTuiConfig extends JsonObject {
   sourceFiles?: string[];
 }
 
-export interface AgentTuiConfigReadOptions {
+interface AgentTuiConfigReadOptions {
   env?: NodeJS.ProcessEnv;
 }
 
@@ -115,7 +115,7 @@ export async function readAgentTuiConfig(
   };
 }
 
-export async function readAgentTuiConfigFile(path: string): Promise<AgentTuiConfig | null> {
+async function readAgentTuiConfigFile(path: string): Promise<AgentTuiConfig | null> {
   const text = await readText(path, "");
   if (!text.trim()) {
     return null;
@@ -160,7 +160,7 @@ export function normalizeAgentTuiConfig(value: unknown): AgentTuiConfig {
   return next;
 }
 
-export function mergeAgentTuiConfig(base: AgentTuiConfig, patch: AgentTuiConfig): AgentTuiConfig {
+function mergeAgentTuiConfig(base: AgentTuiConfig, patch: AgentTuiConfig): AgentTuiConfig {
   return {
     ...base,
     ...patch,
