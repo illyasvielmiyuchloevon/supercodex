@@ -44,7 +44,7 @@ Type `/` for commands, Enter to send, Shift/Alt/Ctrl+Enter or Ctrl+J for newline
 
 Multiple open conversations appear as tabs. Click a tab or press F8 to switch; F5 searches open and saved sessions and can create a blank tab. Switching never interrupts a native turn. Each tab keeps its own draft, transcript, settings and pending requests. Use `/close` to close the current tab and connection, or `/exit` to close all owned connections. Ordinary Codex authentication supports independent simultaneous App Server connections. The existing saved-account router retains its exclusive writable credential lease; other tabs remain browsable/editable and starting another thread releases idle connections without interrupting a running turn.
 
-Session discovery uses paginated `thread/list`; opening history uses `thread/read` with bounded local-file indexing as a fallback. Neither resumes execution. `/rename <name>` updates the native thread title; sending a message continues that thread through a fresh local control channel.
+Session discovery uses paginated `thread/list`; opening history uses `thread/read` or the local history fallback. Browsing is passive. A rendered history snapshot is kept separate from the live event log during continuation. `/rename <name>` updates the native thread title; sending a message continues that thread through a fresh local control channel.
 
 ## Managed OpenTUI
 
@@ -98,7 +98,7 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. CLI status and TUI share a thread-scoped snapshot; unrelated finished runtime records cannot supply another thread's logs or goal. Native Goal observations, including a clear, take precedence over saved fallbacks.
+`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. Both terminal views and event inspection share a byte-counted UTF-8 log reader; partial records wait for their newline, and detected truncation or file replacement resets the read cursor. Native items are scoped by thread and turn, final assistant text replaces its stream, and tool output never falls back to an unrelated item. When attaching directly, the available event log is preferred over re-reading the native session JSONL; older history can be opened separately. CLI status and TUI share a thread-scoped snapshot; unrelated finished runtime records cannot supply another thread's logs or goal. Native Goal observations, including a clear, take precedence over saved fallbacks.
 
 `supercodex init` initializes local runtime storage and adds `.supercodex/` to `.gitignore`. `supercodex status` and `supercodex doctor` inspect without writing project files. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach. The legacy shell command `supercodex interrupt --message "text"` queues a user message; use TUI `/interrupt` to stop the current turn.
 
