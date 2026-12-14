@@ -19,11 +19,11 @@ npm install -g @eirui/supercodex
 supercodex
 ```
 
-源码开发：`npm ci`、`npm test`、`npm run build`。
-
 ## TUI
 
-默认界面只显示会话、输入框、模型/账号/权限状态及 F1 Help。Studio 主题支持深浅色与现有自定义颜色。右栏仅显示实际收到的 Codex 原生 Goal、Plan、子代理；没有原生数据或窗口过窄时默认隐藏。F2 可手动切换。
+工作台包含会话、输入框、模型/账号/权限状态及 F1 Help。右栏仅显示实际收到的 Codex 原生 Goal、Plan、子代理；没有原生数据或窗口过窄时隐藏。F2 可手动切换。
+
+TUI 配置按项目 `.supercodex/tui.json`、`.supercodex/runtime/tui.json`、命名 run 的 `tui.json`、`SUPERCODEX_TUI_CONFIG` 指定文件的顺序合并，再应用环境变量覆盖。项目已保存的语言偏好优先；非对象配置文件会被忽略。
 
 | 快捷键 | 功能 |
 |---|---|
@@ -97,7 +97,7 @@ RPC 复用当前连接，结果或错误只展示一次；元数据与审批响�
 
 ## 升级与运行状态
 
-`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。CLI 与 TUI 共用按线程归属的状态快照，原生 Goal 观测（包括清除目标）优先于历史回退记录。
+`.supercodex/runtime` 保存原生线程索引、会话偏好、已观察的 Goal/Plan/子代理状态、控制请求与交互记录。RPC 参数保持结构化，已观察的控制请求不会因归档失败而重放。原生事件、stderr 与运行诊断保存在本地。CLI 与 TUI 共用按线程归属的状态快照；其他线程的已结束运行记录不能提供当前线程的日志或 Goal。原生 Goal 观测（包括清除目标）优先于历史回退记录。
 
 `supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 
@@ -105,6 +105,6 @@ RPC 复用当前连接，结果或错误只展示一次；元数据与审批响�
 
 ## 验证
 
-`npm test` 包含协议、跨 turn、会话恢复、多问题回答与 OpenTUI 测试，并验证编译后的实际前端组件。测试场景和冒烟测试入口位于 `tests/`，不随 npm 包发布；实际认证 Codex 集成还需使用目标版本实机验证。
+源码开发先运行 `npm ci`，再运行 `npm test`（编译、协议、跨 turn、会话恢复、多问题回答及实际 OpenTUI 前端测试）。测试场景和冒烟测试入口位于 `tests/`，不随 npm 包发布；实际认证 Codex 集成还需使用目标版本实机验证。
 
 [English README](README.md)

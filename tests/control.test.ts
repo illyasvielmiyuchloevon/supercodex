@@ -9,9 +9,9 @@ import {
 } from "../src/tui.js";
 import { controlHandledDir, controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlObserved, markControlHandled } from "../src/control.js";
 import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
-import { readSessionSettings, patchSessionSettings } from "../src/settings.js";
+import { readSessionSettings, patchSessionSettings, settingsPath, initializeWorkspaceDraft, saveWorkspacePreferences, copySessionPreferences } from "../src/settings.js";
 import { parseSlashCommand, shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
-import { loadNativeSessionState, saveRuntimeRecord, saveSessionRecord } from "../src/workspace.js";
+import { loadNativeSessionState, loadRuntimeRecord, saveRuntimeRecord, saveSessionRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
 import { saveNativeSessionInfo } from "../src/native-session-info.js";
 
@@ -413,4 +413,58 @@ test("history binding uses the observed native objective and does not revive a c
   const snapshot=await loadNativeSessionState(project,second);
   assert.equal(snapshot.goalStatus,null);
   assert.equal(snapshot.session.goal_objective,undefined);
+});
+
+test("a finished runtime for a different thread cannot contaminate history continuation",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-history-stale-runtime-"));
+  await saveSessionRecord(project,{thread_id:"saved",title:"Saved",turn_id:"saved-turn",nativeSessionPath:"saved-history",lastEventLog:"saved-events",lastStderrLog:"saved-stderr",goal_status:"paused"},"old");
+  await saveRuntimeRecord(project,{thread_id:"other",turn_id:"other-turn",status:"finished",eventLogPath:"other-events",stderrPath:"other-stderr",nativeSessionPath:"other-history",goal_status:"active",classification:"failed"},"old");
+  const snapshot=await loadNativeSessionState(project,"old");
+  assert.equal(snapshot.session.thread_id,"saved");
+  assert.deepEqual(snapshot.runtime,{});
+  assert.equal(snapshot.goalStatus,"paused");
+  assert.equal((await loadRuntimeRecord(project,"old")).thread_id,"other");
+  const continued=await bindSavedThread(project,"old");
+  const bound=(await loadNativeSessionState(project,continued)).session;
+  assert.equal(bound.thread_id,"saved");
+  assert.equal(bound.nativeSessionPath,"saved-history");
+  assert.equal(bound.lastEventLog,"saved-events");
+  assert.equal(bound.lastStderrLog,"saved-stderr");
+  assert.equal(bound.turn_id,undefined);
+  // An actually live replacement still supersedes the saved thread.
+  await saveRuntimeRecord(project,{thread_id:"other",turn_id:"live-turn",status:"running",eventLogPath:"live-events"},"old");
+  const live=await loadNativeSessionState(project,"old");
+  assert.equal(live.session.thread_id,"other");
+  assert.equal(live.session.title,undefined);
+  assert.equal(live.runtime.eventLogPath,"live-events");
+});
+
+test("workspace and run preferences share normalization without copying pending controls",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-preferences-boundary-"));
+  await patchSessionSettings(project,{model:"previous"},"invalid");
+  const invalidPath=settingsPath(project,"invalid");
+  await writeFile(invalidPath,"null");
+  assert.deepEqual(await readSessionSettings(project,"invalid"),{});
+  assert.equal(await readFile(invalidPath,"utf8"),"null");
+  const workspacePath=join(project,".supercodex","workspace-preferences.json");
+  await writeFile(workspacePath,"null");
+  await initializeWorkspaceDraft(project,"empty");
+  assert.deepEqual(await readSessionSettings(project,"empty"),{});
+  await writeFile(workspacePath,JSON.stringify({model:"  native-model  ",reasoningEffort:null,autoRoute:false,pendingAuthName:"old",legacyMode:"supervisor"}));
+  await initializeWorkspaceDraft(project,"draft");
+  const draft=await readSessionSettings(project,"draft");
+  assert.equal(draft.model,"native-model");
+  assert.equal(draft.reasoningEffort,null);
+  assert.equal(draft.autoRoute,false);
+  assert.equal(draft.pendingAuthName,undefined);
+  assert.equal(draft.legacyMode,undefined);
+  await patchSessionSettings(project,{pendingAuthName:"queued"},"draft");
+  await copySessionPreferences(project,"draft","fresh");
+  const fresh=await readSessionSettings(project,"fresh");
+  assert.equal(fresh.model,"native-model");
+  assert.equal(fresh.reasoningEffort,null);
+  assert.equal(fresh.autoRoute,false);
+  assert.equal(fresh.pendingAuthName,undefined);
+  await saveWorkspacePreferences(project,await readSessionSettings(project,"draft"));
+  assert.deepEqual(JSON.parse(await readFile(workspacePath,"utf8")),{model:"native-model",reasoningEffort:null,autoRoute:false});
 });

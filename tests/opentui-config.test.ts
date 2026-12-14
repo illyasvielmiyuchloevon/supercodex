@@ -127,3 +127,17 @@ test("repeated TUI config paths are read once at their highest precedence",async
   assert.equal(result.colors?.muted,"#333333");
   assert.deepEqual(result.sourceFiles,paths);
 });
+
+test("non-object TUI config sources are ignored without replacing inherited preferences",async()=>{
+  const project=await mkdtemp(join(tmpdir(),"supercodex-tui-config-invalid-"));
+  await mkdir(join(project,".supercodex","runtime","runs","named"),{recursive:true});
+  const projectConfig=join(project,".supercodex","tui.json");
+  await writeFile(projectConfig,JSON.stringify({theme:"studio",language:"ja",colors:{primary:"#123456"}}));
+  await writeFile(join(project,".supercodex","runtime","tui.json"),"null");
+  await writeFile(join(project,".supercodex","runtime","runs","named","tui.json"),"[]");
+  const config=await readAgentTuiConfig(project,"named",{env:{}});
+  assert.equal(config.theme,"studio");
+  assert.equal(config.language,"ja");
+  assert.equal(config.colors?.primary,"#123456");
+  assert.deepEqual(config.sourceFiles,[projectConfig]);
+});

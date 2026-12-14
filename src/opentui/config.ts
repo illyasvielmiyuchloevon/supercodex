@@ -122,7 +122,7 @@ export async function readAgentTuiConfigFile(path: string): Promise<AgentTuiConf
   }
   try {
     const parsed = JSON.parse(text) as unknown;
-    return normalizeAgentTuiConfig(parsed);
+    return isObject(parsed) ? normalizeAgentTuiConfig(parsed) : null;
   } catch {
     return null;
   }

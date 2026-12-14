@@ -19,11 +19,13 @@ npm install -g @eirui/supercodex
 supercodex
 ```
 
-For source development: `npm ci`, `npm test`, `npm run build`. Native Goal requires `thread/goal/get` and `thread/goal/set`. Unsupported versions fail explicitly; no implicit continuation deadline is imposed. Optional `--timeout-seconds` and `--idle-timeout-seconds` still apply.
+Native Goal requires `thread/goal/get` and `thread/goal/set`. Unsupported versions fail explicitly; no implicit continuation deadline is imposed. Optional `--timeout-seconds` and `--idle-timeout-seconds` still apply.
 
 ## TUI
 
-The default interface contains the conversation, composer, a compact model/account/permission footer and F1 Help. Studio supports light/dark and existing custom themes. The sidebar displays only observed Codex Goal, Plan and subagents; it hides when there is no native content or the terminal is narrow. F2 toggles it.
+The workspace contains the conversation, composer, model/account/permission footer and F1 Help. The sidebar shows observed Codex Goal, Plan and subagents; it hides without native content or in narrow terminals. F2 toggles it.
+
+TUI configuration merges project `.supercodex/tui.json`, `.supercodex/runtime/tui.json`, named-run `tui.json`, and `SUPERCODEX_TUI_CONFIG` in that order, then environment overrides. The saved project language takes precedence. Invalid non-object files are ignored.
 
 | Key | Action |
 |---|---|
@@ -96,7 +98,7 @@ Register explicitly authorized accounts with `supercodex auth add --name NAME` a
 
 ## Runtime state and upgrade
 
-`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. CLI status and TUI share a thread-scoped snapshot; native Goal observations, including clearing a goal, take precedence over fallback records.
+`.supercodex/runtime` stores native thread references, session preferences, observed Goal/Plan/agent state, control requests and interaction records. RPC arguments stay structured; observed controls cannot be replayed if archival fails. Native event/stderr logs and runtime diagnostics remain local. CLI status and TUI share a thread-scoped snapshot; unrelated finished runtime records cannot supply another thread's logs or goal. Native Goal observations, including a clear, take precedence over saved fallbacks.
 
 `supercodex init` initializes local runtime storage and adds `.supercodex/` to `.gitignore`. `supercodex status` and `supercodex doctor` inspect without writing project files. `supercodex run --goal "objective"` starts a native goal; `supercodex run --run-id ID` reconnects a saved native session. For interactive questions use managed TUI or attach. The legacy shell command `supercodex interrupt --message "text"` queues a user message; use TUI `/interrupt` to stop the current turn.
 
@@ -104,6 +106,6 @@ Upgrade: SuperCodex does not generate or inject workflow instructions or read le
 
 ## Development
 
-Tests cover protocol creation and multi-turn goal observation, session recovery, run isolation, clarification and question responses. Run `npm test` (Node tests plus real OpenTUI renderer tests, including compiled production components). Fixtures and smoke runners live under `tests/` and are not shipped in the npm package. Real authenticated Codex compatibility also requires a manual integration run with the target CLI.
+Tests cover protocol creation and multi-turn goal observation, session recovery, run isolation, clarification and question responses. For source development, run `npm ci` then `npm test` (build, Node tests and real OpenTUI renderer tests, including compiled production components). Fixtures and smoke runners live under `tests/` and are not shipped in the npm package. Real authenticated Codex compatibility also requires a manual integration run with the target CLI.
 
 [中文说明](README.zh-CN.md)

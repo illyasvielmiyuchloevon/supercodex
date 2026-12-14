@@ -140,3 +140,42 @@ test("structured transcript suppresses routine lifecycle and native plan JSON wi
   projection.consumeEvent({method:"turn/completed",params:{turn:{status:"failed",error:{message:"fixture failure"}}}});
   assert.equal(projection.snapshot().messages[0]?.parts[0]?.text,"fixture failure");
 });
+
+test("explicit native tool output never attaches to the previous item",()=>{
+  const projection=new TuiMessageProjection();
+  projection.consumeEvent({method:"item/started",params:{item:{type:"commandExecution",id:"cmd-old",command:"old"}}});
+  projection.consumeEvent({method:"item/commandExecution/outputDelta",params:{itemId:"cmd-new",delta:"new output\n"}});
+  projection.consumeEvent({method:"item/commandExecution/outputDelta",params:{itemId:"cmd-old",delta:"old output\n"}});
+  projection.consumeEvent({method:"item/started",params:{item:{type:"commandExecution",id:"cmd-new",command:"new"}}});
+  const completion={method:"item/completed",params:{item:{type:"commandExecution",id:"cmd-new",command:"new",exitCode:0}}};
+  projection.consumeEvent(completion);
+  projection.consumeEvent({method:"item/commandExecution/outputDelta",params:{itemId:"cmd-new",delta:"tail\n"}});
+  projection.consumeEvent(completion);
+  projection.consumeEvent({method:"item/started",params:{item:{type:"fileChange",id:"file-old",changes:[]}}});
+  projection.consumeEvent({method:"item/fileChange/outputDelta",params:{itemId:"file-new",delta:"new patch"}});
+  projection.consumeEvent({method:"item/completed",params:{item:{type:"fileChange",id:"file-new",changes:[{type:"modified",path:"new.ts"}]}}});
+  const messages=projection.snapshot().messages;
+  assert.deepEqual(messages.map(m=>m.id),["cmd-old","cmd-new","file-old","file-new"]);
+  const part=(id:string,type:string)=>messages.find(m=>m.id===id)?.parts.find(p=>p.type===type)?.text;
+  assert.equal(part("cmd-old","command-output"),"old output\n");
+  assert.equal(part("cmd-new","command-output"),"new output\ntail\n");
+  assert.equal(part("cmd-new","command"),"new");
+  assert.equal(messages.find(m=>m.id==="cmd-new")?.parts.filter(p=>p.text.startsWith("completed exit=")).length,1);
+  assert.equal(messages.find(m=>m.id==="file-old")?.parts.some(p=>p.status==="output-summary"),false);
+  assert.equal(messages.find(m=>m.id==="file-new")?.parts.some(p=>p.status==="output-summary"),true);
+});
+
+test("completed assistant text is authoritative and late MCP progress cannot reopen a completed item",()=>{
+  const projection=new TuiMessageProjection();
+  projection.consumeEvent({method:"item/agentMessage/delta",params:{itemId:"answer",delta:"an incorrect long partial response"}});
+  const completion={method:"item/completed",params:{item:{type:"agentMessage",id:"answer",text:"Correct answer"}}};
+  projection.consumeEvent(completion);
+  projection.consumeEvent(completion);
+  projection.consumeEvent({method:"item/agentMessage/delta",params:{itemId:"answer",delta:"late duplicate"}});
+  projection.consumeEvent({method:"item/completed",params:{item:{type:"mcpToolCall",id:"mcp",server:"fixture",tool:"read",status:"completed"}}});
+  projection.consumeEvent({method:"item/mcpToolCall/progress",params:{itemId:"mcp",message:"late progress"}});
+  const messages=projection.snapshot().messages;
+  assert.deepEqual(messages.find(m=>m.id==="answer")?.parts.filter(p=>p.type==="text").map(p=>p.text),["Correct answer"]);
+  assert.equal(messages.find(m=>m.id==="mcp")?.status,"completed");
+  assert.equal(messages.find(m=>m.id==="mcp")?.parts.some(p=>p.text==="late progress"),false);
+});

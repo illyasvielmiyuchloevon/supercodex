@@ -18,20 +18,6 @@ export interface AgentDialogRecord {
   actions?: AgentDialogAction[];
 }
 
-export function pushDialog(stack: AgentDialogRecord[], dialog: AgentDialogRecord): AgentDialogRecord[] {
-  return [...stack.filter((item) => item.id !== dialog.id), dialog];
-}
-
-export function replaceDialog(stack: AgentDialogRecord[], dialog: AgentDialogRecord): AgentDialogRecord[] {
-  return stack.length === 0 ? [dialog] : [...stack.slice(0, -1), dialog];
-}
-
-export function closeDialog(stack: AgentDialogRecord[], id?: string): AgentDialogRecord[] {
-  if (stack.length === 0) return [];
-  if (!id) return stack.slice(0, -1);
-  return stack.filter((item) => item.id !== id);
-}
-
 export function dialogActions(dialog: AgentDialogRecord): AgentDialogAction[] {
   return dialog.actions ?? [{ id: "close", label: "Close", variant: "primary" }];
 }
