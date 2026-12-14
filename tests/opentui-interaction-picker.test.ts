@@ -27,7 +27,6 @@ test("interaction picker maps approval choices to picker options", () => {
   assert.equal(picker.id, "interaction:abc");
   assert.equal(picker.title, "Command Approval");
   assert.equal(picker.subtitle, "npm test");
-  assert.equal(picker.placement, "bottom");
   assert.deepEqual(picker.options.map((option) => [option.id, option.variant]), [
     ["accept", "primary"],
     ["decline", "danger"],

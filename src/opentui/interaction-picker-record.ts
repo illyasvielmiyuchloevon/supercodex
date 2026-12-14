@@ -13,9 +13,6 @@ export function interactionPickerRecord(interaction: InteractionRecord,locale:Tu
     options: interaction.choices.map(choice=>choiceToOption(choice,locale,nativeQuestion)),
     emptyMessage: t("No choices are available for this Codex interaction."),
     footerText: t("↑↓ Select · Enter choose · Esc cancel"),
-    placement: "bottom",
-    minWidth: 56,
-    zIndex: 2850,
   };
 }
 

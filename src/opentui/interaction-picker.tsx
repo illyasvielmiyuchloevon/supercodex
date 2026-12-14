@@ -2,7 +2,8 @@ import { useTuiLocale } from "./i18n-context.js";
 import type { InteractionRecord } from "../interactions.js";
 import { interactionPickerRecord } from "./interaction-picker-record.js";
 import type { AgentTuiTheme } from "./theme";
-import { PickerOverlay } from "./picker";
+import { PickerPanel } from "./picker";
+import { useTerminalDimensions } from "@opentui/solid";
 
 export { interactionPickerRecord } from "./interaction-picker-record.js";
 
@@ -14,9 +15,10 @@ export function InteractionChoicePicker(props: {
   onChoose?: (choiceId: string) => void | Promise<void>;
 }) {
   const locale=useTuiLocale();
+  const dimensions=useTerminalDimensions();
   const record = () => interactionPickerRecord(props.interaction,locale());
   return (
-    <PickerOverlay
+    <PickerPanel width={dimensions().width} availableRows={dimensions().height}
       picker={record()}
       selection={props.selection}
       theme={props.theme}

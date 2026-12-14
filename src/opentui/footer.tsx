@@ -64,7 +64,7 @@ export function SessionFooter(props:{status:JsonObject;theme:AgentTuiTheme;onHel
   });
   const warning=()=>shortenByCellWidth(fields().warning,Math.max(0,available()-(help()?displayCellWidth(help())+2:0)));
   const left=()=>fitFooterItems(fields().items,Math.max(0,available()-displayCellWidth(help())-displayCellWidth(warning())-(help()?2:0)-(warning()?2:0)));
-  return <box height={1} flexShrink={0} paddingLeft={4} paddingRight={4} flexDirection="row" justifyContent="space-between">
+  return <box id="workspace-settings-bar" height={1} flexShrink={0} paddingLeft={4} paddingRight={4} flexDirection="row" justifyContent="space-between">
     <Show when={props.onCommand} fallback={
       <>
         <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>{left()}</text>

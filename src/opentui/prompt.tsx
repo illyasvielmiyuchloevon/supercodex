@@ -1,5 +1,5 @@
-import { decodePasteBytes, type BoxRenderable, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
-import { useRenderer } from "@opentui/solid";
+import { decodePasteBytes, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
+import { useRenderer, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, on, onMount, Show } from "solid-js";
 import type { SlashCommandSuggestion, CommandContext } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
@@ -16,8 +16,9 @@ import {
   type PromptHistoryEntry,
   type PromptStashEntry,
 } from "../opentui-prompt-history.js";
-import { AutocompleteOverlay } from "./autocomplete";
-import { PickerOverlay, type AgentPickerRecord } from "./picker";
+import { AutocompletePanel } from "./autocomplete";
+import { PickerPanel, type AgentPickerRecord } from "./picker";
+import { workspaceInputLayout } from "./input-layout.js";
 import {
   createPasteSummary,
   expandPasteSummaries,
@@ -33,6 +34,8 @@ export function AgentPrompt(props: {
   mode: "managed" | "attach";
   project: string;
   runId: string;
+  headerRows?:number;
+  footerRows?:number;
   theme: AgentTuiTheme;
   initialValue?: string;
   inputId?: string;
@@ -64,13 +67,15 @@ export function AgentPrompt(props: {
   const composerTitle = () => props.interactionPending ? t("Reply to Codex") : "";
   const [value, setValue] = createSignal(props.initialValue ?? "");
   const [selection, setSelection] = createSignal(0);
-  const [anchor, setAnchor] = createSignal<BoxRenderable>();
+  const dimensions=useTerminalDimensions();
   const [history, setHistory] = createSignal<PromptHistoryEntry[]>([]);
   const [historyIndex, setHistoryIndex] = createSignal(0);
   const [stash, setStash] = createSignal<PromptStashEntry[]>([]);
   const [pasteSummaries, setPasteSummaries] = createSignal<PasteSummary[]>([]);
   const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(),value().length,locale(),props.commandContext));
   createEffect(()=>props.onPaletteOpen?.(suggestions().length>0));
+  const pickerOpen=()=>Boolean(props.picker||suggestions().length);
+  const layout=createMemo(()=>workspaceInputLayout({width:dimensions().width,height:dimensions().height,headerRows:props.headerRows??1,footerRows:props.footerRows??1,text:value(),pickerOpen:pickerOpen(),interactionPending:Boolean(props.interactionPending)}));
   // Suppress duplicate dispatch from one physical key event only. The runtime
   // serializes asynchronous operations; a subsequent user Enter must not vanish.
   let dispatching=false;
@@ -90,7 +95,7 @@ export function AgentPrompt(props: {
   }));
 
   const submit = async () => {
-    if (!input||!beginDispatch()) return;
+    if (!input||props.picker||!beginDispatch()) return;
     try{
     const palette = suggestions();
     if (palette.length > 0) {
@@ -330,30 +335,19 @@ export function AgentPrompt(props: {
   }
 
   return (
-    <box flexShrink={0} paddingLeft={2} paddingRight={2} paddingTop={0} paddingBottom={0}>
-      <AutocompleteOverlay suggestions={suggestions()} selection={selection()} anchor={anchor()} theme={props.theme} onSelect={setSelection} onChoose={(suggestion) => chooseCommand(suggestion, true)} />
-      <Show when={props.picker && anchor()}>
-        <PickerOverlay
-          picker={props.picker!}
-          selection={props.pickerSelection ?? 0}
-          anchor={anchor()}
-          theme={props.theme}
-          onSelect={props.onPickerSelection}
-          onChoose={(option) => void props.onPickerChoice?.(option.id)}
-          onClose={props.onPickerClose}
-        />
+    <box flexShrink={0} flexDirection="column" paddingLeft={layout().horizontalPadding} paddingRight={layout().horizontalPadding}>
+      <Show when={props.picker} fallback={
+        <AutocompletePanel suggestions={suggestions()} selection={selection()} width={layout().composerWidth} availableRows={layout().pickerRows}
+          theme={props.theme} onSelect={setSelection} onChoose={suggestion=>chooseCommand(suggestion,true)}/>
+      }>
+        <PickerPanel picker={props.picker!} selection={props.pickerSelection??0} width={layout().composerWidth} availableRows={layout().pickerRows}
+          theme={props.theme} onSelect={props.onPickerSelection} onChoose={option=>void props.onPickerChoice?.(option.id)} onClose={props.onPickerClose}/>
       </Show>
-      <box
-        ref={(ref: BoxRenderable) => {
-          setAnchor(ref);
-        }}
-        paddingLeft={2}
-        paddingRight={2}
-        paddingTop={1}
-        paddingBottom={1}
-        backgroundColor={props.theme.panelRaised}
-      >
-        <Show when={composerTitle()}><text fg={props.interactionPending ? props.theme.warning : props.theme.muted} wrapMode="none">{composerTitle()}</text></Show>
+      <Show when={pickerOpen()&&layout().gap>0}><box height={layout().gap} flexShrink={0}/></Show>
+      <box id="workspace-composer" flexShrink={0} flexDirection="column" height={layout().composerRows}
+        paddingLeft={layout().horizontalPadding} paddingRight={layout().horizontalPadding}
+        paddingTop={layout().padding} paddingBottom={layout().padding} backgroundColor={props.theme.panelRaised}>
+        <Show when={layout().titleRows>0&&composerTitle()}><text fg={props.interactionPending?props.theme.warning:props.theme.muted} wrapMode="none">{composerTitle()}</text></Show>
         <textarea
           id={props.inputId ?? "agent-prompt-input"}
           ref={(ref: TextareaRenderable) => {
@@ -374,8 +368,8 @@ export function AgentPrompt(props: {
               }
             }, 0);
           }}
-          minHeight={2}
-          maxHeight={8}
+          height={layout().textareaRows}
+          flexShrink={0}
           initialValue={props.initialValue}
           wrapMode="word"
           scrollMargin={2}
@@ -396,10 +390,12 @@ export function AgentPrompt(props: {
           onSubmit={() => void submit()}
           onMouseDown={(event) => event.target?.focus()}
         />
-        <box height={1} flexDirection="row" justifyContent="space-between">
-          <text fg={props.theme.muted} wrapMode="none">{props.supervisorRunning&&!props.interactionPending?t("Esc stop"):" "}</text>
-          <text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void submit()}>{t("Send")} ↵</text>
+        <Show when={layout().actionRows>0}>
+        <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
+          <text fg={props.theme.muted} wrapMode="none">{props.supervisorRunning&&!props.interactionPending&&!props.picker?t("Esc stop"):" "}</text>
+          <text fg={props.picker?props.theme.muted:props.theme.primary} wrapMode="none" onMouseUp={()=>void submit()}>{t("Send")} ↵</text>
         </box>
+        </Show>
       </box>
     </box>
   );

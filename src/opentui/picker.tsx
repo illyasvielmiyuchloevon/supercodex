@@ -1,24 +1,10 @@
 import { displayCellWidth, padRightCells, shortenByCellWidth, wrapLinesByCellWidth } from "../display-width.js";
 import { tr } from "../tui-i18n.js";
 import { useTuiLocale } from "./i18n-context.js";
-import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core";
-import { useTerminalDimensions } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import type { ScrollBoxRenderable } from "@opentui/core";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { pickerPanelLayout } from "./input-layout.js";
 import type { AgentTuiTheme } from "./theme";
-
-export interface PickerFrame {
-  x: number;
-  y: number;
-  width: number;
-}
-
-export interface PickerLayout {
-  top: number;
-  left: number;
-  width: number;
-  height: number;
-  rowWidth: number;
-}
 
 export interface AgentPickerOption {
   id: string;
@@ -44,16 +30,14 @@ export interface AgentPickerRecord {
   currentId?: string | null;
   emptyMessage?: string;
   footerText?: string;
-  placement?: "anchor" | "bottom";
   maxRows?: number;
-  minWidth?: number;
-  zIndex?: number;
 }
 
-export function PickerOverlay(props: {
+export function PickerPanel(props: {
   picker: AgentPickerRecord;
   selection: number;
-  anchor?: BoxRenderable;
+  width:number;
+  availableRows:number;
   theme: AgentTuiTheme;
   onSelect?: (index: number) => void;
   onChoose?: (option: AgentPickerOption) => void | Promise<void>;
@@ -61,65 +45,39 @@ export function PickerOverlay(props: {
   formatOption?: (option: AgentPickerOption, index: number, width: number, current: boolean) => string;
 }) {
   const [scrollRef,setScrollRef]=createSignal<ScrollBoxRenderable>();
-  const dimensions = useTerminalDimensions();
-  const [positionTick, setPositionTick] = createSignal(0);
   const [mouseActive, setMouseActive] = createSignal(false);
   const locale=useTuiLocale();
-  const geometry=()=>{
-    positionTick();
-    const placement=props.picker.placement??"bottom";
-    const parent=props.anchor?.parent;
-    return {anchor:placement==="anchor"&&props.anchor&&!props.anchor.isDestroyed?pickerAnchorFrame(props.anchor):undefined,
-      parent:parent?{x:parent.x,y:parent.y,width:parent.width}:undefined,terminal:dimensions(),minWidth:props.picker.minWidth,placement};
-  };
-  const baseWidth=createMemo(()=>pickerOverlayLayout({...geometry(),itemCount:1}).rowWidth);
-  const rowMode=()=>pickerRowMode(props.picker.options,baseWidth(),dimensions().height,Boolean(props.picker.searchable&&!props.picker.commandColumns));
-  const optionHeight=()=>rowMode()==="stacked"?2:1;
-  const syntaxHeight=()=>props.picker.commandColumns?(baseWidth()<64?2:1):0;
-  const showPreview=()=>Boolean(props.picker.searchable&&!props.picker.commandColumns);
-
-  createEffect(() => {
-    if (props.picker.placement !== "anchor" || !props.anchor) return;
-    let last = pickerAnchorFrame(props.anchor);
-    const interval = setInterval(() => {
-      if (!props.anchor || props.anchor.isDestroyed) return;
-      const next = pickerAnchorFrame(props.anchor);
-      if (next.x !== last.x || next.y !== last.y || next.width !== last.width) {
-        last = next;
-        setPositionTick((tick) => tick + 1);
-      }
-    }, 50);
-    onCleanup(() => clearInterval(interval));
-  });
-
-  const layout = createMemo(() => pickerOverlayLayout({
-    ...geometry(),
-    itemCount:props.picker.options.length*optionHeight(),
-    maxRows:(props.picker.maxRows??10)*optionHeight(),
-    chromeRows:4+(props.picker.subtitle?1:0)+(props.picker.searchable?1:0)+(showPreview()?3:0)+syntaxHeight(),
+  const layout=createMemo(()=>pickerPanelLayout({
+    width:props.width,availableRows:props.availableRows,itemCount:props.picker.options.length,
+    maxRows:props.picker.maxRows,hasDetails:props.picker.options.some(o=>o.description||o.footer),
+    subtitle:Boolean(props.picker.subtitle),searchable:props.picker.searchable,
+    commandColumns:props.picker.commandColumns,
+    preview:props.picker.searchable&&!props.picker.commandColumns&&props.picker.options.some(o=>o.preview&&o.preview!==o.label),
   }));
-
+  const rowMode=()=>layout().rowHeight===2?"stacked":"columns";
+  const optionHeight=()=>layout().rowHeight;
+  const syntaxHeight=()=>layout().syntaxRows;
   createEffect(() => {
     const selected = clamp(props.selection, 0, Math.max(0, props.picker.options.length - 1));
     const scroll=scrollRef();
-    const viewport=layout().height;
+    const viewport=layout().optionRows;
     if (!scroll || scroll.isDestroyed) return;
     const row=selected*optionHeight();
     if (row < scroll.scrollTop) {
       scroll.scrollTo(row);
       return;
     }
-    const viewportHeight = Math.max(1, scroll.height || viewport);
+    const viewportHeight = Math.max(1,viewport);
     if (row+optionHeight() > scroll.scrollTop + viewportHeight) {
       scroll.scrollTo(row - viewportHeight + optionHeight());
     }
   });
 
-  const prefixWidth=()=>props.picker.commandColumns||props.picker.searchable?2:6;
+  const prefixWidth=()=>props.picker.commandColumns||props.picker.searchable?2:Math.max(4,String(props.picker.options.length).length+4);
   const labelWidth=()=>pickerLabelWidth(props.picker.options,Math.max(1,layout().rowWidth-prefixWidth()));
   const descriptionWidth=()=>Math.max(0,layout().rowWidth-prefixWidth()-labelWidth()-2);
   const description=(option:AgentPickerOption)=>[option.description,option.footer].filter(Boolean).join(" · ");
-  const optionPrefix=(index:number,selected:boolean,current:boolean)=> (selected?"> ":current?"* ":"  ")+(prefixWidth()===6?String(index+1).padStart(2," ")+". ":"");
+  const optionPrefix=(index:number,selected:boolean,current:boolean)=> (selected?"> ":current?"* ":"  ")+(props.picker.commandColumns||props.picker.searchable?"":String(index+1).padStart(prefixWidth()-4," ")+". ");
   const optionRows = () => (
     <For each={props.picker.options}>
       {(option, index) => {
@@ -168,16 +126,12 @@ export function PickerOverlay(props: {
   );
 
   return (
-    <box
-      position="absolute"
-      zIndex={props.picker.zIndex ?? (props.picker.placement === "anchor" ? 3500 : 2800)}
-      top={layout().top}
-      left={layout().left}
-      width={layout().width}
-      padding={1}
-      backgroundColor={props.theme.panel}
-    >
-      <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised} flexDirection="row" justifyContent="space-between">
+    <Show when={layout().totalRows>0}>
+    <box id="workspace-picker-panel" flexDirection="column" flexShrink={0}
+      width={layout().width} height={layout().totalRows} paddingLeft={1} paddingRight={1}
+      backgroundColor={props.theme.panel}>
+      <Show when={layout().titleRows>0}>
+      <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised} flexDirection="row" justifyContent="space-between">
         <text fg={props.theme.primary} wrapMode="none">
           <b>{truncateAscii(props.picker.title, Math.max(1, layout().rowWidth - 4))}</b>
         </text>
@@ -187,7 +141,8 @@ export function PickerOverlay(props: {
           </text>
         </Show>
       </box>
-      <Show when={props.picker.subtitle}>
+      </Show>
+      <Show when={layout().subtitleRows>0&&props.picker.subtitle}>
         {(subtitle) => (
           <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
             <text fg={props.theme.muted} wrapMode="none">
@@ -196,7 +151,7 @@ export function PickerOverlay(props: {
           </box>
         )}
       </Show>
-      <Show when={props.picker.searchable}>
+      <Show when={layout().searchRows>0}>
         <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelSelected}>
           <text fg={props.theme.primary} wrapMode="none">{truncateAscii(tr(locale(),"Search")+": "+(props.picker.searchQuery||tr(locale(),"type to filter")) + "  ·  "+props.picker.options.length+"/"+(props.picker.searchTotal??props.picker.options.length),layout().rowWidth)}</text>
         </box>
@@ -212,12 +167,14 @@ export function PickerOverlay(props: {
         }
       >
         <Show
-          when={props.picker.options.length*optionHeight() > layout().height}
+          when={props.picker.options.length*optionHeight() > layout().optionRows}
           fallback={optionRows()}
         >
           <scrollbox
             ref={(ref: ScrollBoxRenderable) => setScrollRef(ref)}
-            height={layout().height}
+            id="workspace-picker-options"
+            height={layout().optionRows}
+            flexShrink={0}
             backgroundColor={props.theme.panel}
             verticalScrollbarOptions={{
               visible: true,
@@ -231,95 +188,28 @@ export function PickerOverlay(props: {
           </scrollbox>
         </Show>
       </Show>
-      <Show when={showPreview() && props.picker.options[props.selection]}>
-        <box height={3} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
-          <text fg={props.theme.primary} wrapMode="none"><b>{tr(locale(),"SELECTED")}</b></text>
-          <text fg={props.theme.text} wrapMode="none">{truncateAscii(props.picker.options[props.selection]?.preview??props.picker.options[props.selection]?.label??"",layout().rowWidth)}</text>
-          <text fg={props.theme.muted} wrapMode="none">{truncateAscii((props.picker.options[props.selection]?.description??"")+" · "+(props.picker.options[props.selection]?.footer??""),layout().rowWidth)}</text>
+      <Show when={layout().previewRows>0}>
+        <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
+          <text fg={props.theme.muted} wrapMode="none">{truncateAscii(props.picker.options[props.selection]?.preview??"",layout().rowWidth)}</text>
         </box>
       </Show>
-      <Show when={props.picker.commandColumns}>
+      <Show when={syntaxHeight()>0}>
         <box height={syntaxHeight()} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
           <For each={wrapLinesByCellWidth([tr(locale(),"Usage")+": "+(props.picker.options[props.selection]?.syntax??"")],Math.max(2,layout().rowWidth)).slice(0,syntaxHeight())}>
             {line=><text fg={props.theme.text} wrapMode="none">{line}</text>}
           </For>
         </box>
       </Show>
-      <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
+      <Show when={layout().footerRows>0}>
+      <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
         <text fg={props.theme.muted} wrapMode="none">
           {truncateAscii(props.picker.footerText ?? tr(locale(),"Up/Down select · Enter apply · Esc close"), layout().rowWidth)}
         </text>
       </box>
+      </Show>
     </box>
+    </Show>
   );
-}
-
-export function pickerOverlayLayout(input: {
-  anchor?: PickerFrame;
-  parent?: PickerFrame;
-  terminal: { width: number; height: number };
-  itemCount: number;
-  maxRows?: number;
-  minWidth?: number;
-  placement?: "anchor" | "bottom";
-  chromeRows?: number;
-}): PickerLayout {
-  const terminalWidth = finiteFloor(input.terminal.width, 80);
-  const terminalHeight = finiteFloor(input.terminal.height, 24);
-  const placement = input.placement ?? (input.anchor ? "anchor" : "bottom");
-  const maxRows = Math.max(1, Math.min(input.maxRows ?? 10, input.itemCount || 1));
-  const chromeRows = Math.max(3, finiteFloor(input.chromeRows ?? 4, 4));
-  const bottomHeight = Math.max(1, Math.min(maxRows, terminalHeight - chromeRows - 5));
-
-  if (placement === "anchor") {
-    const anchor = input.anchor ?? { x: 0, y: terminalHeight - 3, width: terminalWidth };
-    const parent = input.parent ?? { x: 0, y: 0, width: terminalWidth };
-    const anchorY = clamp(finiteFloor(anchor.y, terminalHeight - 3), 0, terminalHeight);
-    // During initial render the anchor can still report y=0. Preserve a negative
-    // offset relative to the composer instead of placing the popup over its footer.
-    const availableAbove = anchorY > chromeRows ? anchorY - chromeRows : terminalHeight - chromeRows - 5;
-    const height = Math.max(1, Math.min(maxRows, availableAbove));
-    const minWidth = Math.max(1, Math.min(input.minWidth ?? 40, terminalWidth));
-    const maxWidth = Math.max(1, terminalWidth - 2);
-    const desiredWidth = Math.max(minWidth, finiteFloor(anchor.width, minWidth));
-    const width = Math.max(1, Math.min(desiredWidth, maxWidth));
-    const maxGlobalLeft = Math.max(0, terminalWidth - width - 1);
-    const globalLeft = clamp(finiteFloor(anchor.x, 0), 0, maxGlobalLeft);
-    return {
-      top: anchorY > chromeRows ? anchorY - finiteFloor(parent.y, 0) - height - chromeRows : -height - chromeRows,
-      left: globalLeft - finiteFloor(parent.x, 0),
-      width,
-      height,
-      rowWidth: Math.max(1, width - 5),
-    };
-  }
-
-  const maxWidth = Math.max(1, Math.min(112, terminalWidth - 2));
-  const minWidth = Math.max(1, Math.min(input.minWidth ?? 56, maxWidth));
-  const width = clamp(terminalWidth - 4, minWidth, maxWidth);
-  return {
-    top: Math.max(0, terminalHeight - bottomHeight - chromeRows - 3),
-    left: Math.max(1, Math.floor((terminalWidth - width) / 2)),
-    width,
-    height: bottomHeight,
-    rowWidth: Math.max(1, width - 5),
-  };
-}
-
-export function formatPickerOption(option: AgentPickerOption, index: number, width: number, current = false): string {
-  const ordinal = String(index + 1).padStart(2, " ");
-  const marker = current ? "*" : option.marker ?? " ";
-  const description = option.description ? `  ${option.description}` : "";
-  const footer = option.footer ? `  ${option.footer}` : "";
-  return truncateAscii(`${ordinal}. ${marker} ${option.label}${description}${footer}`, Math.max(1, Math.floor(width)));
-}
-
-export function pickerAnchorFrame(anchor: BoxRenderable): PickerFrame {
-  return {
-    x: anchor.x,
-    y: anchor.y,
-    width: anchor.width,
-  };
 }
 
 export function truncateAscii(text: string, width: number): string {
@@ -345,19 +235,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function finiteFloor(value: number, fallback: number): number {
-  return Number.isFinite(value) ? Math.floor(value) : fallback;
-}
-
 /** One shared label column per list, never a per-row string length. */
 export function pickerLabelWidth(options:readonly AgentPickerOption[],width:number):number{
   const max=options.reduce((n,o)=>Math.max(n,displayCellWidth(o.label)),0);
   if(!options.some(o=>o.description||o.footer))return Math.max(1,width);
   return Math.max(1,Math.min(max,Math.floor(width*0.47),Math.max(1,width-16)));
-}
-export function pickerRowMode(options:readonly AgentPickerOption[],width:number,height:number,searchable=false):"columns"|"stacked"{
-  const hasDetails=options.some(o=>o.description||o.footer);
-  return hasDetails&&height>=18&&(searchable||width<54)?"stacked":"columns";
 }
 export function alignedPickerRow(option:AgentPickerOption,labelWidth:number,width:number):string {
   const label=padRightCells(shortenByCellWidth(option.label,labelWidth),labelWidth);
