@@ -152,3 +152,23 @@ test("dry-run retains diagnostics without creating an App Server runtime record"
   assert.equal(await readFile(stored.lastPromptLog, "utf8"), "Inspect");
   await assert.rejects(readFile(join(root, ".supercodex", "runtime", "runtime.json"), "utf8"), {code: "ENOENT"});
 });
+
+
+test("session completion preserves metadata only for the same native thread", async () => {
+  const root = await project();
+  const metadata = { thread_id: "old", title: "Old title", preview: "Old preview", nativeSessionPath: "old-history", goal_objective: "Old goal" };
+  await saveSessionRecord(root, metadata);
+  const same = recorder(result("old"));
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"Continue"}, same.runner).run();
+  const file = join(root, ".supercodex", "runtime", "session.json");
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(saved.title, metadata.title);
+  assert.equal(saved.preview, metadata.preview);
+  assert.equal(saved.nativeSessionPath, metadata.nativeSessionPath);
+  assert.equal(saved.goal_objective, metadata.goal_objective);
+  const fresh = recorder(result("new"));
+  await new NativeSession({...defaultNativeSessionConfig(root),initialPrompt:"/clarify New request"}, fresh.runner).run();
+  const replaced = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(replaced.thread_id, "new");
+  for (const key of ["title","preview","nativeSessionPath","goal_objective"]) assert.equal(replaced[key], undefined);
+});

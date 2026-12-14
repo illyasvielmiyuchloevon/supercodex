@@ -87,9 +87,9 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 持续模式、常驻连接与多账号路由
 
-首页加载本地偏好，并自动通过独立 App Server 连接调用 `model/list`。查询不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。打开历史会话仅浏览；显式继续时使用新的本地控制队列绑定原生 thread，避免重放旧请求。浏览、创建或切换标签页不会停止正在运行的 turn。只有共享已保存账号的凭据目录时，启动另一连接才可能需要释放空闲连接或等当前 turn 结束。
+首页加载本地偏好，并自动通过独立 App Server 连接调用 `model/list`。查询不创建 thread、不发起 turn。只有发送消息或显式执行命令才启动会话，之后在 turn 之间保持连接。OpenTUI 和行模式终端均仅浏览历史会话；显式继续时使用新的本地控制队列绑定同一原生 thread，不重放历史待处理消息或旧审批请求。浏览、创建或切换标签页不会停止正在运行的 turn。只有共享已保存账号的凭据目录时，启动另一连接才可能需要释放空闲连接或等当前 turn 结束。
 
-- `/model` 和 `/reasoning` 直接展示 `model/list` 返回的模型及所选模型支持的思考强度。切换模型时保留兼容强度，否则使用新模型的默认强度。查询失败时保留上次成功目录并提供重试。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭恢复此前强度；是否支持取决于模型。
+- `/model` 和 `/reasoning` 直接展示 `model/list` 返回的模型及所选模型支持的思考强度。切换模型时保留兼容强度，否则使用新模型的默认强度。查询失败时保留上次成功目录并提供重试。可点击底部设置项或使用 `/settings`，修改用于下一 turn，并以短暂提示确认；首页偏好按项目保存至 `.supercodex/workspace-preferences.json`。`/effort` 是思考强度别名。`/persistent on|off|status`（别名 `/continuous`）为后续 turn 开关原生持续思考，关闭后恢复此前强度；未保存此前强度时继承 Codex 原生默认值，不指定固定思考强度。是否支持取决于模型。
 - 原生命令：`/compact`、`/review [instructions]`、`/rename`、`/skills`、`/mcp`、`/apps`、`/plugins`、`/usage [thread]`、`/limits`、`/config`、`/goal status`。
 - `/agents` 显示实际收到的子代理状态；选择代理或使用 `/agent <thread-id>` 查看原生 thread。`/events [method-prefix]` 查看近期结构化协议事件。官方 TUI 专有功能与高级代理操作尚未全部具备专用控件。
 
@@ -97,7 +97,7 @@ RPC 与当前 app-server 共用连接，结果或错误显示在对话区域。�
 
 ## 升级与运行状态
 
-本地 `.supercodex/runtime` 仅保存原生线程标识 `thread_id`、目标状态、用户控制请求和交互信息，以及日志。历史记录中的 `session_id` 只在读取时转换，新记录不再保存重复标识。会话偏好直接保存，旧的设置和账号切换控制队列不再执行。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
+本地 `.supercodex/runtime` 仅保存原生线程标识 `thread_id`、目标状态、用户控制请求和交互信息，以及日志。历史记录中的 `session_id` 在存储边界转换，新记录只保存 `thread_id`。会话元数据与实时运行诊断分开保存，不跨原生线程继承旧元数据。会话偏好直接保存，旧的设置和账号切换控制队列不再执行。旧项目中的 FINAL_GOAL、PRD、ARCHITECTURE、PLAN、AUTO_DEV_STATE 不会被读取用于调度，也不会被自动删除。取消外部验收、重规划和无条件故障重放；账号路由只负责原生连接恢复。原生失败、暂停、阻塞及预算状态按实际结果展示。
 
 `supercodex init` 初始化本地运行目录，并将 `.supercodex/` 加入 `.gitignore`。`supercodex status` 与 `supercodex doctor` 仅检查，不写入工程文件。`supercodex run --goal "objective"` 开始原生 Goal，`supercodex run --run-id ID` 恢复保存会话。需要交互时使用 managed TUI 或 attach。旧 CLI 命令 `supercodex interrupt --message "text"` 用于排队发送用户消息；停止当前轮次请使用 TUI 的 `/interrupt`。
 

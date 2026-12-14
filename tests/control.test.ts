@@ -5,18 +5,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   handleAttachInput,
-  createFreshRunId,
-  parseResumeRequest,
-  parseGoalRequest,
-  parseNewRequest,
-  parseStartRequest,
   resumeSelectionMessage,
 } from "../src/tui.js";
 import { controlPendingDir, readPendingControls, requestSteer, requestTurnInterrupt, markControlHandled } from "../src/control.js";
-import { formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
-import { readSessionSettings } from "../src/settings.js";
-import { shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
-import { saveRuntimeRecord } from "../src/workspace.js";
+import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, listNativeThreadSessions, prepareRunSessionForResume, resolveRunSessionSelector } from "../src/run-sessions.js";
+import { readSessionSettings, patchSessionSettings } from "../src/settings.js";
+import { parseSlashCommand, shouldShowSlashPalette, slashCommandSuggestions } from "../src/tui-commands.js";
+import { loadNativeSessionState, saveRuntimeRecord, saveSessionRecord } from "../src/workspace.js";
 import type { CodexAuthManager } from "../src/auth.js";
 
 test("control queue stores and handles run-scoped steering requests", async () => {
@@ -140,37 +135,17 @@ test("slash command palette opens while typing a leading slash", () => {
   assert.equal(slashCommandSuggestions("/cl")[0]?.name, "clarify");
 });
 
-test("managed tui requires explicit /start for empty resume", () => {
-  assert.equal(parseStartRequest(""), null);
-  assert.equal(parseStartRequest("   "), null);
-  assert.equal(parseStartRequest("/start"), "");
-  assert.equal(parseStartRequest("/run default"), "default");
-  assert.equal(parseStartRequest("/start walnut-main"), "walnut-main");
-  assert.equal(parseStartRequest("implement the next stage"), null);
-});
-
-test("managed tui parses /new and its Codex-style alias as a fresh session request", () => {
-  assert.equal(parseNewRequest(""), null);
-  assert.equal(parseNewRequest("/new"), "");
-  assert.equal(parseNewRequest("/new inspect the next task"), "inspect the next task");
-  assert.equal(parseNewRequest("/clear"), "");
-  assert.equal(parseNewRequest("/start default"), null);
-});
-
-test("managed tui parses /goal as an explicit app-server goal-mode command", () => {
-  assert.equal(parseGoalRequest(""), null);
-  assert.equal(parseGoalRequest("/goal"), "");
-  assert.equal(parseGoalRequest("/goal Build the whole product"), "Build the whole product");
-  assert.equal(parseGoalRequest("plain text"), null);
-  assert.equal(parseGoalRequest("/new Build the whole product"), null);
-});
-
-test("managed tui parses /resume as a session picker or manual selector", () => {
-  assert.equal(parseResumeRequest(""), null);
-  assert.equal(parseResumeRequest("/resume"), "");
-  assert.equal(parseResumeRequest("/resume 2"), "2");
-  assert.equal(parseResumeRequest("/resume session-2026-05-01"), "session-2026-05-01");
-  assert.equal(parseResumeRequest("/start default"), null);
+test("both terminal frontends parse native commands and aliases consistently", () => {
+  for (const value of ["", "   ", "plain text", "implement the next stage"]) assert.equal(parseSlashCommand(value), null);
+  for (const [value, command, arg] of [
+    ["/", "", ""], ["/start", "start", ""], ["/run default", "start", "default"],
+    ["/start walnut-main", "start", "walnut-main"], ["/new", "new", ""],
+    ["/clear", "new", ""], ["/new inspect the next task", "new", "inspect the next task"],
+    ["/goal", "goal", ""], ["/goal Build the whole product", "goal", "Build the whole product"],
+    ["/resume", "resume", ""], ["/resume 2", "resume", "2"],
+    [" /RESUME session-2026-05-01 ", "resume", "session-2026-05-01"],
+    ["/think\tmax", "reasoning", "max"],
+  ]) assert.deepEqual(parseSlashCommand(value!), {command, arg});
 });
 
 test("run session discovery lists current project sessions and resolves manual selectors", async () => {
@@ -324,4 +299,44 @@ test("obsolete setting and auth control entries are ignored without altering fil
   for (const action of ["set_settings", "auth_use"]) {
     assert.equal(JSON.parse(await readFile(join(dir, action + ".json"), "utf8")).status, "pending");
   }
+});
+
+
+test("history continuation binds the native thread to a clean local control channel", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-history-bind-"));
+  const old = "old-run";
+  await saveSessionRecord(project, { thread_id: "native-thread", title: "Terrain", goal_status: "paused", goal_objective: "Build terrain", nativeSessionPath: "old-history" }, old);
+  await saveRuntimeRecord(project, { thread_id: "native-thread", turn_id: "stale-turn", status: "running", eventLogPath: "old-events", stderrPath: "old-stderr" }, old);
+  await patchSessionSettings(project, { model: "native-model", reasoningEffort: "max", pendingAuthName: "old-account" }, old);
+  const queued = await requestSteer(project, "obsolete queued message", old);
+  const next = await bindSavedThread(project, old);
+  assert.notEqual(next, old);
+  const snapshot = await loadNativeSessionState(project, next);
+  assert.equal(snapshot.session.thread_id, "native-thread");
+  assert.equal(snapshot.session.title, "Terrain");
+  assert.equal(snapshot.session.goal_objective, "Build terrain");
+  assert.equal(snapshot.session.lastEventLog, "old-events");
+  assert.equal(snapshot.session.lastStderrLog, "old-stderr");
+  assert.equal(snapshot.session.turn_id, undefined);
+  assert.deepEqual(snapshot.runtime, {});
+  assert.deepEqual(await readPendingControls(project, next), []);
+  assert.deepEqual((await readPendingControls(project, old)).map(c=>c.id), [queued.id]);
+  const settings = await readSessionSettings(project, next);
+  assert.equal(settings.model, "native-model");
+  assert.equal(settings.reasoningEffort, "max");
+  assert.equal(settings.pendingAuthName, undefined);
+  const projected = await bindSavedThread(project, old, { nativeHistoryLoaded: true });
+  const projectedSession = (await loadNativeSessionState(project, projected)).session;
+  assert.equal(projectedSession.lastEventLog, null);
+  assert.equal(projectedSession.lastStderrLog, null);
+});
+
+test("line-mode history is not an active control channel", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-passive-line-"));
+  const authManager = {} as CodexAuthManager;
+  await saveRuntimeRecord(project, { thread_id: "old-thread", status: "running" }, "old");
+  for (const value of ["old message", "/interrupt", "/approve", "/answer stale", "/pause"]) {
+    assert.equal(await handleAttachInput(project, "old", value, authManager, { historyOnly: true }), false);
+  }
+  assert.deepEqual(await readPendingControls(project, "old"), []);
 });

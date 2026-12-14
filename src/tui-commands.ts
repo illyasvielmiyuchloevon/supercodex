@@ -204,6 +204,17 @@ export function canonicalSlashCommandName(value: string): string {
   return slashCommandAliases.get(normalized) ?? normalized;
 }
 
+/** Shared command parser for both terminal frontends. Plain text is not a command. */
+export function parseSlashCommand(line: string): { command: string; arg: string } | null {
+  const value = line.trim();
+  if (!value.startsWith("/")) return null;
+  const trimmed = value.slice(1).trim();
+  const space = trimmed.search(/\s/);
+  return space < 0
+    ? { command: canonicalSlashCommandName(trimmed), arg: "" }
+    : { command: canonicalSlashCommandName(trimmed.slice(0, space)), arg: trimmed.slice(space).trim() };
+}
+
 export function shouldShowSlashPalette(input: string, cursor = input.length): boolean {
   const beforeCursor = input.slice(0, Math.max(0, Math.min(cursor, input.length)));
   return beforeCursor.startsWith("/") && !/\s/.test(input.slice(1));

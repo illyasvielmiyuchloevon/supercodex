@@ -1,6 +1,5 @@
 import { readAgentTuiConfig, saveTuiLanguage } from "./opentui/config.js";
 import { normalizeTuiLanguage, tr, resolveTuiLocale, languageNames, type TuiLocale } from "./tui-i18n.js";
-import { randomUUID } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -27,9 +26,9 @@ import {
   readSessionSettings,
   sanitizeRunId,
 } from "./settings.js";
-import { formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload } from "./run-sessions.js";
+import { bindSavedThread, createFreshRunId, formatRunSessions, listRunSessions, prepareRunSessionForResume, resolveRunSessionSelector, runSessionsPayload } from "./run-sessions.js";
 import { loadNativeSessionState, loadRuntimeRecord } from "./workspace.js";
-import { canonicalSlashCommandName, slashHelpText } from "./tui-commands.js";
+import { parseSlashCommand, slashHelpText } from "./tui-commands.js";
 import { TuiTranscriptSource } from "./tui-transcript.js";
 import { runOpenTuiFrontend } from "./opentui-launcher.js";
 import type { JsonObject } from "./types.js";
@@ -58,6 +57,14 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   let currentEventLog: string | null = null;
   let currentStderrLog: string | null = null;
   let sessionTask: Promise<number> | null = null;
+  let viewingHistory = false;
+  const selectRun = (id: string, history = false) => {
+    activeRunId = id;
+    viewingHistory = history;
+    currentEventLog = null;
+    currentStderrLog = null;
+    tail = new LogTail();
+  };
   const launchSession = (goal?: string) => {
     const task = startLineSession({
       project,
@@ -74,7 +81,10 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
 
   const interval = setInterval(() => {
     void (async () => {
-      const runtime = await loadRuntimeRecord(project, activeRunId);
+      if (viewingHistory) return;
+      const run = activeRunId;
+      const runtime = await loadRuntimeRecord(project, run);
+      if (run !== activeRunId || viewingHistory) return;
       currentEventLog = typeof runtime.eventLogPath === "string" ? runtime.eventLogPath : currentEventLog;
       currentStderrLog = typeof runtime.stderrPath === "string" ? runtime.stderrPath : currentStderrLog;
       if (currentEventLog) {
@@ -97,7 +107,8 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
     while (true) {
       const line = await rl.question(`\nsupercodex:${activeRunId} (/help)> `);
       if (options.managed) {
-        const goalRequest = parseGoalRequest(line);
+        const command = parseSlashCommand(line);
+        const goalRequest = command?.command === "goal" ? command.arg : null;
         if (goalRequest !== null) {
           if (sessionTask) {
             console.log("[supercodex] run is already active; interrupt or wait before starting a new goal.");
@@ -107,25 +118,21 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             console.log("Usage: /goal <objective>");
             continue;
           }
-          activeRunId = createFreshRunId();
-          currentEventLog = null;
-          currentStderrLog = null;
-          tail = new LogTail();
+          const next = createFreshRunId();
+          await copySessionPreferences(project, activeRunId, next);
+          selectRun(next);
           launchSession(goalRequest);
           continue;
         }
-        const newRequest = parseNewRequest(line);
+        const newRequest = command?.command === "new" ? command.arg : null;
         if (newRequest !== null) {
           if (sessionTask) {
             console.log("[supercodex] run is already active; interrupt or wait before starting a new session.");
             continue;
           }
-          const previousRunId = activeRunId;
-          activeRunId = createFreshRunId();
-          currentEventLog = null;
-          currentStderrLog = null;
-          tail = new LogTail();
-          await copySessionPreferences(project, previousRunId, activeRunId);
+          const next = createFreshRunId();
+          await copySessionPreferences(project, activeRunId, next);
+          selectRun(next);
           console.log(`[supercodex] new session ${activeRunId}.`);
           if (!newRequest.trim()) {
             continue;
@@ -135,7 +142,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           launchSession();
           continue;
         }
-        const resumeRequest = parseResumeRequest(line) ?? parseStartRequest(line);
+        const resumeRequest = command?.command === "resume" || command?.command === "start" ? command.arg : null;
         if (resumeRequest !== null) {
           const selector = resumeRequest.trim();
           if (selector === "current" || selector === "--current") {
@@ -150,7 +157,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             continue;
           }
           const selected = resolveRunSessionSelector(sessions, selector);
-          if (!selected) {
+          if (!selected?.threadId) {
             console.log(`No saved session matched "${selector}".`);
             console.log(formatRunSessions(sessions));
             continue;
@@ -160,22 +167,20 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
             continue;
           }
           const prepared = await prepareRunSessionForResume(project, selected);
-          activeRunId = prepared.runId;
-          currentEventLog = null;
-          currentStderrLog = null;
-          tail = new LogTail();
+          selectRun(prepared.runId, true);
           await printNativeSessionTranscript(prepared.nativePath);
           console.log(resumeSelectionMessage(activeRunId));
           continue;
         }
-        if (line.trim() && !line.trim().startsWith("/")) {
+        if (line.trim() && !command) {
+          if (viewingHistory) selectRun(await bindSavedThread(project, activeRunId));
           const request = await requestSteer(project, line.trim(), activeRunId);
           console.log(`[supercodex] queued user message ${request.id}`);
           if (!sessionTask) launchSession();
           continue;
         }
       }
-      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { sessionRunning: Boolean(sessionTask) });
+      const shouldExit = await handleAttachInput(project, activeRunId, line, options.authManager, { sessionRunning: Boolean(sessionTask), historyOnly: viewingHistory });
       if (shouldExit) {
         return 0;
       }
@@ -213,78 +218,12 @@ async function startLineSession(input: {
   }
 }
 
-export function parseStartRequest(rawLine: string): string | null {
-  const line = rawLine.trim();
-  if (!line) {
-    return null;
-  }
-  if (!line.startsWith("/")) {
-    return null;
-  }
-  const parsed = parseSlashCommand(line);
-  if (parsed.command === "start") {
-    return parsed.arg;
-  }
-  return null;
-}
-
-export function parseNewRequest(rawLine: string): string | null {
-  const line = rawLine.trim();
-  if (!line) {
-    return null;
-  }
-  if (!line.startsWith("/")) {
-    return null;
-  }
-  const parsed = parseSlashCommand(line);
-  if (parsed.command === "new") {
-    return parsed.arg;
-  }
-  return null;
-}
-
-export function parseGoalRequest(rawLine: string): string | null {
-  const line = rawLine.trim();
-  if (!line) {
-    return null;
-  }
-  if (!line.startsWith("/")) {
-    return null;
-  }
-  const parsed = parseSlashCommand(line);
-  if (parsed.command === "goal") {
-    return parsed.arg;
-  }
-  return null;
-}
-
-export function parseResumeRequest(rawLine: string): string | null {
-  const line = rawLine.trim();
-  if (!line) {
-    return null;
-  }
-  if (!line.startsWith("/")) {
-    return null;
-  }
-  const parsed = parseSlashCommand(line);
-  if (parsed.command === "resume") {
-    return parsed.arg;
-  }
-  return null;
-}
-
-export function createFreshRunId(): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  return sanitizeRunId(`session-${stamp}-${randomUUID().slice(0, 8)}`);
-}
-
-
 export async function handleAttachInput(
   projectInput: string,
   runIdInput: string | null | undefined,
   rawLine: string,
   authManager: CodexAuthManager,
-  options: { sessionRunning?: boolean } = {},
+  options: { sessionRunning?: boolean; historyOnly?: boolean } = {},
 ): Promise<boolean> {
   const project = resolve(projectInput);
   const runId = sanitizeRunId(runIdInput);
@@ -293,12 +232,19 @@ export async function handleAttachInput(
     return false;
   }
   if (!line.startsWith("/")) {
+    if (options.historyOnly) return false;
     const request = await requestSteer(project, line, runId);
     console.log(`[supercodex] queued steering message ${request.id}`);
     return false;
   }
 
-  const { command, arg } = parseSlashCommand(line);
+  const parsed = parseSlashCommand(line);
+  if (!parsed) return false;
+  const { command, arg } = parsed;
+  if (options.historyOnly && ["approve","approve-session","deny","cancel","answer","interrupt","pause"].includes(command)) {
+    console.log("No live native session. Send a message to continue.");
+    return false;
+  }
   switch (command) {
     case "":
     case "help":
@@ -317,13 +263,13 @@ export async function handleAttachInput(
     case "quit":
       return true;
     case "status":
-      await printAttachStatus(project, runId, authManager);
+      await printAttachStatus(project, runId, authManager, Boolean(options.historyOnly));
       return false;
     case "runs":
-      await printRuns(project);
+      await printRuns(project, authManager.codexHome);
       return false;
     case "interactions":
-      console.log(JSON.stringify(await readPendingInteractions(project, runId), null, 2));
+      console.log(JSON.stringify(options.historyOnly ? [] : await readPendingInteractions(project, runId), null, 2));
       return false;
     case "approve":
     case "approve-session":
@@ -487,7 +433,7 @@ function renderEventLogLine(line: string): void {
   }
 }
 
-async function printAttachStatus(project: string, runId: string, authManager: CodexAuthManager): Promise<void> {
+async function printAttachStatus(project: string, runId: string, authManager: CodexAuthManager, historyOnly: boolean): Promise<void> {
   const snapshot = await loadNativeSessionState(project, runId);
   const runtime = snapshot.runtime;
   const settings = await readSessionSettings(project, runId);
@@ -498,9 +444,9 @@ async function printAttachStatus(project: string, runId: string, authManager: Co
         runId,
         goalStatus: snapshot.goalStatus,
         runtime: {
-          status: runtime.status ?? null,
-          threadId: runtime.thread_id ?? null,
-          turnId: runtime.turn_id ?? null,
+          status: historyOnly ? "history" : runtime.status ?? null,
+          threadId: snapshot.session.thread_id ?? runtime.thread_id ?? null,
+          turnId: historyOnly ? null : runtime.turn_id ?? null,
         },
         settings,
         effectiveCodexConfig,
@@ -508,7 +454,7 @@ async function printAttachStatus(project: string, runId: string, authManager: Co
           active: await authManager.activeAccount(),
           accounts: await authManager.listAccounts(),
         },
-        interactions: summarizeInteractions(await readPendingInteractions(project, runId)),
+        interactions: historyOnly ? [] : summarizeInteractions(await readPendingInteractions(project, runId)),
       },
       null,
       2,
@@ -553,21 +499,12 @@ function summarizeInteractions(interactions: InteractionRecord[]): JsonObject[] 
   }));
 }
 
-async function printRuns(project: string): Promise<void> {
-  console.log(JSON.stringify(await runSessionsPayload(project), null, 2));
+async function printRuns(project: string, codexHome: string): Promise<void> {
+  console.log(JSON.stringify(await runSessionsPayload(project, codexHome), null, 2));
 }
 
 function printSlashHelp(locale:TuiLocale="en"): void {
   console.log(slashHelpText(locale,output.columns??80));
-}
-
-function parseSlashCommand(line: string): { command: string; arg: string } {
-  const trimmed = line.slice(1).trim();
-  const space = trimmed.search(/\s/);
-  if (space < 0) {
-    return { command: canonicalSlashCommandName(trimmed), arg: "" };
-  }
-  return { command: canonicalSlashCommandName(trimmed.slice(0, space)), arg: trimmed.slice(space).trim() };
 }
 
 async function shouldApplyAuthImmediately(project: string, runId: string, sessionRunning: boolean): Promise<boolean> {
