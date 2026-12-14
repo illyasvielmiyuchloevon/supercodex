@@ -72,7 +72,7 @@ function ShowStructuredMessages(props: { messages: TuiMessage[]; lines: string[]
       when={props.messages.length > 0 && props.lines.length === 0}
       fallback={
         <For each={props.lines.length > 0 ? props.lines : ["Waiting for Codex app-server events..."]}>
-          {(line, index) => <TranscriptLine line={line} index={index()} theme={props.theme} contentWidth={props.contentWidth} />}
+          {(line, index) => <TranscriptLine line={line} previousLine={props.lines[index() - 1]} index={index()} theme={props.theme} contentWidth={props.contentWidth} />}
         </For>
       }
     >
@@ -81,24 +81,24 @@ function ShowStructuredMessages(props: { messages: TuiMessage[]; lines: string[]
   );
 }
 
-function TranscriptLine(props: { line: string; index: number; theme: AgentTuiTheme; contentWidth: number }) {
-  const role = classify(props.line);
-  const fg = role === "error" ? props.theme.error : role === "operator" ? props.theme.primary : role === "system" ? props.theme.muted : props.theme.text;
-  const bg = role === "operator" ? props.theme.panelRaised : undefined;
-  const lineWidth = Math.max(1, Math.floor(props.contentWidth) - (role === "plain" ? 1 : 2));
-  const lines = () => wrapTranscriptLineForDisplay(props.line, lineWidth);
+function TranscriptLine(props: { line: string; previousLine?: string; index: number; theme: AgentTuiTheme; contentWidth: number }) {
+  const role = () => transcriptRole(props.line);
+  const fg = () => role() === "error" ? props.theme.error : role() === "operator" ? props.theme.primary : role() === "tool" ? props.theme.warning : role() === "system" || role() === "reasoning" ? props.theme.muted : props.theme.text;
+  const bg = () => role() === "operator" ? props.theme.panelRaised : undefined;
+  const lineWidth = () => Math.max(1, Math.floor(props.contentWidth) - (role() === "operator" ? 2 : 1));
+  const lines = () => wrapTranscriptLineForDisplay(props.line, lineWidth());
   return (
     <For each={lines()}>
       {(line, lineIndex) => (
         <box
           id={`transcript-line-${props.index}-${lineIndex()}`}
-          marginTop={props.index === 0 || lineIndex() > 0 ? 0 : 1}
-          paddingLeft={role === "plain" ? 0 : 1}
+          marginTop={lineIndex() > 0 ? 0 : transcriptBlockGap(props.previousLine, props.line)}
+          paddingLeft={role() === "operator" ? 1 : 0}
           paddingRight={1}
-          backgroundColor={bg}
+          backgroundColor={bg()}
           flexShrink={0}
         >
-          <text fg={fg} wrapMode="none">
+          <text fg={fg()} wrapMode="none">
             {line || " "}
           </text>
         </box>
@@ -111,9 +111,23 @@ export function wrapTranscriptLineForDisplay(line: string, contentWidth: number)
   return wrapLinesByCellWidth([line], Math.max(1, Math.floor(contentWidth)));
 }
 
-function classify(line: string): "error" | "operator" | "system" | "plain" {
-  if (line.includes("[error]") || line.includes("[ui error]") || line.includes("failed")) return "error";
-  if (line.startsWith("[operator]")) return "operator";
-  if (line.startsWith("[supercodex]") || line.startsWith("[codex")) return "system";
+export type TranscriptRole = "error" | "operator" | "assistant" | "tool" | "reasoning" | "system" | "plain";
+
+// Recognize protocol prefixes, not ordinary words such as "failed" in prose.
+export function transcriptRole(line: string): TranscriptRole {
+  if (/^\[(?:error|ui error|codex error)\]/i.test(line)) return "error";
+  if (/^\[(?:operator|user)\]/i.test(line)) return "operator";
+  if (/^\[assistant\]/i.test(line)) return "assistant";
+  if (/^\[(?:codex command|codex tool|codex file|rpc [^\]]+)\]/i.test(line)) return "tool";
+  if (/^\[reasoning\]/i.test(line)) return "reasoning";
+  if (/^\[(?:supercodex|codex[^\]]*)\]/i.test(line)) return "system";
   return "plain";
+}
+
+export function transcriptBlockGap(previous: string | undefined, current: string): number {
+  if (!previous?.trim() || !current.trim()) return 0;
+  const role = transcriptRole(current);
+  const prior = transcriptRole(previous);
+  // Only separate actual message boundaries, not every physical output line.
+  return (role === "operator" || role === "assistant" || role === "error" || role === "tool") && role !== prior ? 1 : 0;
 }
