@@ -1,7 +1,7 @@
 import type { KeyEvent,ScrollBoxRenderable } from "@opentui/core";
 import { createEffect,createMemo,createSignal,For,Show } from "solid-js";
 import { shortenByCellWidth } from "../display-width.js";
-import { MessageBlock } from "./message-list.js";
+import { MessageBlock } from "./message-list";
 import type { TuiMessage } from "./message-projection.js";
 import { observedToolState,brief } from "./studio-layout.js";
 import type { AgentTuiTheme } from "./theme";

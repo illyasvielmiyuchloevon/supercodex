@@ -51,7 +51,7 @@ import { PickerOverlay, type AgentPickerRecord } from "./opentui/picker";
 import { AgentPrompt } from "./opentui/prompt";
 import { SessionTranscript, type SessionTranscriptHandle } from "./opentui/session-view";
 import { StatusSidebar, hasNativeSidebarContent } from "./opentui/status-sidebar";
-import { ActivityInspector, type ActivityInspectorHandle } from "./opentui/activity-inspector.js";
+import { ActivityInspector, type ActivityInspectorHandle } from "./opentui/activity-inspector";
 import { activityGlyph, filterSavedSessions, brief } from "./opentui/studio-layout.js";
 import { applyTerminalTitle, consoleOptionsForSelectionCopy, copyRendererSelection, handleCtrlCCopyOnly, restoreTerminalTitle, terminalTitleForRun } from "./opentui/terminal-lifecycle";
 import { themeForStatus } from "./opentui/theme";
@@ -2682,11 +2682,22 @@ function isDirectEntry(): boolean {
   return process.argv[1] ? resolve(process.argv[1]) === fileURLToPath(import.meta.url) : false;
 }
 
-if (process.argv.includes("--smoke")) {
-  const frame = await smokeRenderOpenTui();
-  if (!frame.includes("SuperCodex") || !frame.includes("OpenTUI managed") || !frame.includes("OpenTUI textarea")) {
-    throw new Error("OpenTUI smoke render did not include expected frame content");
+if (isDirectEntry() && process.argv.includes("--smoke")) {
+  // Exercise the same compiled frontend entry and preload as the installed CLI.
+  // The fixtures use testRender only; no App Server, auth or model is started.
+  const frame = await smokeRenderOpenTuiStudio(144);
+  if (!frame.includes("SuperCodex") || !frame.includes("Native result") || !frame.includes("F1 Help") || !frame.includes("View diff")) {
+    throw new Error("OpenTUI startup smoke render failed");
   }
+  const inspector = await smokeOperateActivityInspector(144);
+  if (!inspector.initial.includes("ACTIVITY INSPECTOR") ||
+      !inspector.initial.includes("SIDE-BY-SIDE DIFF") ||
+      !inspector.detail.includes("fatal fixture output") ||
+      !inspector.approval.includes("Command Approval") ||
+      inspector.approval.includes("ACTIVITY INSPECTOR") || inspector.submitted !== "") {
+    throw new Error("OpenTUI compiled activity inspector smoke render failed");
+  }
+  console.log("OpenTUI compiled startup and activity inspector: OK");
 } else if (isDirectEntry()) {
   await runOpenTuiFromEnvironment();
 }
