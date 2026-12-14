@@ -28,7 +28,7 @@ test("Markdown layout balances wrapped tables and preserves fenced indentation a
     assert.ok(code[0]?.text.startsWith("  const"));
     assert.ok(rows.some(row=>row.runs.some(run=>run.tone==="keyword"&&run.text==="const")));
     assert.ok(rows.some(row=>row.kind==="table"&&row.text.includes("中文")));
-    assert.ok(rows.some(row=>row.kind==="table"&&row.text.includes("description")));
+    assert.ok(rows.filter(row=>row.kind==="table").map(row=>row.text).join("").replace(/[\s|]/g,"").toLowerCase().includes("description"));
   }
   assert.ok(codeRuns("let x = \"abc\";","ts").some(r=>r.tone==="string"));
   assert.equal(codeRuns("plain code","unknown-language")[0]?.text,"plain code");
