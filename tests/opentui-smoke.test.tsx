@@ -5,7 +5,7 @@ import { messagePartDisplayLines } from "../src/opentui/message-list";
 import { wrapTranscriptLineForDisplay, transcriptRole, transcriptBlockGap } from "../src/opentui/session-view";
 import { pickerOverlayLayout } from "../src/opentui/picker";
 import { fitFooterItems } from "../src/opentui/footer";
-import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, smokeRenderOpenTuiWorkbench, smokeRenderOpenTuiStudio } from "../src/opentui-app";
+import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, smokeRenderOpenTuiWorkbench, smokeRenderOpenTuiStudio, smokeOperateActivityInspector } from "../src/opentui-app";
 import { displayCellWidth } from "../src/display-width";
 import { SUPERCODEX_VERSION } from "../src/version";
 import { testRender } from "@opentui/solid";
@@ -15,6 +15,26 @@ import { diffMode, parseUnifiedDiff, markdownRows, observedToolState, filterSave
 import type { RunSessionSummary } from "../src/run-sessions";
 
 describe("OpenTUI frontend", () => {
+  test("activity inspector renders wide and narrow views, handles keyboard navigation, and yields to approvals",async()=>{
+    for(const width of [144,60]){
+      const frames=await smokeOperateActivityInspector(width);
+      expect(frames.initial).toContain("ACTIVITY INSPECTOR");
+      expect(frames.initial).toContain("ui.ts");
+      if(width>=94){
+        expect(frames.initial).toContain("SIDE-BY-SIDE DIFF");
+        expect(frames.detail).toContain("fatal fixture output");
+        expect(frames.detail).toContain("exit 1");
+      }else{
+        expect(frames.detail).toContain("INLINE DIFF");
+        expect(frames.detail).toContain("newValue");
+      }
+      expect(frames.approval).toContain("Command Approval");
+      expect(frames.approval).not.toContain("ACTIVITY INSPECTOR");
+      expect(frames.submitted).toBe("");
+      if(width===144)console.log("STUDIO_ACTIVITY_FRAME_BEGIN\n"+frames.initial+"\nSTUDIO_ACTIVITY_FRAME_END");
+    }
+  });
+
   test("studio renders Markdown, native patch disclosure and discoverable shortcuts", async () => {
     const frame=await smokeRenderOpenTuiStudio(144);
     expect(frame).toContain("Native result");
