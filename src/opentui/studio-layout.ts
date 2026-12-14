@@ -6,7 +6,7 @@ import type { TuiMessage } from "./message-projection.js";
 export type DiffCell = { kind: "context" | "add" | "delete"; number: number; text: string };
 export type DiffRow = { kind: "meta"; text: string } | { kind: "line"; left?: DiffCell; right?: DiffCell };
 export function diffMode(width: number): "inline" | "side-by-side" {
-  return width >= 100 ? "side-by-side" : "inline";
+  return width >= 88 ? "side-by-side" : "inline";
 }
 
 // Interpret unified patches, preserving headers, hunk boundaries and binary notices.
