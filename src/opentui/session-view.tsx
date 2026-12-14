@@ -71,9 +71,9 @@ export function SessionTranscript(props: {
 function ShowStructuredMessages(props: { messages: TuiMessage[]; lines: string[]; theme: AgentTuiTheme; contentWidth: number; structured?: boolean; expandTools?: boolean }) {
   return (
     <Show
-      when={props.messages.length > 0 && (props.structured || props.lines.length === 0)}
+      when={props.structured || (props.messages.length > 0 && props.lines.length === 0)}
       fallback={
-        <For each={props.lines.length > 0 ? props.lines : ["Waiting for Codex app-server events..."]}>
+        <For each={props.lines}>
           {(line, index) => <TranscriptLine line={line} previousLine={props.lines[index() - 1]} index={index()} theme={props.theme} contentWidth={props.contentWidth} />}
         </For>
       }

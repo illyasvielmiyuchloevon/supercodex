@@ -12,10 +12,10 @@ import {
   type SelectionRenderer,
 } from "../src/opentui/terminal-lifecycle.js";
 
-test("terminalTitleForRun includes mode, project, run, and work identity", () => {
+test("terminal title contains only the project name", () => {
   assert.equal(
-    terminalTitleForRun({ project: "C:\\Users\\eirui\\Desktop\\agent", runId: "run-1", mode: "managed", stage: "stage-24", task: "S24-T2" }),
-    "SuperCodex - managed - agent - run-1 - S24-T2",
+    terminalTitleForRun({ project: "C:\\Users\\eirui\\Desktop\\agent", runId: "run-1", mode: "managed" }),
+    "SuperCodex - agent",
   );
 });
 

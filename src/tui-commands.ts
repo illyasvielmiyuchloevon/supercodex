@@ -122,7 +122,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   {
     name: "fresh-next",
     usage: "/fresh-next",
-    description: "Force the next cycle to start a fresh Codex thread.",
+    description: "Start a fresh Codex thread on the next message.",
     aliases: ["fresh"],
   },
   {

@@ -37,8 +37,8 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
     const parts=props.message.parts;
     if (!tool() || props.expanded) return parts;
     const primary=parts.filter(p=>p.type==="command" || p.type==="file-change");
+    if(primary.length)return primary.slice(0,1);
     const statuses=parts.filter(p=>p.type==="status");
-    if(primary.length)return [...primary.slice(0,2),...statuses.slice(-1)];
     return statuses.length?statuses.slice(-1):parts.slice(0,1);
   });
   const hiddenCount = () => props.message.parts.length-visibleParts().length;
@@ -51,28 +51,30 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
     return fields.join(" · ");
   };
   return (
-    <box border={["left"]} borderColor={tool()?stateColor():colors().border} paddingLeft={1} paddingRight={1}
+    <box border={props.message.role==="system"?undefined:["left"]} borderColor={tool()?stateColor():colors().border} paddingLeft={1} paddingRight={1}
       backgroundColor={tool()?props.theme.panel:colors().background} flexShrink={0}>
+      <Show when={props.message.role!=="system"}>
       <box flexDirection="row" height={1} justifyContent="space-between"
         onMouseUp={()=>{if(tool())props.onToggle();}}>
         <text fg={colors().label} wrapMode="none" flexShrink={0}>
           <b>{tool()?(props.expanded?"v ":"› "):""}{roleLabel(props.message)}</b>
-          <span style={{fg:props.theme.muted}}>{tool()&&props.message.title!==props.message.role?" · "+shortenByCellWidth(props.message.title, Math.max(0,partWidth()-31)):""}</span>
+          <span style={{fg:props.theme.muted}}>{tool()&&props.message.title!==props.message.role&&props.message.title!=="file change"?" · "+shortenByCellWidth(props.message.title, Math.max(0,partWidth()-31)):""}</span>
         </text>
-        <Show when={tool() || props.message.status}>
+        <Show when={tool()}>
           <text fg={tool()?stateColor():props.theme.muted} wrapMode="none" flexShrink={0}>
             {shortenByCellWidth(tool()?stateLabel():String(props.message.status??""),Math.max(1,Math.floor(partWidth()/3)))}
           </text>
         </Show>
       </box>
-      <Show when={tool()&&caption()}><text fg={props.theme.muted} wrapMode="none">{shortenByCellWidth(caption(),partWidth())}</text></Show>
+      </Show>
+      <Show when={tool()&&caption()&&(props.expanded||state()==="failed")}><text fg={props.theme.muted} wrapMode="none">{shortenByCellWidth(caption(),partWidth())}</text></Show>
       <For each={visibleParts()}>{(part) => <MessagePart part={part} role={props.message.role} theme={props.theme} contentWidth={partWidth()} />}</For>
       <Show when={tool() && props.expanded && patch()}>
         <NativeDiffView diff={patch()} width={partWidth()} theme={props.theme} preferredMode={props.diffMode} hideContext={props.hideDiffContext} onModeChange={props.onDiffModeChange} onContextChange={props.onDiffContextChange}/>
       </Show>
       <Show when={tool() && !props.expanded && (hiddenCount()>0 || patch())}>
         <text fg={props.theme.muted} wrapMode="none" onMouseUp={props.onToggle}>
-          {shortenByCellWidth("Expand · "+(patch()?"native patch":hiddenCount()+" hidden parts")+" · F4 all",partWidth())}
+          {shortenByCellWidth(patch()?"View diff":"Details",partWidth())}
         </text>
       </Show>
     </box>

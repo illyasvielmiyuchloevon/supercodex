@@ -9,7 +9,7 @@ export function interactionPickerRecord(interaction: InteractionRecord): AgentPi
     subtitle: interaction.summary || interactionContextLabel(interaction),
     options: interaction.choices.map(choiceToOption),
     emptyMessage: "No choices are available for this Codex interaction.",
-    footerText: `${interactionContextLabel(interaction)} | Up/Down select | Enter choose | Esc cancel`,
+    footerText: "↑↓ Select · Enter choose · Esc cancel",
     placement: "bottom",
     minWidth: 56,
     zIndex: 2850,

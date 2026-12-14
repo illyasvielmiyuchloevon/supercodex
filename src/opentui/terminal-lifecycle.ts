@@ -6,8 +6,6 @@ export interface TerminalTitleInput {
   project: string;
   runId: string;
   mode: "managed" | "attach";
-  stage?: string | null;
-  task?: string | null;
 }
 
 export interface TerminalTitleRenderer {
@@ -31,8 +29,7 @@ export type CopyText = (text: string) => Promise<void> | void;
 export function terminalTitleForRun(input: TerminalTitleInput): string {
   const normalized = input.project.replaceAll("\\", "/").replace(/\/+$/, "");
   const project = basename(resolve(normalized)) || "project";
-  const work = input.task || input.stage || "idle";
-  return `SuperCodex - ${input.mode} - ${project} - ${input.runId} - ${work}`;
+  return `SuperCodex - ${project}`;
 }
 
 export function applyTerminalTitle(renderer: TerminalTitleRenderer, title: string): void {

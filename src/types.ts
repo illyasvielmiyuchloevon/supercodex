@@ -9,35 +9,6 @@ export type CodexSandboxMode = "danger-full-access" | "read-only" | "workspace-w
 
 export type CodexApprovalPolicy = "never" | "on-failure" | "on-request" | "untrusted";
 
-export interface PlanTask {
-  id: string;
-  title: string;
-  status: string;
-  stageId?: string | null;
-  source: "plan";
-}
-
-export interface WorkItem {
-  kind: "bootstrap" | "done" | "operator_intervention" | "stage_gate" | "supplement_docs" | "task";
-  title: string;
-  stageId?: string | null;
-  taskId?: string | null;
-  reason: string;
-  source: string;
-}
-
-export interface ProjectSnapshot {
-  project: string;
-  state: JsonObject;
-  autoDevState: JsonObject;
-  docsPresent: Record<string, boolean>;
-  missingDocs: string[];
-  planTasks: PlanTask[];
-  supervisorSession: JsonObject;
-  done: boolean;
-  phaseLocked: boolean;
-}
-
 export type NativeGoalStatus = "active" | "paused" | "blocked" | "usageLimited" | "budgetLimited" | "complete";
 
 export interface CodexRunResult {

@@ -1,6 +1,5 @@
 import { decodePasteBytes, type BoxRenderable, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
-import { useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { shortenByCellWidth } from "../display-width.js";
+import { useRenderer } from "@opentui/solid";
 import { createMemo, createSignal, onMount, Show } from "solid-js";
 import type { SlashCommandSuggestion } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
@@ -55,9 +54,7 @@ export function AgentPrompt(props: {
 }) {
   let input: TextareaRenderable | undefined;
   const renderer = useRenderer();
-  const dimensions = useTerminalDimensions();
-  const composerTitle = () => props.interactionPending ? "CODEX REQUEST" : props.supervisorRunning ? "STEER CODEX" : props.mode === "attach" ? "INTERVENTION" : "MESSAGE";
-  const composerHint = () => shortenByCellWidth((props.interactionPending ? "Enter respond" : "Enter send") + " · Shift+Enter newline · / commands" + (props.supervisorRunning ? " · Esc stop" : "") + (dimensions().width >= 110 ? " · Ctrl+P/N history" : ""), Math.max(1, dimensions().width - 8));
+  const composerTitle = () => props.interactionPending ? "Reply to Codex" : props.supervisorRunning ? "Steer" : "";
   const [value, setValue] = createSignal(props.initialValue ?? "");
   const [selection, setSelection] = createSignal(0);
   const [anchor, setAnchor] = createSignal<BoxRenderable>();
@@ -317,7 +314,7 @@ export function AgentPrompt(props: {
         paddingRight={1}
         backgroundColor={props.theme.panelRaised}
       >
-        <text fg={props.interactionPending ? props.theme.warning : props.theme.primary} wrapMode="none"><b>{composerTitle()}</b></text>
+        <Show when={composerTitle()}><text fg={props.interactionPending ? props.theme.warning : props.theme.muted} wrapMode="none">{composerTitle()}</text></Show>
         <textarea
           id={props.inputId ?? "agent-prompt-input"}
           ref={(ref: TextareaRenderable) => {
@@ -343,7 +340,7 @@ export function AgentPrompt(props: {
           initialValue={props.initialValue}
           wrapMode="word"
           scrollMargin={2}
-          placeholder={props.interactionPending ? "Respond to the active Codex request" : props.supervisorRunning ? "Send an instruction to the active turn..." : props.mode === "managed" ? "Ask Codex anything, or type / for commands..." : "Send an intervention..."}
+          placeholder={props.interactionPending ? "Your answer" : props.supervisorRunning ? "Send a follow-up" : "Message Codex · / commands"}
           placeholderColor={props.theme.muted}
           textColor={props.theme.text}
           focusedTextColor={props.theme.text}
@@ -360,12 +357,9 @@ export function AgentPrompt(props: {
           onSubmit={() => void submit()}
           onMouseDown={(event) => event.target?.focus()}
         />
-        <box flexDirection="row" justifyContent="space-between" height={1}>
-          <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>{composerHint()}</text>
-          <Show when={dimensions().width >= 140 && (stash().length > 0 || pasteSummaries().length > 0)}>
-            <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>{shortenByCellWidth("stash " + stash().length + " · paste " + pasteSummaries().length, 24)}</text>
-          </Show>
-        </box>
+        <Show when={props.supervisorRunning&&!props.interactionPending}>
+          <text fg={props.theme.muted} wrapMode="none">Esc stop</text>
+        </Show>
       </box>
     </box>
   );

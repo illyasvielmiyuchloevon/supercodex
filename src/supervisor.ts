@@ -23,20 +23,11 @@ import { runWithAccountRouting } from "./account-router.js";
 export interface SupervisorConfig {
   project: string;
   goal: string;
-  maxCycles: number;
-  maxRetries: number;
-  networkTransientMaxRetries: number;
-  remoteCompactionMaxRetries: number;
-  sameSessionRetryLimit: number;
-  retryBaseSeconds: number;
-  retryMaxSeconds: number;
   dryRun: boolean;
   appServerOptions: AppServerOptions;
   authManager?: CodexAuthManager | null;
   operatorIntervention?: boolean;
   goalMode?: boolean;
-  skipScaffold?: boolean;
-  resetSupercodexState?: boolean;
   runId?: string | null;
   supervisorConsole: boolean;
   keepAlive?: boolean;
@@ -49,9 +40,6 @@ export interface Runner {
     threadId?: string | null;
     resume?: boolean;
     runId?: string | null;
-    stageId?: string | null;
-    taskId?: string | null;
-    workKind?: string | null;
     resumeOnly?: boolean;
     reactivateGoal?: "user" | "automatic";
     clarify?: boolean;
@@ -65,20 +53,11 @@ export function defaultSupervisorConfig(project: string): SupervisorConfig {
   return {
     project,
     goal: "",
-    maxCycles: Number.POSITIVE_INFINITY,
-    maxRetries: 10,
-    networkTransientMaxRetries: 10,
-    remoteCompactionMaxRetries: 20,
-    sameSessionRetryLimit: 10,
-    retryBaseSeconds: 5,
-    retryMaxSeconds: 60,
     dryRun: false,
     appServerOptions: defaultAppServerOptions,
     authManager: null,
     operatorIntervention: false,
     goalMode: false,
-    skipScaffold: false,
-    resetSupercodexState: false,
     runId: "default",
     supervisorConsole: true,
   };
@@ -93,9 +72,6 @@ export class DryRunRunner implements Runner {
     threadId?: string | null;
     resume?: boolean;
     runId?: string | null;
-    stageId?: string | null;
-    taskId?: string | null;
-    workKind?: string | null;
   }): Promise<CodexRunResult> {
     const { mkdir, writeFile } = await import("node:fs/promises");
     const { join } = await import("node:path");
@@ -135,7 +111,6 @@ export class Supervisor {
   constructor(
     private readonly config: SupervisorConfig,
     runner?: Runner,
-    private readonly sleeper: (seconds: number) => Promise<void> = sleep,
   ) {
     this.injectedRunner = runner;
   }
@@ -172,7 +147,7 @@ export class Supervisor {
         clarify: prompt.startsWith("/clarify "),
         keepAlive: Boolean(this.config.keepAlive) && !prompt.startsWith("/clarify "),
       }, async attempt => this.createRunner(options).run({
-        ...attempt, project, runId, workKind: this.config.goalMode ? "native-goal" : "native-session",
+        ...attempt, project, runId,
       }), async () => (await readSupervisorSettings(project, runId)).autoRoute !== false,
       async (from,to) => {
         await recordProgress(project,"account-route","Account route: " + from + " -> " + to + "; reconnecting native thread");
@@ -276,10 +251,6 @@ export function shouldResumeStoredThread(sessionState: Record<string, unknown>, 
     return false;
   }
   return true;
-}
-
-function sleep(seconds: number): Promise<void> {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, seconds * 1000));
 }
 
 function joinOperatorMessages(left: string | null, right: string | null): string | null {

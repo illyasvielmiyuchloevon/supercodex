@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { supervisorDataRoot } from "./settings.js";
-import type { JsonObject, ProjectSnapshot, WorkItem } from "./types.js";
+import type { JsonObject } from "./types.js";
 import { appendLogBestEffort, nowIso, readJson, readText, writeJsonAtomic } from "./fs-utils.js";
 
 const supercodexGitignoreRules = [".supercodex/"] as const;
@@ -33,23 +33,13 @@ export async function ensureSupercodexGitignore(project: string): Promise<boolea
   return true;
 }
 
-// Compatibility projection for existing TUI components. Legacy governance
-// documents remain on disk but never participate in live session scheduling.
-export async function loadSnapshotForRun(projectInput: string, runId?: string | null): Promise<ProjectSnapshot> {
+/** Native session state only; old milestone and delivery files are not read. */
+export async function loadNativeSessionState(projectInput: string, runId?: string | null) {
   const project = resolve(projectInput);
-  const supervisorSession = await loadRecoverableSupervisorSession(project, runId);
+  const session = await loadRecoverableSupervisorSession(project, runId);
   const runtime = await loadSupervisorRuntime(project, runId);
-  const goalStatus = runtime.goal_status ?? supervisorSession.goal_status ?? null;
-  return {
-    project, state: { mode: "native", phase: goalStatus ?? runtime.status ?? "idle" },
-    autoDevState: {}, docsPresent: {}, missingDocs: [], planTasks: [],
-    supervisorSession, done: goalStatus === "complete", phaseLocked: false,
-  };
-}
-
-// Display adapter for the old TUI layout, not a work scheduler.
-export function chooseNextWork(snapshot: ProjectSnapshot): WorkItem {
-  return { kind: snapshot.done ? "done" : "operator_intervention", title: snapshot.done ? "Native goal complete" : "Codex session", reason: "Codex controls execution and continuation.", source: "native" };
+  return { session, runtime, goalStatus: runtime.goal_status ?? session.goal_status ?? null,
+    status: runtime.status ?? "idle" };
 }
 
 export function supervisorSessionPath(project: string, runId?: string | null): string {
@@ -61,20 +51,20 @@ export function supervisorRuntimePath(project: string, runId?: string | null): s
 }
 
 export async function saveSupervisorSession(project: string, data: JsonObject, runId?: string | null): Promise<void> {
-  await writeJsonAtomic(supervisorSessionPath(project, runId), { ...data, updatedAt: nowIso() });
+  await writeJsonAtomic(supervisorSessionPath(project, runId), { ...nativeRecord(data), updatedAt: nowIso() });
 }
 
 export async function loadSupervisorRuntime(project: string, runId?: string | null): Promise<JsonObject> {
-  return normalizeLoadedRuntimeData(project, await readJson<JsonObject>(supervisorRuntimePath(project, runId), {}));
+  return nativeRecord(await readJson<JsonObject>(supervisorRuntimePath(project, runId), {}));
 }
 
 export async function saveSupervisorRuntime(project: string, data: JsonObject, runId?: string | null): Promise<void> {
-  await writeJsonAtomic(supervisorRuntimePath(project, runId), { ...data, updatedAt: nowIso() });
+  await writeJsonAtomic(supervisorRuntimePath(project, runId), { ...nativeRecord(data), updatedAt: nowIso() });
 }
 
 export async function loadRecoverableSupervisorSession(project: string, runId?: string | null): Promise<JsonObject> {
-  const session = normalizeLoadedRuntimeData(project, await readJson<JsonObject>(supervisorSessionPath(project, runId), {}));
-  const runtime = normalizeLoadedRuntimeData(project, await readJson<JsonObject>(supervisorRuntimePath(project, runId), {}));
+  const session = nativeRecord(await readJson<JsonObject>(supervisorSessionPath(project, runId), {}));
+  const runtime = nativeRecord(await readJson<JsonObject>(supervisorRuntimePath(project, runId), {}));
   if (!isObject(runtime)) {
     return session;
   }
@@ -90,9 +80,6 @@ export async function loadRecoverableSupervisorSession(project: string, runId?: 
     thread_id: runtimeThread,
     session_id: firstRuntimeString(runtime.session_id, runtime.thread_id),
     turn_id: firstRuntimeString(runtime.turn_id),
-    stage_id: firstRuntimeString(runtime.stage_id),
-    task_id: firstRuntimeString(runtime.task_id),
-    work_kind: firstRuntimeString(runtime.work_kind, session.work_kind),
     recoveredFromRuntime: true,
   };
 }
@@ -108,8 +95,15 @@ export async function recordProgress(project: string, event: string, message: st
 function normalizeGitignoreRule(value: string): string {
   return value.trim().replaceAll("\\", "/").replace(/^\/+/, "");
 }
-function normalizeLoadedRuntimeData(_project: string, data: JsonObject): JsonObject {
-  return data;
+// Filter abandoned state at the boundary, not by deleting the user's files.
+function nativeRecord(data: JsonObject): JsonObject {
+  const copy = { ...data };
+  for (const key of ["mode","phase","stage","stage_id","task","task_id","work_kind","nextWork",
+    "currentStageId","currentTaskId","milestone","milestone_id","cycle","plan_review_completed",
+    "autoDevState","docsPresent","missingDocs","planTasks","phaseLocked","done"]) {
+    delete copy[key];
+  }
+  return copy;
 }
 function isObject(value: unknown): value is JsonObject {
   return !!value && typeof value === "object" && !Array.isArray(value);

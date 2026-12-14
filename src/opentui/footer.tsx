@@ -1,83 +1,44 @@
 import { useTerminalDimensions } from "@opentui/solid";
 import { createMemo } from "solid-js";
 import { displayCellWidth, shortenByCellWidth } from "../display-width.js";
-import type { InteractionRecord } from "../interactions.js";
 import type { JsonObject } from "../types.js";
-import type { AgentTuiConfig } from "./config";
-import type { TuiMessage } from "./message-projection";
 import type { AgentTuiTheme } from "./theme";
 
-export function SessionFooter(props: {
-  status: JsonObject;
-  interactions: InteractionRecord[];
-  messages: TuiMessage[];
-  lineCount: number;
-  tuiConfig?: AgentTuiConfig;
-  theme: AgentTuiTheme;
-  sidebarVisible?: boolean;
-  onToggleSidebar?: () => void;
-  structured?: boolean;
-  expanded?: boolean;
-  onToggleStructured?: () => void;
-  onToggleTools?: () => void;
-  onShowSessions?: () => void | Promise<void>;
-  onShowAgents?: () => void | Promise<void>;
-  onShowActivity?: () => void;
-}) {
-  const dimensions = useTerminalDimensions();
-  const width = () => Math.max(1, dimensions().width - 2);
-  const settings = createMemo(() => isObject(props.status.settings) ? props.status.settings : {});
-  const effective = createMemo(() => isObject(props.status.effectiveCodexConfig) ? props.status.effectiveCodexConfig : {});
-  const sandbox = () => String(settings().sandbox ?? effective().sandbox ?? "unknown");
-  const approval = () => String(settings().approvalPolicy ?? effective().approvalPolicy ?? "unknown");
-  const detailsKey = () => dimensions().width >= 58 && dimensions().height >= 18 ? (props.sidebarVisible ? "F2 hide details" : "F2 details") : "";
-  const first = () => fitFooterItems([
-    "model " + String(settings().model ?? effective().model ?? "unset"),
-    "effort " + String(settings().reasoningEffort ?? effective().reasoningEffort ?? "unset"),
-    "msgs " + props.messages.length,
-    "req " + props.interactions.length,
-    "auth " + String(props.status.activeAuth ?? "none"),
-    "route " + (settings().autoRoute === false ? "off" : "on"),
-  ], width());
-  const second = () => fitFooterItems([
-    "perm " + sandbox() + "/" + approval(),
-    "theme " + (props.tuiConfig?.theme ?? "opencode") + "/" + (props.tuiConfig?.resolvedMode ?? props.tuiConfig?.themeMode ?? "auto"),
-    "mouse " + (props.tuiConfig?.mouse === false ? "off" : "on"),
-    "lines " + props.lineCount,
-  ], Math.max(0, width() - displayCellWidth(detailsKey()) - (detailsKey() ? 3 : 0)));
-  return (
-    <box height={props.structured===undefined?2:3} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panel}>
-      <text fg={props.interactions.length ? props.theme.warning : props.theme.muted} wrapMode="none">{first()}</text>
-      <box flexDirection="row" justifyContent="space-between" height={1}>
-        <text fg={sandbox() === "danger-full-access" || approval() === "never" ? props.theme.warning : props.theme.muted} wrapMode="none" flexShrink={0}>{second()}</text>
-        <text fg={props.theme.primary} wrapMode="none" flexShrink={0} onMouseUp={() => props.onToggleSidebar?.()}>{detailsKey()}</text>
-      </box>
-      {props.structured!==undefined && <box height={1} flexDirection="row" backgroundColor={props.theme.panel}>
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={props.onToggleStructured}>{props.structured?"F3 Raw":"F3 Cards"}</text>
-        <text fg={props.theme.muted}>  </text>
-        <text fg={props.theme.primary} wrapMode="none" onMouseUp={props.onToggleTools}>{props.expanded?"F4 Fold":"F4 Tools"}</text>
-        {props.onShowSessions && dimensions().width>=48 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowSessions?.()}>F5 Sessions</text></>}
-        {props.onShowAgents && dimensions().width>=60 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowAgents?.()}>F6 Agents</text></>}
-        {props.onShowActivity && dimensions().width>=42 && dimensions().height>=15 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={props.onShowActivity}>F7 Activity</text></>}
-      </box>}
-    </box>
-  );
+function object(value:unknown):value is JsonObject {return !!value&&typeof value==="object"&&!Array.isArray(value);}
+function known(value:unknown):string {return typeof value==="string"&&value.trim()&&!["unknown","unset","none"].includes(value)?value.trim():"";}
+
+export function compactSessionFields(status:JsonObject):{items:string[];warning:string} {
+  const settings=object(status.settings)?status.settings:{};
+  const effective=object(status.effectiveCodexConfig)?status.effectiveCodexConfig:{};
+  const sandbox=known(settings.sandbox??effective.sandbox);
+  const approval=known(settings.approvalPolicy??effective.approvalPolicy);
+  const warnings=[sandbox==="danger-full-access"?"Full access":"",approval==="never"?"No approval":""].filter(Boolean);
+  const permission=warnings.length?"":sandbox==="read-only"?"Read only":sandbox==="workspace-write"?"Workspace":"";
+  return {items:[known(settings.model??effective.model),known(settings.reasoningEffort??effective.reasoningEffort),known(status.activeAuth),permission].filter(Boolean),warning:warnings.join(" · ")};
 }
 
-// Do not cut a following field in half. Only the leading field may need elision.
-export function fitFooterItems(items: string[], width: number): string {
-  if (width <= 0) return "";
-  let result = "";
-  for (const item of items) {
-    if (!item) continue;
-    const next = result ? result + " · " + item : item;
-    if (displayCellWidth(next) <= width) result = next;
-    else if (!result) return shortenByCellWidth(item, width);
+export function SessionFooter(props:{status:JsonObject;theme:AgentTuiTheme;onHelp?:()=>void}) {
+  const dimensions=useTerminalDimensions();
+  const fields=createMemo(()=>compactSessionFields(props.status));
+  const available=()=>Math.max(1,dimensions().width-2);
+  const help=()=>dimensions().width>=42&&dimensions().height>=18&&props.onHelp?"F1 Help":"";
+  const warning=()=>shortenByCellWidth(fields().warning,Math.max(0,available()-(help()?displayCellWidth(help())+2:0)));
+  const left=()=>fitFooterItems(fields().items,Math.max(0,available()-displayCellWidth(help())-displayCellWidth(warning())-(help()?2:0)-(warning()?2:0)));
+  return <box height={1} flexShrink={0} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panel} flexDirection="row" justifyContent="space-between">
+    <text fg={props.theme.muted} wrapMode="none" flexShrink={0}>{left()}</text>
+    <text fg={props.theme.warning} wrapMode="none" flexShrink={0}>{warning()}</text>
+    <text fg={props.theme.muted} wrapMode="none" flexShrink={0} onMouseUp={()=>props.onHelp?.()}>{help()}</text>
+  </box>;
+}
+export function fitFooterItems(items:string[],width:number):string{
+  if(width<=0)return "";
+  let result="";
+  for(const item of items){
+    if(!item)continue;
+    const next=result?result+" · "+item:item;
+    if(displayCellWidth(next)<=width)result=next;
+    else if(!result)return shortenByCellWidth(item,width);
     else break;
   }
   return result;
-}
-
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
