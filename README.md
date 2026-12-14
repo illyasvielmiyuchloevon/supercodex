@@ -2,6 +2,16 @@
 
 SuperCodex is an OpenTUI/TypeScript orchestration frontend for the installed OpenAI Codex CLI. Codex owns goals, continuation, tools, planning, testing, review, repair and completion. SuperCodex does not impose an external development or acceptance loop.
 
+
+## Native TUI studio
+
+- **F2** toggles details, **F3** toggles structured cards/raw transcript, and **F4** expands/folds tool cards (click individual cards to toggle).
+- **F5** or `/sessions [query]` opens local session search, previews and selection. Enter loads the selected session without automatically running a model; use `/start <run-id>` or send a message to continue.
+- **F6** or `/agents` opens observed native agent states and thread inspection.
+- Expanded native patch cards use inline diff below 88 available content cells and side-by-side diff otherwise, with line numbers, context, additions and deletions. Large patches and output use bounded previews; consult the native local logs for complete records.
+- Assistant cards render basic Markdown headings, fenced code, lists, quotes and tables. F3 restores the raw transcript. The activity animation indicates actual execution only, not estimated completion.
+- Session previews are derived from existing local metadata and a bounded native history prefix, without model calls or global configuration changes.
+
 ## Install and run
 
 Requires Node.js 20+, Bun and a compatible Codex CLI (native Goal integration targets the 0.177.4 protocol).

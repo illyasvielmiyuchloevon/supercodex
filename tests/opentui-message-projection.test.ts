@@ -62,7 +62,8 @@ test("message projection builds user, assistant, command, file, and error messag
   assert.equal(messages[1]?.parts[0]?.text, "working now");
   assert.equal(messages[2]?.parts.some((part) => part.type === "command" && part.text === "npm test"), true);
   assert.equal(messages[2]?.parts.some((part) => part.type === "status" && part.text.includes("output hidden")), true);
-  assert.equal(messages[2]?.parts.some((part) => part.type === "command-output" && part.text.includes("pass")), false);
+  assert.equal(messages[2]?.parts.find((part) => part.type === "command-output")?.text, "pass\n");
+  assert.equal(messages[2]?.metadata?.exitCode,0);
   assert.equal(messages[3]?.parts.some((part) => part.text.includes("changes=3")), true);
   assert.equal(messages[3]?.parts.some((part) => part.type === "file-change" && part.text.includes("M src/a.ts")), true);
   assert.equal(messages[3]?.parts.some((part) => part.type === "file-change" && part.text.includes("A src/new.ts")), true);
@@ -112,4 +113,18 @@ test("message projection merges completed assistant text with streamed deltas", 
   assert.ok(message);
   assert.equal(message.parts.filter((part) => part.type === "text").length, 1);
   assert.equal(message.parts[0]?.text, "第一段\n\n第二段\n\n第三段");
+});
+
+
+test("command output preview remains bounded and native diff updates replace the same turn card",()=>{
+  const projection=new TuiMessageProjection();
+  projection.consumeEvent({method:"item/started",params:{item:{type:"commandExecution",id:"bounded",command:"test"}}});
+  for(let i=0;i<3;i++)projection.consumeEvent({method:"item/commandExecution/outputDelta",params:{itemId:"bounded",delta:"x".repeat(10000)}});
+  const command=projection.snapshot().messages.find(m=>m.id==="bounded");
+  assert.equal(command?.parts.find(p=>p.type==="command-output")?.text.length,16000);
+  projection.consumeEvent({method:"turn/diff/updated",params:{turnId:"t1",diff:"@@ -1 +1 @@\n-a\n+b"}});
+  projection.consumeEvent({method:"turn/diff/updated",params:{turnId:"t1",diff:"@@ -1 +1 @@\n-a\n+c"}});
+  const changes=projection.snapshot().messages.filter(m=>m.id==="native-diff-t1");
+  assert.equal(changes.length,1);
+  assert.equal(changes[0]?.metadata?.diff,"@@ -1 +1 @@\n-a\n+c");
 });

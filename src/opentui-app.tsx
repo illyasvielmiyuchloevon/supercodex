@@ -51,6 +51,7 @@ import { PickerOverlay, type AgentPickerRecord } from "./opentui/picker";
 import { AgentPrompt } from "./opentui/prompt";
 import { SessionTranscript, type SessionTranscriptHandle } from "./opentui/session-view";
 import { StatusSidebar } from "./opentui/status-sidebar";
+import { activityGlyph, filterSavedSessions, brief } from "./opentui/studio-layout.js";
 import { applyTerminalTitle, consoleOptionsForSelectionCopy, copyRendererSelection, handleCtrlCCopyOnly, restoreTerminalTitle, terminalTitleForRun } from "./opentui/terminal-lifecycle";
 import { themeForStatus } from "./opentui/theme";
 import { ToastStack, type AgentToastRecord } from "./opentui/toast";
@@ -76,6 +77,10 @@ export interface OpenTuiViewProps {
   promptInputId?: string;
   promptInputReady?: (textarea: TextareaRenderable) => void;
   supervisorActive?: boolean;
+  structuredByDefault?: boolean;
+  onShowSessions?: () => void | Promise<void>;
+  onShowAgents?: () => void | Promise<void>;
+  onInspectAgent?: (id:string) => void | Promise<void>;
   commandSelection?: number;
   interactionSelection?: number;
   onSubmit?: (value: string, textarea: TextareaRenderable) => void | Promise<void>;
@@ -104,13 +109,31 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
 
   const theme = createMemo(() => themeForStatus(props.status, props.tuiConfig));
   const activity = createMemo(() => activityStatus(props.status, Boolean(props.supervisorActive)));
+  const [structured, setStructured] = createSignal(Boolean(props.structuredByDefault));
+  const [expandTools, setExpandTools] = createSignal(false);
+  const [activityTick, setActivityTick] = createSignal(0);
+  createEffect(()=>{
+    if(!activity().running || props.interactions.length>0) {setActivityTick(0);return;}
+    const timer=setInterval(()=>{setActivityTick(t=>t+1);renderer.requestRender();},160);
+    onCleanup(()=>clearInterval(timer));
+  });
   const currentInteraction = createMemo(() => props.interactions[0] ?? null);
   const dialogs = createMemo(() => props.dialogs ?? []);
   const interactionPicker = createMemo(() => {
     const interaction = currentInteraction();
     return interaction && (interaction.method !== "item/tool/requestUserInput" || interaction.choices.length > 0) ? interactionPickerRecord(interaction) : null;
   });
-  const activePicker = createMemo(() => props.picker ?? null);
+  const [pickerQuery,setPickerQuery] = createSignal("");
+  createEffect(()=>{props.picker?.id;setPickerQuery("");});
+  const activePicker = createMemo(() => {
+    // Native approval/input takes priority over all frontend pickers.
+    if(currentInteraction())return null;
+    const source=props.picker;
+    if(!source || !source.searchable)return source??null;
+    const words=pickerQuery().trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const options=source.options.filter(option=>words.every(word=>[option.label,option.id,option.description,option.footer,option.searchText].filter(Boolean).join(" ").toLowerCase().includes(word)));
+    return {...source,options,searchQuery:pickerQuery(),searchTotal:source.options.length,emptyMessage:pickerQuery()?"No matching sessions. Clear the query to see all.":source.emptyMessage};
+  });
   const promptPicker = createMemo(() => activePicker()?.placement === "anchor" ? activePicker() : null);
   const globalPicker = createMemo(() => activePicker()?.placement === "anchor" ? null : activePicker());
   const floatingPicker = createMemo(() => globalPicker() ?? (!activePicker() ? interactionPicker() : null));
@@ -125,7 +148,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
   };
   const titleRow = createMemo(() => fitWorkbenchPair(
     "SuperCodex v" + SUPERCODEX_VERSION,
-    dimensions().width >= 84 ? activity().label : compactActivityLabel(props.status, activity().running),
+    currentInteraction() ? "CODEX · awaiting input" : (activity().running ? activityGlyph(activityTick())+" " : "")+(dimensions().width >= 84 ? activity().label : compactActivityLabel(props.status, activity().running)),
     dimensions().width,
   ));
   const contextRow = createMemo(() => fitWorkbenchPair(
@@ -158,6 +181,11 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
       toggleSidebar();
       return;
     }
+    if (currentInteraction() && ["f3","f4","f5","f6"].includes(event.name)) {consumeKey(event);return;}
+    if (event.name === "f3") {consumeKey(event);setStructured(v=>!v);transcriptView?.scrollToBottom();return;}
+    if (event.name === "f4") {consumeKey(event);setStructured(true);setExpandTools(v=>!v);return;}
+    if (event.name === "f5" && props.onShowSessions) {consumeKey(event);void props.onShowSessions();return;}
+    if (event.name === "f6" && props.onShowAgents) {consumeKey(event);void props.onShowAgents();return;}
     if (event.ctrl && event.name === "y") {
       event.preventDefault();
       void copyRendererSelection(renderer).then((copied) => props.onSelectionCopied?.(copied));
@@ -194,6 +222,8 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
             <SessionTranscript
               lines={props.transcript}
               messages={props.messages}
+              structured={structured()}
+              expandTools={expandTools()}
               theme={theme()}
               contentWidth={transcriptWidth()}
               ref={(handle) => {
@@ -208,6 +238,8 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
             messageCount={props.messages?.length ?? 0}
             lineCount={props.transcript.length}
             tuiConfig={props.tuiConfig}
+            onInspectAgent={currentInteraction()?undefined:props.onInspectAgent}
+            onShowAgents={currentInteraction()?undefined:props.onShowAgents}
             theme={theme()}
           />}
         </box>
@@ -237,7 +269,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
           onStopRequest={props.onStopRequest}
           onExit={props.onExit}
         />
-        <SessionFooter status={props.status} interactions={props.interactions} messages={props.messages ?? []} lineCount={props.transcript.length} tuiConfig={props.tuiConfig} theme={theme()} sidebarVisible={sidebarWidth() > 0} onToggleSidebar={toggleSidebar} />
+        <SessionFooter status={props.status} interactions={props.interactions} messages={props.messages ?? []} lineCount={props.transcript.length} tuiConfig={props.tuiConfig} theme={theme()} sidebarVisible={sidebarWidth() > 0} onToggleSidebar={toggleSidebar} structured={props.structuredByDefault===undefined?undefined:structured()} expanded={expandTools()} onToggleStructured={()=>{if(!currentInteraction()){setStructured(v=>!v);transcriptView?.scrollToBottom();}}} onToggleTools={()=>{if(!currentInteraction()){setStructured(true);setExpandTools(v=>!v);}}} onShowSessions={currentInteraction()?undefined:props.onShowSessions} onShowAgents={currentInteraction()?undefined:props.onShowAgents} />
         {floatingPicker() && (
           <PickerOverlay
             picker={floatingPicker()!}
@@ -325,6 +357,17 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
         closeKeyboardPicker();
       }
       return true;
+    }
+    if (picker.searchable) {
+      if (event.name === "backspace" || event.name === "delete" || (event.ctrl && event.name === "u")) {
+        consumeKey(event);
+        setPickerQuery(value=>event.ctrl?"":Array.from(value).slice(0,-1).join(""));
+        selectPickerOption(0);return true;
+      }
+      const value=event.name==="space"?" ":event.name;
+      if (!event.ctrl && Array.from(value).length===1 && !/[\x00-\x1f\x7f]/.test(value)) {
+        consumeKey(event);setPickerQuery(q=>(q+value).slice(0,120));selectPickerOption(0);return true;
+      }
     }
     if (/^[1-9]$/.test(event.name)) {
       const selected = picker.options[Number(event.name) - 1];
@@ -571,6 +614,24 @@ export async function runOpenTuiFromEnvironment(): Promise<void> {
   } finally {
     await cleanup();
   }
+}
+
+export async function smokeRenderOpenTuiStudio(width:number):Promise<string>{
+  const patch="diff --git a/demo.ts b/demo.ts\n--- a/demo.ts\n+++ b/demo.ts\n@@ -1,2 +1,2 @@\n-const oldValue = 1;\n+const newValue = 2;\n // context";
+  const setup=await testRender(()=>(
+    <AgentSupervisorOpenTuiView project="C:/work/studio" runId="studio" mode="managed"
+      transcript={["canonical transcript fallback"]} structuredByDefault={true}
+      messages={[
+        {id:"answer",role:"assistant",title:"assistant",status:"completed",parts:[{id:"answer-part",type:"text",text:"## Native result\n- Review output\n~~~ts\nconst value = 1;\n~~~"}]},
+        {id:"change",role:"file",title:"Patch",status:"completed",metadata:{diff:patch},parts:[{id:"change-part",type:"file-change",text:"demo.ts"}]},
+      ]}
+      status={{runtimeStatus:"connected",settings:{model:"mock-model",reasoningEffort:"high"}}}
+      interactions={[]} onShowSessions={()=>{}} onShowAgents={()=>{}}/>
+  ),{width,height:40});
+  try {
+    await setup.renderOnce();
+    return setup.captureCharFrame();
+  } finally {setup.renderer.destroy();}
 }
 
 export async function smokeRenderOpenTuiWorkbench(): Promise<{wide: string; narrow: string}> {
@@ -1912,6 +1973,10 @@ function OpenTuiRuntime(props: {
       pickerSelection={pickerSelection()}
       toasts={toasts()}
       supervisorActive={Boolean(supervisorTask())}
+      structuredByDefault={true}
+      onShowSessions={()=>submitCommand("/sessions").catch(error=>showToast(formatError(error),"error"))}
+      onShowAgents={()=>submitCommand("/agents").catch(error=>showToast(formatError(error),"error"))}
+      onInspectAgent={id=>submitCommand("/agent "+id).catch(error=>showToast(formatError(error),"error"))}
       onSubmit={submit}
       onCommandChoice={chooseCommand}
       onInteractionChoice={choose}
@@ -1974,6 +2039,12 @@ async function handleOpenTuiCommand(input: {
     case "runs":
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(await runSessionsPayload(input.project), null, 2));
       return;
+    case "sessions": {
+      const sessions=filterSavedSessions(await listRunSessions(input.project),parsed.arg);
+      if(input.showResumePicker)input.showResumePicker(sessions);
+      else appendLocal(input.transcript,input.publishTranscript,formatRunSessions(sessions));
+      return;
+    }
     case "interactions":
       appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.interactions.map(summarizeOpenTuiInteraction), null, 2));
       return;
@@ -2211,18 +2282,20 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
   return {
     id: "resume-sessions",
     title: "Slash commands > /resume",
-    subtitle: "Resume Sessions - No.  Run ID  Thread  Status  Updated",
+    subtitle: "Resume Sessions · select to load, type to search",
+    searchable:true,
     currentId: currentRunId,
     options: sessions.map((session) => ({
       id: session.runId,
-      label: session.runId,
-      description: session.threadId ? `${session.source ?? "supercodex"} thread ${shortId(session.threadId)}` : `${session.source ?? "supercodex"} no saved thread`,
-      footer: `${session.classification ?? session.status ?? "unknown"}  ${formatSessionUpdated(session.updatedAt, session.mtimeMs)}`,
+      label: brief(session.preview || session.runId,48),
+      description: `${session.source??"supercodex"} · ${session.classification??session.status??"unknown"} · ${formatSessionUpdated(session.updatedAt,session.mtimeMs)}`,
+      footer: session.runId,
+      searchText:[session.runId,session.threadId,session.sessionId,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
     })),
     emptyMessage: "No saved Codex/SuperCodex sessions were found for this project.",
-    footerText: "Up/Down select | Enter select | 1-9 quick select",
-    placement: "anchor",
-    minWidth: 56,
+    footerText: "Type filter · Up/Down select · Enter load · Esc close",
+    placement: "bottom",
+    minWidth: 80,
   };
 }
 

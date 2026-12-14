@@ -5,11 +5,77 @@ import { messagePartDisplayLines } from "../src/opentui/message-list";
 import { wrapTranscriptLineForDisplay, transcriptRole, transcriptBlockGap } from "../src/opentui/session-view";
 import { pickerOverlayLayout } from "../src/opentui/picker";
 import { fitFooterItems } from "../src/opentui/footer";
-import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, smokeRenderOpenTuiWorkbench } from "../src/opentui-app";
+import { pushToast, removeToastById, smokeChooseSlashCommandWithEnter, smokeChooseSlashPrefixCommandWithEnter, smokeOperateCodexInteractionPickerWithKeyboard, smokeOperateStopPickerWithKeyboard, smokeRenderOpenTui, smokeRenderOpenTuiCustomTheme, smokeRenderOpenTuiDialogHost, smokeRenderOpenTuiLongTranscript, smokeRenderOpenTuiMixedWidthAssistantText, smokeRenderOpenTuiModelPicker, smokeRenderOpenTuiPanels, smokeRenderOpenTuiPermissionsPicker, smokeRenderOpenTuiPrefersCanonicalTranscriptLines, smokeRenderOpenTuiResponsiveMetadata, smokeRenderOpenTuiResumePicker, smokeRenderOpenTuiRunningControls, smokeRenderOpenTuiSecondaryCommandPicker, smokeRenderOpenTuiStructuredMessages, smokeRenderOpenTuiToastsAndErrorBoundary, smokeRenderOpenTuiTranscriptUpdateBurst, smokeRenderOpenTuiViewportMatrix, smokeRouteOpenTuiStartCommand, smokeSubmitOpenTuiPromptMultiline, stableSidebarWidth, workbenchSidebarWidth, fitWorkbenchPair, smokeRenderOpenTuiWorkbench, smokeRenderOpenTuiStudio } from "../src/opentui-app";
 import { displayCellWidth } from "../src/display-width";
 import { SUPERCODEX_VERSION } from "../src/version";
+import { testRender } from "@opentui/solid";
+import { NativeDiffView } from "../src/opentui/diff-view";
+import { themeForStatus } from "../src/opentui/theme";
+import { diffMode, parseUnifiedDiff, markdownRows, observedToolState, filterSavedSessions, nativeDiff, activityGlyph } from "../src/opentui/studio-layout";
+import type { RunSessionSummary } from "../src/run-sessions";
 
 describe("OpenTUI frontend", () => {
+  test("studio renders Markdown, native patch disclosure and discoverable shortcuts", async () => {
+    const frame=await smokeRenderOpenTuiStudio(144);
+    expect(frame).toContain("Native result");
+    expect(frame).toContain("Review output");
+    expect(frame).toContain("const value = 1;");
+    expect(frame).toContain("FILE CHANGE");
+    expect(frame).toContain("native patch");
+    expect(frame).toContain("F3 Raw");
+    expect(frame).toContain("F4 Tools");
+    expect(frame).toContain("F5 Sessions");
+    expect(frame).toContain("F6 Agents");
+    expect(frame).not.toContain("canonical transcript fallback");
+    expect(frame).not.toContain("SIDE-BY-SIDE DIFF");
+  });
+
+  test("native diff renderer switches at actual pane width and preserves old/new hunk lines", async () => {
+    const diff="diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -10,2 +10,2 @@\n-旧文本 old\n+新文本 new\n unchanged";
+    const rows=parseUnifiedDiff(diff);
+    const change=rows.find(row=>row.kind==="line"&&row.left?.kind==="delete");
+    expect(change).toEqual({kind:"line",left:{kind:"delete",number:10,text:"旧文本 old"},right:{kind:"add",number:10,text:"新文本 new"}});
+    expect(diffMode(60)).toBe("inline");
+    expect(diffMode(108)).toBe("side-by-side");
+    for(const width of [60,108]){
+      const setup=await testRender(()=><NativeDiffView diff={diff} width={width} theme={themeForStatus({})}/>,{width,height:20});
+      try{
+        await setup.renderOnce();
+        const frame=setup.captureCharFrame();
+        expect(frame).toContain(width===60?"INLINE DIFF":"SIDE-BY-SIDE DIFF");
+        expect(frame).toContain("old");
+        expect(frame).toContain("new");
+        expect(frame).toContain("unchanged");
+        if(width===108){expect(frame).toContain("BEFORE");expect(frame).toContain("AFTER");}
+      }finally{setup.renderer.destroy();}
+    }
+  });
+
+  test("Markdown rows retain code indentation and narrow table contents",()=>{
+    const markdown="# 标题\n- list\n~~~ts\n  const x = 1;\n~~~\n| 名称 | Value |\n| --- | --- |\n| 中文 | long-value |";
+    const wide=markdownRows(markdown,80);
+    expect(wide.some(row=>row.kind==="heading"&&row.text==="标题")).toBe(true);
+    expect(wide.some(row=>row.kind==="code"&&row.text==="  const x = 1;")).toBe(true);
+    expect(wide.some(row=>row.kind==="table"&&row.text.includes("中文"))).toBe(true);
+    const narrow=markdownRows(markdown,12);
+    expect(narrow.every(row=>displayCellWidth(row.text)<=12)).toBe(true);
+    expect(narrow.filter(row=>row.kind==="table").map(row=>row.text).join("")).toContain("long-value");
+  });
+
+  test("observed tool state, diff extraction, local search and spinner are deterministic",()=>{
+    const command={id:"c",role:"command" as const,title:"command",parts:[],status:"completed",metadata:{exitCode:1}};
+    expect(observedToolState(command)).toBe("failed");
+    expect(observedToolState({...command,metadata:{status:"awaitingApproval"}})).toBe("waiting");
+    expect(observedToolState({...command,metadata:{exitCode:0}})).toBe("success");
+    expect(nativeDiff({id:"f",role:"file",title:"patch",parts:[],metadata:{changes:[{path:"a",diff:"@@ -1 +1 @@\n-old\n+new"}]}})).toContain("+new");
+    const base:RunSessionSummary={runId:"one",root:"",hasSession:true,hasRuntime:true,threadId:"abc",sessionId:"abc",turnId:null,status:"done",classification:"success",updatedAt:null,mtimeMs:1,preview:"Fix terrain"};
+    const sessions=[base,{...base,runId:"two",threadId:"xyz",preview:"修复城市",classification:"failure"}];
+    expect(filterSavedSessions(sessions,"terrain success").map(s=>s.runId)).toEqual(["one"]);
+    expect(filterSavedSessions(sessions,"城市 failure").map(s=>s.runId)).toEqual(["two"]);
+    expect(new Set([0,1,2,3].map(activityGlyph)).size).toBe(4);
+    expect(activityGlyph(4)).toBe(activityGlyph(0));
+  });
+
   test("renders native session details on wide terminals and a focused transcript on narrow terminals", async () => {
     const {wide, narrow} = await smokeRenderOpenTuiWorkbench();
     expect(wide).toContain("MODEL & ACCOUNT");
@@ -111,10 +177,10 @@ describe("OpenTUI frontend", () => {
     const frame = await smokeRenderOpenTuiResumePicker();
     expect(frame).toContain("Slash commands > /resume");
     expect(frame).toContain("Resume Sessions");
-    expect(frame).toContain("No.  Run ID");
+    expect(frame).toContain("Search:");
     expect(frame).toContain("session-2026");
     expect(frame).toContain("default");
-    expect(frame).toContain("Enter select");
+    expect(frame).toContain("Enter load");
   });
 
   test("renders secondary command choices with the shared picker", async () => {
