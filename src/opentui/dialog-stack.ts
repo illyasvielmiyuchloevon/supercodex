@@ -1,7 +1,7 @@
 import type { KeyEvent } from "@opentui/core";
 
 export type AgentDialogKind = "info" | "warning" | "error" | "permission" | "input";
-export type AgentDialogSize = "medium" | "large" | "xlarge";
+type AgentDialogSize = "medium" | "large" | "xlarge";
 
 export interface AgentDialogAction {
   id: string;

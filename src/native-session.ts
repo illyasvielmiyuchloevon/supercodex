@@ -18,7 +18,7 @@ import { runWithAccountRouting } from "./account-router.js";
 import { nativeGoalObjective } from "./native-commands.js";
 
 
-export interface NativeSessionConfig {
+interface NativeSessionConfig {
   project: string;
   initialPrompt: string;
   dryRun: boolean;

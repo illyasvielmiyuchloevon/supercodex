@@ -22,7 +22,6 @@ import {
   type InteractionRecord,
 } from "./interactions.js";
 import {
-  copySessionPreferences,
   initializeWorkspaceDraft,
   saveWorkspacePreferences,
   parseApprovalPolicy,
@@ -78,7 +77,7 @@ const pickerCommands = new Map([
   ["approval-policy", "approval"],
 ]);
 
-export interface OpenTuiViewProps {
+interface OpenTuiViewProps {
   project: string;
   runId: string;
   mode: Mode;
@@ -748,7 +747,7 @@ export function OpenTuiRuntime(props: {
   };
   const newTab=async()=>{
     const previous=runId(),next=createFreshRunId();
-    await copySessionPreferences(props.project,previous,next);
+    await initializeWorkspaceDraft(props.project,next,previous);
     parkCurrent();showTab(next);
     await refresh();return next;
   };
@@ -848,7 +847,7 @@ export function OpenTuiRuntime(props: {
     if(next)showTab(next,parked.get(next));
     else{
       const fresh=createFreshRunId();
-      await copySessionPreferences(props.project,id,fresh);
+      await initializeWorkspaceDraft(props.project,fresh,id);
       showTab(fresh);
     }
     await refresh();
@@ -1485,7 +1484,7 @@ export async function handleOpenTuiCommand(input: {
       return;
     }
     case "interactions":
-      appendLocal(input.transcript, input.publishTranscript, JSON.stringify(input.interactions.map(summarizeOpenTuiInteraction), null, 2));
+      appendLocal(input.transcript, input.publishTranscript, JSON.stringify(live?(await readPendingInteractions(input.project,input.runId)).map(summarizeOpenTuiInteraction):[], null, 2));
       return;
     case "events": {
       const runtime=await loadRuntimeRecord(input.project,input.runId);

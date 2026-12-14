@@ -2,7 +2,7 @@
 import {findNativeModel,type NativeModel} from "./native-models.js";
 import type {JsonObject} from "./types.js";
 import {parseReasoningEffort,persistentEffortPatch,type SessionSettings,type SessionSettingsPatch} from "./settings.js";
-export interface PreferencePlan {patch:SessionSettingsPatch;adjustedEffort?:boolean}
+interface PreferencePlan {patch:SessionSettingsPatch;adjustedEffort?:boolean}
 export function preferredEffort(model:NativeModel|undefined,effort?:string|null):string|null{
   if(!model)return effort??null;
   if(effort&&model.efforts.some(e=>e.id===effort))return effort;

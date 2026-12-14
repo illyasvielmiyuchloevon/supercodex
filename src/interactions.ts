@@ -6,7 +6,7 @@ import { supercodexDataRoot } from "./settings.js";
 import { isLiveRuntimeStatus, loadRuntimeRecord } from "./workspace.js";
 import type { JsonObject } from "./types.js";
 
-export type InteractionStatus = "handled" | "pending" | "responded";
+type InteractionStatus = "handled" | "pending" | "responded";
 
 export interface InteractionChoice extends JsonObject {
   id: string;
@@ -33,7 +33,7 @@ export interface InteractionRecord extends JsonObject {
   handledAt: string | null;
 }
 
-export interface InteractionResponse extends JsonObject {
+interface InteractionResponse extends JsonObject {
   id: string;
   requestId: string | number;
   response: JsonObject;
@@ -73,11 +73,11 @@ function interactionsRoot(project: string, runId?: string | null): string {
   return join(supercodexDataRoot(project, runId), "interactions");
 }
 
-export function pendingInteractionsDir(project: string, runId?: string | null): string {
+function pendingInteractionsDir(project: string, runId?: string | null): string {
   return join(interactionsRoot(project, runId), "pending");
 }
 
-export function respondedInteractionsDir(project: string, runId?: string | null): string {
+function respondedInteractionsDir(project: string, runId?: string | null): string {
   return join(interactionsRoot(project, runId), "responded");
 }
 

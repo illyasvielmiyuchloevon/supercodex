@@ -10,7 +10,7 @@ export function retainQuestionDrafts(drafts:Record<string,QuestionDraft>,pending
   const retained=entries.filter(([id])=>live.has(id));
   return retained.length===entries.length?drafts:Object.fromEntries(retained);
 }
-export interface NativeQuestion {id:string;text:string;header:string;allowOther:boolean;secret:boolean;options:Array<{label:string;description:string}>}
+interface NativeQuestion {id:string;text:string;header:string;allowOther:boolean;secret:boolean;options:Array<{label:string;description:string}>}
 const object=(v:unknown):v is JsonObject=>!!v&&typeof v==="object"&&!Array.isArray(v);
 export function nativeQuestions(record:InteractionRecord):NativeQuestion[]{
   return (Array.isArray(record.params.questions)?record.params.questions:[]).filter(object).flatMap(q=>{

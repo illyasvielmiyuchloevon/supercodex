@@ -25,7 +25,7 @@ export interface SessionSettingsPatch {
   pendingAuthName?: string | null;
 }
 
-export type CodexPermissionPatch = Pick<SessionSettingsPatch, "sandbox" | "approvalPolicy">;
+type CodexPermissionPatch = Pick<SessionSettingsPatch, "sandbox" | "approvalPolicy">;
 
 export function sanitizeRunId(value?: string | null): string {
   const cleaned = (value ?? defaultRunId).trim().replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
@@ -310,8 +310,13 @@ function workspacePreferences(input:unknown):SessionSettingsPatch{
 export async function saveWorkspacePreferences(project:string,input:SessionSettings):Promise<void>{
   await writeJsonAtomic(join(resolve(project),".supercodex","workspace-preferences.json"),workspacePreferences(input));
 }
-export async function initializeWorkspaceDraft(project:string,runId:string):Promise<void>{
-  const preferences=await readJson<unknown>(join(resolve(project),".supercodex","workspace-preferences.json"),{});
-  const patch=workspacePreferences(preferences);
+export async function initializeWorkspaceDraft(project:string,runId:string,fromRunId?:string):Promise<void>{
+  const [preferences,source]=await Promise.all([
+    readJson<unknown>(join(resolve(project),".supercodex","workspace-preferences.json"),{}),
+    fromRunId===undefined?Promise.resolve({}):readSessionSettings(project,fromRunId),
+  ]);
+  // New drafts inherit the workspace, then explicit preferences of the source
+  // tab. Existing destination fields (including null/false) always win.
+  const patch={...workspacePreferences(preferences),...workspacePreferences(source)};
   if(Object.keys(patch).length)await updateSessionSettings(project,patch,runId,true);
 }

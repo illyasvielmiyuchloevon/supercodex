@@ -485,6 +485,16 @@ test("workspace defaults fill only missing run fields, including explicit null a
   const contents=await readFile(path,"utf8");
   await initializeWorkspaceDraft(project,"draft");
   assert.equal(await readFile(path,"utf8"),contents);
+  // New tabs inherit explicit source preferences over workspace defaults.
+  await patchSessionSettings(project,{model:null,autoRoute:false,pendingAuthName:"old"},"source");
+  await patchSessionSettings(project,{approvalPolicy:"never"},"new");
+  await initializeWorkspaceDraft(project,"new","source");
+  const next=await readSessionSettings(project,"new");
+  assert.equal(next.model,null);
+  assert.equal(next.autoRoute,false);
+  assert.equal(next.reasoningEffort,"high");
+  assert.equal(next.approvalPolicy,"never");
+  assert.equal(next.pendingAuthName,undefined);
 });
 
 test("undefined and normalized no-op patches preserve settings and file timestamps",async()=>{

@@ -4,7 +4,7 @@ import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 const obj=(v:unknown):v is JsonObject=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 export interface NativeAgentInfo {id:string;parent:string|null;name:string;role:string|null;model:string|null;effort:string|null;status:string;message?:string}
-export interface NativeSessionInfo {threadId:string|null;agents:NativeAgentInfo[];goal?:JsonObject|null;settings?:JsonObject;tokenUsage?:JsonObject;plan?:unknown[]}
+interface NativeSessionInfo {threadId:string|null;agents:NativeAgentInfo[];goal?:JsonObject|null;settings?:JsonObject;tokenUsage?:JsonObject;plan?:unknown[]}
 export class NativeSessionProjection {
   private root:string|null=null;
   private agents=new Map<string,NativeAgentInfo>();
