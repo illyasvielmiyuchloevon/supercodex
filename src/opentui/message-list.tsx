@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { displayCellWidth, shortenByCellWidth, wrapLinesByCellWidth } from "../display-width";
 import { nativeDiff, observedToolState } from "./studio-layout.js";
 import { richMarkdownRows, type RichTone } from "./rich-content.js";
-import { NativeDiffView } from "./diff-view.js";
+import { NativeDiffView } from "./diff-view";
 import type { TuiMessage, TuiMessagePart } from "./message-projection";
 import type { AgentTuiTheme } from "./theme";
 

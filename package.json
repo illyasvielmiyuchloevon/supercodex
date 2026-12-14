@@ -22,9 +22,10 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "prepublishOnly": "npm test",
-    "test": "npm run build && node --test dist/tests/*.test.js && npm run test:opentui",
+    "test": "npm run build && node --test dist/tests/*.test.js && npm run test:opentui && npm run test:opentui:dist",
     "test:node": "npm run build && node --test dist/tests/*.test.js",
     "test:opentui": "bun test tests/opentui-smoke.test.tsx",
+    "test:opentui:dist": "bun --preload @opentui/solid/preload dist/src/opentui-app.jsx --smoke",
     "doctor": "node dist/src/cli.js doctor --project .",
     "status": "node dist/src/cli.js status --project ."
   },
