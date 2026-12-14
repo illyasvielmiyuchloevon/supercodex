@@ -808,6 +808,11 @@ export class AppServerRunner {
           await markControlHandled(project,pending,runId);
           return {kind:"resume"};
         }
+        if(pending.action==="pause"){
+          const goal=await findNativeGoal(client,threadId);
+          if(goal?.status==="active")await client.request("thread/goal/set",{threadId,status:"paused",origin:"user"});
+          await markControlHandled(project,pending,runId);continue;
+        }
         if (pending.action === "set_settings" && isPlainObject(pending.settings)) {
           await patchSupervisorSettings(project,pending.settings,runId);
         }
