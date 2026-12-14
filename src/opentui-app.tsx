@@ -138,7 +138,7 @@ export function AgentSupervisorOpenTuiView(props: OpenTuiViewProps) {
     if(!source || !source.searchable)return source??null;
     const words=pickerQuery().trim().toLowerCase().split(/\s+/).filter(Boolean);
     const options=source.options.filter(option=>words.every(word=>[option.label,option.id,option.description,option.footer,option.searchText].filter(Boolean).join(" ").toLowerCase().includes(word)));
-    return {...source,options,searchQuery:pickerQuery(),searchTotal:source.options.length,emptyMessage:pickerQuery()?"No matching sessions. Clear the query to see all.":source.emptyMessage};
+    return {...source,options,searchQuery:pickerQuery(),searchTotal:source.options.length,emptyMessage:pickerQuery()?"No matching results. Clear the query to see all.":source.emptyMessage};
   });
   const promptPicker = createMemo(() => activePicker()?.placement === "anchor" ? activePicker() : null);
   const globalPicker = createMemo(() => activePicker()?.placement === "anchor" ? null : activePicker());
@@ -2339,6 +2339,7 @@ function resumeSessionsPicker(sessions: RunSessionSummary[], currentRunId: strin
     options: sessions.map((session) => ({
       id: session.runId,
       label: brief(session.preview || session.runId,48),
+      preview: session.preview??session.runId,
       description: `${session.source??"supercodex"} · ${session.classification??session.status??"unknown"} · ${formatSessionUpdated(session.updatedAt,session.mtimeMs)}`,
       footer: session.runId,
       searchText:[session.runId,session.threadId,session.sessionId,session.preview,session.cwd,session.originator,session.source,session.status,session.classification,session.updatedAt].filter(Boolean).join(" "),
