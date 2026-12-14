@@ -138,7 +138,9 @@ export class TuiTranscriptSource {
     }
     let event: JsonObject;
     try {
-      event = JSON.parse(line) as JsonObject;
+      const value:unknown=JSON.parse(line);
+      if(!isPlainObject(value))throw Error("Invalid native history record");
+      event=value;
     } catch {
       this.projection.appendStderr(line);
       this.appendText(`[codex session] ${line}\n`, { inline: false });
@@ -268,7 +270,9 @@ export class TuiTranscriptSource {
     }
     let message: JsonObject;
     try {
-      message = JSON.parse(line) as JsonObject;
+      const value:unknown=JSON.parse(line);
+      if(!isPlainObject(value))throw Error("Invalid native event record");
+      message=value;
     } catch {
       this.projection.appendStderr(line);
       this.appendText(`[codex app-server] ${line}\n`, { inline: false });
