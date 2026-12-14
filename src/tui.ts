@@ -1,6 +1,6 @@
 import { readAgentTuiConfig, saveTuiLanguage } from "./opentui/config.js";
 import { normalizeTuiLanguage, tr, resolveTuiLocale, languageNames, type TuiLocale } from "./tui-i18n.js";
-import { open, stat } from "node:fs/promises";
+import { LogTail } from "./log-tail.js";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { resolve } from "node:path";
@@ -53,7 +53,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
   const project = resolve(options.project);
   const resumeRunId = sanitizeRunId(options.runId);
   let activeRunId = options.managed ? createFreshRunId() : resumeRunId;
-  let tail = new LogTail();
+  let tail = new LogTail(64*1024);
   let currentEventLog: string | null = null;
   let currentStderrLog: string | null = null;
   let sessionTask: Promise<number> | null = null;
@@ -63,7 +63,7 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
     viewingHistory = history;
     currentEventLog = null;
     currentStderrLog = null;
-    tail = new LogTail();
+    tail = new LogTail(64*1024);
   };
   const launchSession = (goal?: string) => {
     const task = startLineSession({
@@ -525,38 +525,5 @@ async function printNativeSessionTranscript(nativeSessionPath?: string | null): 
   const lines = transcript.snapshot().lines;
   if (lines.length > 0) {
     output.write(`\n[supercodex] loaded Codex session history from ${nativeSessionPath}\n${lines.join("\n")}\n`);
-  }
-}
-
-class LogTail {
-  private readonly offsets = new Map<string, number>();
-
-  async poll(path: string, render: (line: string) => void): Promise<void> {
-    let size: number;
-    try {
-      size = (await stat(path)).size;
-    } catch {
-      return;
-    }
-    const previous = this.offsets.get(path);
-    const start = previous === undefined ? Math.max(0, size - 64 * 1024) : previous;
-    if (size <= start) {
-      this.offsets.set(path, size);
-      return;
-    }
-    const handle = await open(path, "r");
-    try {
-      const length = size - start;
-      const buffer = Buffer.alloc(length);
-      await handle.read(buffer, 0, length, start);
-      this.offsets.set(path, size);
-      for (const line of buffer.toString("utf8").split(/\r?\n/)) {
-        if (line) {
-          render(line);
-        }
-      }
-    } finally {
-      await handle.close();
-    }
   }
 }
