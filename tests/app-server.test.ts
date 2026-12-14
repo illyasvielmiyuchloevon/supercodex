@@ -568,3 +568,31 @@ test("clearing a native permission override never revives a stale explicit optio
   assert.equal(inherited.sandbox, null);
   assert.equal(inherited.approvalPolicy, null);
 });
+
+
+test("model and effort use the same native-default semantics on start, resume and turn", async () => {
+  const project = await mkdtemp(join(tmpdir(), "supercodex-native-defaults-"));
+  const explicit = { ...defaultAppServerOptions, model: "old-model", reasoningEffort: "high" };
+  const settings = { model: null, reasoningEffort: null };
+  assert.equal(applySessionSettings(explicit, {}).model, "old-model");
+  assert.equal(applySessionSettings(explicit, {}).reasoningEffort, "high");
+  const inherited = applySessionSettings(explicit, settings);
+  assert.equal(inherited.model, null);
+  assert.equal(inherited.reasoningEffort, null);
+  const runner = new AppServerRunner(inherited) as unknown as {
+    threadStartParams(project: string): Record<string, unknown>;
+    threadResumeParams(threadId: string, project: string): Record<string, unknown>;
+  };
+  for (const params of [runner.threadStartParams(project), runner.threadResumeParams("thread", project)]) {
+    assert.equal(params.model, null);
+    assert.equal(params.config, undefined);
+  }
+  const live = new AppServerRunner(explicit) as unknown as {
+    nextTurnOverrides(project: string): Promise<Record<string, unknown>>;
+  };
+  assert.deepEqual(await live.nextTurnOverrides(project), { model: "old-model", effort: "high" });
+  await patchSessionSettings(project, settings);
+  assert.deepEqual(await live.nextTurnOverrides(project), {});
+  await patchSessionSettings(project, { model: "native-model", reasoningEffort: "max" });
+  assert.deepEqual(await live.nextTurnOverrides(project), { model: "native-model", effort: "max" });
+});

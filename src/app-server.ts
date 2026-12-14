@@ -55,12 +55,12 @@ export const defaultAppServerOptions: AppServerOptions = {
   streamConsole: true,
 };
 
-/** Unset permission fields are inherited independently from Codex. */
+/** Undefined retains the supplied option; null clears an override and inherits Codex. */
 export function applySessionSettings(options: AppServerOptions, settings: SessionSettings): AppServerOptions {
   return {
     ...options,
-    model: typeof settings.model === "string" && settings.model.trim() ? settings.model.trim() : options.model,
-    reasoningEffort: settings.reasoningEffort ?? options.reasoningEffort ?? null,
+    model: settings.model === undefined ? options.model : settings.model,
+    reasoningEffort: settings.reasoningEffort === undefined ? options.reasoningEffort : settings.reasoningEffort,
     sandbox: settings.sandbox === undefined ? options.sandbox : settings.sandbox,
     approvalPolicy: settings.approvalPolicy === undefined ? options.approvalPolicy : settings.approvalPolicy,
   };
@@ -796,13 +796,10 @@ export class AppServerRunner {
   }
 
   private async nextTurnOverrides(project: string, runId?: string | null, clarify=false): Promise<JsonObject> {
-    const settings = await readSessionSettings(project, runId);
-    // null clears SuperCodex's override; omitted fields inherit the native thread.
-    const effort = settings.reasoningEffort===null?undefined:settings.reasoningEffort??this.options.reasoningEffort;
-    const model = settings.model===null?undefined:settings.model??this.options.model;
-    const sandbox = settings.sandbox === undefined ? this.options.sandbox : settings.sandbox;
+    const { reasoningEffort: effort, model, sandbox, approvalPolicy } =
+      applySessionSettings(this.options, await readSessionSettings(project, runId));
     const sandboxPolicy=clarify?{type:"readOnly",networkAccess:false}:sandbox==="danger-full-access"?{type:"dangerFullAccess"}:sandbox==="read-only"?{type:"readOnly",networkAccess:false}:sandbox==="workspace-write"?{type:"workspaceWrite",writableRoots:[project],networkAccess:false,excludeTmpdirEnvVar:false,excludeSlashTmp:false}:null;
-    const approval = clarify ? "never" : settings.approvalPolicy === undefined ? this.options.approvalPolicy : settings.approvalPolicy;
+    const approval = clarify ? "never" : approvalPolicy;
     return { ...(effort ? {effort} : {}), ...(model ? {model} : {}), ...(sandboxPolicy?{sandboxPolicy}:{}), ...(approval?{approvalPolicy:approval}:{}) };
   }
 

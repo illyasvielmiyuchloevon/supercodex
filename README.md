@@ -104,6 +104,6 @@ Upgrade note: SuperCodex does not generate or inject AGENTS.md. The repository's
 
 ## Development
 
-Tests cover protocol creation and multi-turn goal observation, session recovery, run isolation, clarification and question responses. Run `npm test` (Node tests plus real OpenTUI renderer tests). Real authenticated Codex compatibility also requires a manual integration run with the target CLI.
+Tests cover protocol creation and multi-turn goal observation, session recovery, run isolation, clarification and question responses. Run `npm test` (Node tests plus real OpenTUI renderer tests, including compiled production components). Fixtures and smoke runners live under `tests/` and are not shipped in the npm package. Real authenticated Codex compatibility also requires a manual integration run with the target CLI.
 
 [中文说明](README.zh-CN.md)
