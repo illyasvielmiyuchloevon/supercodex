@@ -1,7 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { CodexAuthManager } from "./auth.js";
 import { markControlHandled, markControlObserved, readPendingControls } from "./control.js";
@@ -21,7 +22,7 @@ import type { CodexApprovalPolicy, CodexRunResult, CodexSandboxMode, JsonObject,
 import { saveSupervisorRuntime } from "./workspace.js";
 import { clarificationPrompt } from "./clarification.js";
 import { parseNativeRpc, saveNativeRpcResult } from "./native-rpc.js";
-import { loadNativeModels, saveNativeModels } from "./native-models.js";
+import { loadNativeModels, saveNativeModels, type NativeModel } from "./native-models.js";
 import { NativeSessionProjection, saveNativeSessionInfo } from "./native-session-info.js";
 import { redactNativeValue } from "./native-events.js";
 
@@ -294,6 +295,25 @@ export class AppServerClient {
   }
 }
 
+/**
+ * Metadata-only connection for the empty workspace. Never start/resume a
+ * thread, send a turn, set a goal, or write Codex configuration.
+ */
+export async function queryNativeModelCatalog(project:string,options:AppServerOptions,manager?:CodexAuthManager|null):Promise<NativeModel[]>{
+  const dir=await mkdtemp(join(tmpdir(),"supercodex-model-catalog-"));
+  let release:(()=>Promise<void>)|null=null;
+  let client:AppServerClient|undefined;
+  try{
+    if(manager&&(await manager.listAccounts()).length)release=await manager.acquireRoutingLease();
+    client=new AppServerClient({...options,streamConsole:false,startupTimeoutSeconds:Math.min(options.startupTimeoutSeconds??15,15)},
+      project,join(dir,"stderr.log"),join(dir,"events.jsonl"),manager?{...process.env,CODEX_HOME:manager.codexHome}:process.env);
+    await client.start();
+    return await loadNativeModels(client);
+  }finally{
+    try{await client?.stop();}finally{await release?.();await rm(dir,{recursive:true,force:true}).catch(()=>undefined);}
+  }
+}
+
 export class AppServerRunner {
   constructor(
     private readonly options: AppServerOptions = defaultAppServerOptions,
@@ -425,7 +445,6 @@ export class AppServerRunner {
       });
 
       await client.start();
-      await saveNativeModels(project,input.runId,[]);
       modelLoad = loadNativeModels(client).then(models=>saveNativeModels(project,input.runId,models)).catch(()=>undefined);
       const restrictions = input.clarify ? { sandbox: "read-only", approvalPolicy: "never" } : {};
       const threadResponse = input.resume && input.threadId
@@ -788,6 +807,11 @@ export class AppServerRunner {
         if (pending.action === "resume") {
           await markControlHandled(project,pending,runId);
           return {kind:"resume"};
+        }
+        if(pending.action==="pause"){
+          const goal=await findNativeGoal(client,threadId);
+          if(goal?.status==="active")await client.request("thread/goal/set",{threadId,status:"paused",origin:"user"});
+          await markControlHandled(project,pending,runId);continue;
         }
         if (pending.action === "set_settings" && isPlainObject(pending.settings)) {
           await patchSupervisorSettings(project,pending.settings,runId);

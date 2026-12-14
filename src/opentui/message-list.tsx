@@ -55,7 +55,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
     return fields.join(" · ");
   };
   return (
-    <box border={props.message.role==="system"?undefined:["left"]} borderColor={tool()?stateColor():colors().border} paddingLeft={1} paddingRight={1}
+    <box paddingLeft={2} paddingRight={1}
       backgroundColor={tool()?props.theme.panel:colors().background} flexShrink={0}>
       <Show when={props.message.role!=="system"}>
       <box flexDirection="row" height={1} justifyContent="space-between"

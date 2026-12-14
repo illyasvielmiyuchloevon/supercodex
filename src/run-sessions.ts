@@ -32,7 +32,7 @@ export interface RunSessionsPayload {
   sessions: RunSessionSummary[];
 }
 
-export async function listRunSessions(projectInput: string): Promise<RunSessionSummary[]> {
+export async function listRunSessions(projectInput: string,codexHome=defaultCodexHome()): Promise<RunSessionSummary[]> {
   const project = resolve(projectInput);
   const runIds = new Set<string>([defaultRunId]);
   const runsDir = join(project, ".supercodex", "runtime", "runs");
@@ -49,7 +49,7 @@ export async function listRunSessions(projectInput: string): Promise<RunSessionS
   const supercodexSessions = (await Promise.all([...runIds].map((runId) => readRunSession(project, runId))))
     .filter((session) => session.hasSession || session.hasRuntime || Boolean(session.threadId))
     .sort(compareRunSessions);
-  const codexSessions = await listCodexSessionsForProject(project);
+  const codexSessions = await listCodexSessionsForProject(project,codexHome);
   return mergeRunSessions(supercodexSessions, codexSessions)
     .sort(compareRunSessions);
 }
@@ -79,8 +79,8 @@ export async function prepareRunSessionForResume(projectInput: string, session: 
   };
 }
 
-export async function runSessionsPayload(project: string): Promise<RunSessionsPayload> {
-  const sessions = await listRunSessions(project);
+export async function runSessionsPayload(project: string,codexHome=defaultCodexHome()): Promise<RunSessionsPayload> {
+  const sessions = await listRunSessions(project,codexHome);
   return {
     count: sessions.length,
     resumableCount: sessions.filter((session) => session.hasSession || session.threadId).length,
@@ -113,7 +113,7 @@ export function formatRunSessions(sessions: RunSessionSummary[], maxRows = 12): 
   const resumable = sessions.filter((session) => session.hasSession || session.threadId).length;
   const lines = [
     `Found ${sessions.length} saved Codex/SuperCodex session(s) for this project; ${resumable} can be selected.`,
-    "Use /resume <number> or /resume <run-id> to select one without auto-running; type a message to continue, or use /start <run-id> to auto-run.",
+    "Use /resume <number> or /start <run-id> to open history without execution. Send a message to continue.",
     "",
   ];
   sessions.slice(0, Math.max(1, maxRows)).forEach((session, index) => {
@@ -167,8 +167,8 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
   };
 }
 
-async function listCodexSessionsForProject(project: string): Promise<RunSessionSummary[]> {
-  const sessionsRoot = join(defaultCodexHome(), "sessions");
+async function listCodexSessionsForProject(project: string,codexHome:string): Promise<RunSessionSummary[]> {
+  const sessionsRoot = join(codexHome, "sessions");
   let files: string[];
   try {
     files = await collectJsonlFiles(sessionsRoot);
@@ -335,6 +335,7 @@ function mergeRunSessions(supercodexSessions: RunSessionSummary[], codexSessions
     if (threadId && seenThreadIds.has(threadId)) {
       const existing = result.find(item => (item.threadId ?? item.sessionId) === threadId);
       if (existing && !existing.preview && session.preview) existing.preview = session.preview;
+      if (existing && !existing.nativePath && session.nativePath) existing.nativePath=session.nativePath;
       return;
     }
     seenRunIds.add(runId);

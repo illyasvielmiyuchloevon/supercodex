@@ -4,7 +4,7 @@ import type { AgentPickerRecord } from "./picker";
 export function localizePicker(record:AgentPickerRecord,locale:TuiLocale):AgentPickerRecord{
   if(locale==="en")return record;
   const t=(s:string)=>tr(locale,s);
-  const builtInOptions=new Set(["reasoning-effort","permissions-preset","sandbox-mode","approval-policy","stop-supervisor","tui-language"]);
+  const builtInOptions=new Set(["reasoning-effort","permissions-preset","sandbox-mode","approval-policy","stop-supervisor","tui-language","persistent-mode","account-routing"]);
   const title=record.title.startsWith("Slash commands > ")?t("Slash commands")+record.title.slice("Slash commands".length):t(record.title);
   let subtitle=record.subtitle?t(record.subtitle):undefined;
   if(record.id==="permissions-preset"&&record.subtitle){
@@ -14,10 +14,10 @@ export function localizePicker(record:AgentPickerRecord,locale:TuiLocale):AgentP
   }
   return {...record,title,subtitle,emptyMessage:record.emptyMessage?t(record.emptyMessage):undefined,footerText:record.footerText?t(record.footerText):undefined,
     options:record.options.map(option=>{
-      if(record.id==="resume-sessions"||record.id==="native-agents"||record.id==="codex-model")return option;
+      if(record.id==="resume-sessions"||record.id==="native-agents"||record.id==="codex-model"&&!option.id.startsWith("__manual_")&&option.description!=="Current configured model")return option;
       return {...option,
-        label:record.id==="permissions-preset"||record.id==="stop-supervisor"?t(option.label):option.label,
-        description:option.description&&(builtInOptions.has(record.id)||record.id==="auth-account")?t(option.description):option.description
+        label:["permissions-preset","stop-supervisor","persistent-mode","account-routing"].includes(record.id)||option.id.startsWith("__manual_")?t(option.label):option.label,
+        description:option.description&&(builtInOptions.has(record.id)||record.id==="auth-account"||record.id==="codex-model")?t(option.description):option.description
       };
     })};
 }

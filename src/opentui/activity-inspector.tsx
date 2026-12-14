@@ -84,7 +84,7 @@ export function ActivityInspector(props:{
   };
   return (
     <box position="absolute" top={1} left={1} width={Math.max(1,props.width-2)} height={Math.max(1,props.height-2)}
-      zIndex={4000} backgroundColor={props.theme.background} border={["top","bottom","left","right"]} borderColor={props.theme.borderActive}>
+      zIndex={4000} backgroundColor={props.theme.background} padding={1}>
       <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between" backgroundColor={props.theme.panelRaised} paddingLeft={1} paddingRight={1}>
         <text fg={props.theme.primary} wrapMode="none"><b>{t("ACTIVITY INSPECTOR")}</b></text>
         <text fg={props.theme.muted} wrapMode="none" onMouseUp={props.onClose}>{t("Esc close")}</text>
@@ -110,7 +110,7 @@ export function ActivityInspector(props:{
           </box>
         </Show>
         <Show when={wide()||detail()}>
-          <box flexGrow={1} paddingLeft={1} paddingRight={1} border={wide()?["left"]:undefined} borderColor={props.theme.border}>
+          <box flexGrow={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised}>
             <box height={1} flexShrink={0} backgroundColor={props.theme.panelRaised}>
               <text fg={props.theme.primary} wrapMode="none"><b>{wide()?t("DETAILS"):t("DETAILS · Tab back")}</b></text>
             </box>

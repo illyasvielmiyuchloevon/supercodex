@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {mkdtemp} from "node:fs/promises";
+import {mkdtemp,readFile,stat,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-import {AppServerRunner,defaultAppServerOptions} from "../src/app-server.js";
+import {AppServerRunner,defaultAppServerOptions,queryNativeModelCatalog} from "../src/app-server.js";
 import {requestCloseSession,requestNativeRpc,requestSteer} from "../src/control.js";
 import {readPendingInteractions,answerInteraction} from "../src/interactions.js";
 import {readNativeRpcResults} from "../src/native-rpc.js";
@@ -40,4 +40,17 @@ test("credential identity is stable across token refresh and scoped to user and 
   assert.equal(credentialIdentity(sample("user","a","old")),credentialIdentity(sample("user","a","new")));
   assert.notEqual(credentialIdentity(sample("user","a","old")),credentialIdentity(sample("other","a","old")));
   assert.notEqual(credentialIdentity(sample("user","a","old")),credentialIdentity(sample("user","b","old")));
+});
+
+
+test("home model discovery uses metadata RPC only: no thread, goal or turn",{timeout:20_000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),"native-catalog-only-"));
+  try{
+    const trace=join(root,"methods.txt");
+    const fixture=fileURLToPath(new URL("./fixtures/native-app-server.js",import.meta.url));
+    const models=await queryNativeModelCatalog(root,{...defaultAppServerOptions,codexBin:process.execPath,codexArgsPrefix:[fixture,"--catalog-only",trace],startupTimeoutSeconds:5,streamConsole:false},null);
+    assert.equal(models[0]?.model,"mock");
+    assert.deepEqual((await readFile(trace,"utf8")).trim().split(/\r?\n/),["initialize","initialized","model/list"]);
+    await assert.rejects(stat(join(root,".supercodex","runtime")));
+  }finally{await rm(root,{recursive:true,force:true});}
 });

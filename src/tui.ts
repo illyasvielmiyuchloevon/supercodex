@@ -7,7 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { join, resolve } from "node:path";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
-import { requestSteer, requestTurnInterrupt } from "./control.js";
+import { requestSteer, requestTurnInterrupt, requestResume, requestPause } from "./control.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
@@ -169,42 +169,16 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           });
           continue;
         }
-        const startRequest = parseStartRequest(line);
-        if (startRequest !== null) {
-          if (!supervisorPromise) {
-            activeRunId = startRequest.trim() ? sanitizeRunId(startRequest) : resumeRunId;
-            activeRunStarted = true;
-            activeRunIsResume = true;
-            currentEventLog = null;
-            currentStderrLog = null;
-            tail = new LogTail();
-          }
-          const started = await startManagedSupervisor({
-            project,
-            runId: activeRunId,
-            goalOrInstruction: "",
-            operatorIntervention: false,
-            authManager: options.authManager,
-            appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-            current: supervisorPromise,
-          });
-          supervisorPromise = started.task;
-          void started.task?.finally(() => {
-            if (supervisorPromise === started.task) {
-              supervisorPromise = null;
-            }
-          });
-          continue;
-        }
-        const resumeRequest = parseResumeRequest(line);
+        const resumeRequest = parseResumeRequest(line) ?? parseStartRequest(line);
         if (resumeRequest !== null) {
           const selector = resumeRequest.trim();
           if (selector === "current" || selector === "--current") {
-            await patchSupervisorSettings(project, { paused: false }, activeRunId);
-            console.log("[supercodex] current run resumed from pause.");
+            if(!supervisorPromise){console.log("No live native session. Send a message to continue.");continue;}
+            await requestResume(project,activeRunId);
+            console.log("[supercodex] Native goal resume requested.");
             continue;
           }
-          const sessions = await listRunSessions(project);
+          const sessions = await listRunSessions(project,options.authManager.codexHome);
           if (!selector) {
             console.log(formatRunSessions(sessions));
             continue;
@@ -524,7 +498,6 @@ export async function handleAttachInput(
       }
       {
         const next = await patchSupervisorSettings(project, parsePermissionSetting(arg), runId);
-        await persistCodexRuntimePreferences(project, authManager, next);
         console.log(`[supercodex] permissions set for next turn: sandbox=${next.sandbox ?? defaultAppServerOptions.sandbox} approval=${next.approvalPolicy ?? defaultAppServerOptions.approvalPolicy}`);
       }
       return false;
@@ -535,7 +508,6 @@ export async function handleAttachInput(
       }
       {
         const next = await patchSupervisorSettings(project, { sandbox: parseSandboxMode(arg) }, runId);
-        await persistCodexRuntimePreferences(project, authManager, next);
         console.log(`[supercodex] sandbox set for next turn: ${next.sandbox}`);
       }
       return false;
@@ -547,13 +519,8 @@ export async function handleAttachInput(
       }
       {
         const next = await patchSupervisorSettings(project, { approvalPolicy: parseApprovalPolicy(arg) }, runId);
-        await persistCodexRuntimePreferences(project, authManager, next);
         console.log(`[supercodex] approval set for next turn: ${next.approvalPolicy}`);
       }
-      return false;
-    case "fresh-next":
-      await patchSupervisorSettings(project, { forceFreshNext: true }, runId);
-      console.log("[supercodex] Next message starts a new Codex thread.");
       return false;
     case "interrupt": {
       const request = await requestTurnInterrupt(project, arg, runId);
@@ -561,17 +528,19 @@ export async function handleAttachInput(
       return false;
     }
     case "pause":
-      await patchSupervisorSettings(project, { paused: true }, runId);
-      console.log("[supercodex] run will pause before the next turn.");
+      if(!options.supervisorRunning) {console.log("No live native session.");return false;}
+      await requestPause(project,runId);
+      console.log("[supercodex] Native goal pause requested.");
       return false;
     case "resume":
       if (arg === "current" || arg === "--current") {
-        await patchSupervisorSettings(project, { paused: false }, runId);
-        console.log("[supercodex] current run resumed from pause.");
+        if(!options.supervisorRunning){console.log("No live native session. Send a message to continue.");return false;}
+        await requestResume(project,runId);
+        console.log("[supercodex] Native goal resume requested.");
         return false;
       }
       {
-        const sessions = await listRunSessions(project);
+        const sessions = await listRunSessions(project,authManager.codexHome);
         if (!arg) {
           console.log(formatRunSessions(sessions));
           return false;
@@ -669,15 +638,6 @@ async function freshIdleStatus(project: string, runId: string, authManager: Code
     },
     interactions: summarizeInteractions(await readPendingInteractions(project, runId)),
   };
-}
-
-async function persistCodexRuntimePreferences(project: string, authManager: CodexAuthManager, settings: { model?: string | null; reasoningEffort?: AppServerOptions["reasoningEffort"] | null; sandbox?: AppServerOptions["sandbox"] | null; approvalPolicy?: AppServerOptions["approvalPolicy"] | null }): Promise<void> {
-  await authManager.ensureHighAccessConfig(project, {
-    model: settings.model,
-    reasoningEffort: settings.reasoningEffort,
-    sandbox: settings.sandbox,
-    approvalPolicy: settings.approvalPolicy,
-  });
 }
 
 function formatPermissionsHelp(settings: { sandbox?: string | null; approvalPolicy?: string | null }): string {
@@ -799,7 +759,7 @@ function isBulkOutputMethod(method: string): boolean {
 }
 
 export function resumeSelectionMessage(runId: string): string {
-  return `[supercodex] selected saved session ${sanitizeRunId(runId)}. Type a message to continue it, or use /start ${sanitizeRunId(runId)} to auto-run saved work.`;
+  return `[supercodex] opened saved session ${sanitizeRunId(runId)}. No execution started. Send a message to continue.`;
 }
 
 export function interactionChoiceForKey(

@@ -243,8 +243,8 @@ test("run session discovery lists current project sessions and resolves manual s
   assert.equal(resolveRunSessionSelector(sessions, "session-a")?.threadId, "thr-a");
   assert.equal(resolveRunSessionSelector(sessions, "thr-default")?.runId, "default");
   assert.match(formatRunSessions(sessions), /Found 3 saved Codex\/SuperCodex session/);
-  assert.match(formatRunSessions(sessions), /without auto-running/);
-  assert.match(resumeSelectionMessage("session-a"), /Type a message to continue it/);
+  assert.match(formatRunSessions(sessions), /without execution/);
+  assert.match(resumeSelectionMessage("session-a"), /No execution started\. Send a message to continue\./);
 });
 
 test("run session discovery does not invent a default session for a fresh project", async () => {

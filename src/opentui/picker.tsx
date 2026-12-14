@@ -174,8 +174,7 @@ export function PickerOverlay(props: {
       top={layout().top}
       left={layout().left}
       width={layout().width}
-      border={["top", "right", "bottom", "left"]}
-      borderColor={props.theme.borderActive}
+      padding={1}
       backgroundColor={props.theme.panel}
     >
       <box height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme.panelRaised} flexDirection="row" justifyContent="space-between">
