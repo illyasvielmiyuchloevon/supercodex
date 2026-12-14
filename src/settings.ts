@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { nowIso, pathExists, readJson, writeJsonAtomic } from "./fs-utils.js";
+import { nowIso, readJson, writeJsonAtomic } from "./fs-utils.js";
 import type { CodexApprovalPolicy, CodexSandboxMode, JsonObject, ReasoningEffort } from "./types.js";
 
 export const defaultRunId = "default";
@@ -38,12 +38,6 @@ export function supercodexDataRoot(projectInput: string, runId?: string | null):
   return cleanRunId === defaultRunId ? join(project, ".supercodex", "runtime") : join(project, ".supercodex", "runtime", "runs", cleanRunId);
 }
 
-export function legacySupervisorDataRoot(projectInput: string, runId?: string | null): string {
-  const project = resolve(projectInput);
-  const cleanRunId = sanitizeRunId(runId);
-  return cleanRunId === defaultRunId ? join(project, ".supercodex", "supervisor") : join(project, ".supercodex", "supervisor", "runs", cleanRunId);
-}
-
 export function supervisorDataRoot(projectInput: string, runId?: string | null): string {
   return supercodexDataRoot(projectInput, runId);
 }
@@ -52,16 +46,8 @@ export function settingsPath(project: string, runId?: string | null): string {
   return join(supervisorDataRoot(project, runId), "settings.json");
 }
 
-function legacySettingsPath(project: string, runId?: string | null): string {
-  return join(legacySupervisorDataRoot(project, runId), "settings.json");
-}
-
 export async function readSupervisorSettings(project: string, runId?: string | null): Promise<SupervisorRuntimeSettings> {
-  const primary = settingsPath(project, runId);
-  const data = await readJson<SupervisorRuntimeSettings>(
-    (await pathExists(primary)) ? primary : legacySettingsPath(project, runId),
-    {},
-  );
+  const data = await readJson<SupervisorRuntimeSettings>(settingsPath(project, runId), {});
   return normalizeSettings(data);
 }
 

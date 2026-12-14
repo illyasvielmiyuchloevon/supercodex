@@ -42,8 +42,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return await cmdDoctor(parsed);
       case "run":
         return await cmdRun(parsed);
-      case "once":
-        return await cmdRun(parsed);
       case "attach":
         return await cmdAttach(parsed);
       case "interrupt":
@@ -94,14 +92,13 @@ async function cmdStatus(args: ParsedArgs): Promise<number> {
           codexHome: authManager.codexHome,
           accounts: await authManager.listAccounts(),
           active: await authManager.activeAccount(),
-          canonicalConfig: authManager.configPath,
         },
         control: await readControl(project, runId),
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
         runId,
         runtime: await loadSupervisorRuntime(project, runId),
         settings: await readSupervisorSettings(project, runId),
-        codexPermissions: await codexPermissionsSummary(appServerOptions, authManager, project),
+        codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
         nextDefaultCommand: `${appServerOptions.codexBin} app-server --listen stdio://`,
         nextDefaultThreadAction: nextResume ? `thread/resume ${nextThread}` : "thread/start",
       },
@@ -151,7 +148,7 @@ async function cmdDoctor(args: ParsedArgs): Promise<number> {
         interactions: (await readPendingInteractions(project, runId)).map(({ path: _path, ...interaction }) => interaction),
         runtime: await loadSupervisorRuntime(project, runId),
         settings: await readSupervisorSettings(project, runId),
-        codexPermissions: await codexPermissionsSummary(appServerOptions, authManager, project),
+        codexPermissions: await codexPermissionsSummary(appServerOptions, authManager),
       },
       null,
       2,
@@ -223,7 +220,6 @@ async function cmdAuth(args: ParsedArgs): Promise<number> {
           codexHome: manager.codexHome,
           accounts: await manager.listAccounts(),
           active: await manager.activeAccount(),
-          canonicalConfig: manager.configPath,
         },
         null,
         2,
@@ -242,7 +238,7 @@ async function cmdAuth(args: ParsedArgs): Promise<number> {
         return loginCode;
       }
     }
-    const accountDir = await manager.captureCurrent(name, booleanFlag(args, "snapshot-config"));
+    const accountDir = await manager.captureCurrent(name);
     console.log(JSON.stringify({ saved: name, accountDir, root: manager.root, codexHome: manager.codexHome }, null, 2));
     return 0;
   }
@@ -254,17 +250,12 @@ async function cmdAuth(args: ParsedArgs): Promise<number> {
     console.log(JSON.stringify({ active: name, accountDir: await manager.useAccount(name), codexHome: manager.codexHome }, null, 2));
     return 0;
   }
-  if (sub === "snapshot-config") {
-    const path = await manager.snapshotConfig();
-    console.log(JSON.stringify({ root: manager.root, codexHome: manager.codexHome, canonicalConfig: path }, null, 2));
-    return path ? 0 : 1;
-  }
   if (sub === "reset-limits") {
     await manager.resetUsageLimits();
     console.log(JSON.stringify({ root: manager.root, usageLimitsReset: true }, null, 2));
     return 0;
   }
-  console.error("Unknown auth command. Use: auth list|add|use|snapshot-config|reset-limits");
+  console.error("Unknown auth command. Use: auth list|add|use|reset-limits");
   return 2;
 }
 
@@ -298,11 +289,11 @@ function authManagerFromArgs(args: ParsedArgs): CodexAuthManager {
   });
 }
 
-async function codexPermissionsSummary(options: AppServerOptions, authManager: CodexAuthManager, project: string): Promise<Record<string, unknown>> {
+async function codexPermissionsSummary(options: AppServerOptions, authManager: CodexAuthManager): Promise<Record<string, unknown>> {
   const effectiveConfig = await readEffectiveCodexConfig(authManager);
   return {
-    appServerThreadSandbox: options.sandbox,
-    appServerThreadApprovalPolicy: options.approvalPolicy,
+    appServerThreadSandbox: options.inheritNativePermissions ? null : options.sandbox,
+    appServerThreadApprovalPolicy: options.inheritNativePermissions ? null : options.approvalPolicy,
     appServerThreadModel: options.model ?? effectiveConfig.model ?? "unset",
     appServerThreadModelSource: options.model ? "cli" : effectiveConfig.source,
     appServerThreadReasoning: options.reasoningEffort ?? effectiveConfig.reasoningEffort ?? "unset",
@@ -311,13 +302,7 @@ async function codexPermissionsSummary(options: AppServerOptions, authManager: C
     codexConfigApprovalPolicy: effectiveConfig.approvalPolicy ?? "unset",
     codexHome: authManager.codexHome,
     codexConfigPath: authManager.codexConfigPath(),
-    supercodexCanonicalConfig: authManager.configPath,
-    enforcedConfig: {
-      approval_policy: options.approvalPolicy,
-      sandbox_mode: options.sandbox,
-      windowsSandbox: "elevated",
-      projectTrust: { [project]: "trusted" },
-    },
+    inheritNativePermissions: Boolean(options.inheritNativePermissions),
   };
 }
 
@@ -423,7 +408,6 @@ Commands:
   status      Show native session and goal metadata
   doctor      Check Codex app-server, git, and auth availability
   run         Start a native goal or reconnect to a saved native session
-  once        Compatibility alias for run
   attach      Attach-only TUI for an already running SuperCodex run
   interrupt   Steer the active app-server turn, or inject the message into the next turn
   auth        Manage saved Codex auth.json accounts

@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ensureSupercodexGitignore, loadNativeSessionState, saveSupervisorSession, saveSupervisorRuntime } from "../src/workspace.js";
+import { readSupervisorSettings, patchSupervisorSettings } from "../src/settings.js";
 
 test("native status ignores legacy PRD, PLAN and delivery state without deleting them",async()=>{
   const root=await mkdtemp(join(tmpdir(),"supercodex-workspace-"));
@@ -48,4 +49,26 @@ test("legacy scheduler metadata is excluded from recovered and newly written nat
   assert.equal(JSON.parse(await readFile(join(dir,"session.json"),"utf8")).stage_id,"stage-1");
   await saveSupervisorRuntime(root,{thread_id:"old",status:"running",stage_id:"discard",task_id:"discard"});
   assert.equal(JSON.parse(await readFile(join(dir,"runtime.json"),"utf8")).stage_id,undefined);
+});
+
+
+test("native runtime settings never inherit obsolete supervisor settings, including per-run settings", async () => {
+  const root = await mkdtemp(join(tmpdir(), "supercodex-old-settings-"));
+  for (const runId of ["default", "parallel"]) {
+    const oldDir = runId === "default"
+      ? join(root, ".supercodex", "supervisor")
+      : join(root, ".supercodex", "supervisor", "runs", runId);
+    await mkdir(oldDir, { recursive: true });
+    const oldPath = join(oldDir, "settings.json");
+    const oldConfig = JSON.stringify({ model: "obsolete", sandbox: "danger-full-access", approvalPolicy: "never", pendingAuthName: "old", phase: "delivery" });
+    await writeFile(oldPath, oldConfig);
+    assert.deepEqual(await readSupervisorSettings(root, runId), {});
+    await patchSupervisorSettings(root, { model: "native", sandbox: "read-only" }, runId);
+    const current = await readSupervisorSettings(root, runId);
+    assert.equal(current.model, "native");
+    assert.equal(current.sandbox, "read-only");
+    assert.equal(current.approvalPolicy, undefined);
+    assert.equal(current.pendingAuthName, undefined);
+    assert.equal(await readFile(oldPath, "utf8"), oldConfig);
+  }
 });
