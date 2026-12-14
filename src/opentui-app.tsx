@@ -1658,6 +1658,11 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
   };
   const path=join(project,".supercodex","workspace-preferences.json");
   const prefs=()=>readJson<JsonObject>(path,{});
+  const waitSaved=async(key:string,value:unknown)=>{
+    const start=Date.now();
+    while(Date.now()-start<5000){if((await prefs())[key]===value)return;await render();await new Promise(r=>setTimeout(r,15));}
+    throw Error("Preference not saved: "+key+"="+String(value));
+  };
   try{
     await mkdir(manager.codexHome,{recursive:true});
     await writeFile(manager.codexAuthPath(),JSON.stringify({OPENAI_API_KEY:"synthetic-fixture-key"}));
@@ -1670,10 +1675,12 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
     const model=await wait(f=>f.includes("Cached catalog · verify on use")&&f.includes("gpt-5.4-mini"),"cached model choices");
     await select("gpt-5.4-mini");
     await wait(f=>f.includes("Model set for next turn: gpt-5.4-mini")&&!f.includes("Slash commands > /model"),"saved cached model");
+    await waitSaved("model","gpt-5.4-mini");
     await enter("/reasoning");
     const effort=await wait(f=>f.includes("Slash commands > /reasoning")&&f.includes("persistent"),"cached reasoning choices");
     await select("persistent");
-    await wait(f=>f.includes("Reasoning set for next turn: persistent")&&!f.includes("Slash commands > /reasoning"),"saved cached effort");
+    await wait(f=>f.includes("Reasoning set for next turn:")&&!f.includes("Slash commands > /reasoning")&&f.includes("persistent ▾"),"saved cached effort");
+    await waitSaved("reasoningEffort","persistent");
     if(queries||launches)throw Error("Cached settings required transport");
     await enter("/model");
     await wait(f=>f.includes("Refresh catalog"),"refresh action");
@@ -1683,8 +1690,10 @@ export async function smokeOfflineCatalog():Promise<{home:string;model:string;ef
     await wait(f=>!f.includes("Slash commands > /model"),"close after failed refresh");
     await enter("/model explicit-custom-model");
     await wait(f=>f.includes("Model set for next turn: explicit-custom-model"),"offline manual model");
+    await waitSaved("model","explicit-custom-model");
     await enter("/reasoning high");
     await wait(f=>f.includes("Reasoning set for next turn: high"),"offline manual effort");
+    await waitSaved("reasoningEffort","high");
     const start=Date.now();let saved=await prefs();
     while((saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")&&Date.now()-start<5000){await new Promise(r=>setTimeout(r,20));saved=await prefs();}
     if(saved.model!=="explicit-custom-model"||saved.reasoningEffort!=="high")throw Error("Offline settings not persisted");

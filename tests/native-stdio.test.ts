@@ -29,7 +29,15 @@ test("real stdio host: native goal, two continuation turns, question response, i
     const one=await until(async()=>(await readNativeRpcResults(root)).find(r=>r.id===first.id));
     assert.equal((one.result as Record<string,unknown>).turnCount,2);
     await requestSteer(root,"follow up");
-    await until(async()=>{const runtime=await loadSupervisorRuntime(root);return runtime.status==="connected"&&runtime.goal_status==="complete"?runtime:undefined;});
+    // A connected snapshot can still describe the previous turn. Wait for the
+    // actual third completion notification before issuing the next idle RPC.
+    await until(async()=>{
+      const runtime=await loadSupervisorRuntime(root);
+      if(runtime.status!=="connected"||runtime.goal_status!=="complete"||typeof runtime.eventLogPath!=="string")return undefined;
+      const log=await readFile(runtime.eventLogPath,"utf8").catch(()=>"");
+      const done=log.split(/\r?\n/).some(line=>{try{const event=JSON.parse(line);return event.method==="turn/completed"&&event.params?.turn?.id==="turn-3";}catch{return false;}});
+      return done?runtime:undefined;
+    });
     const second=await requestNativeRpc(root,"test/ping",undefined);
     const two=await until(async()=>{const r=(await readNativeRpcResults(root)).find(r=>r.id===second.id);return (r?.result as Record<string,unknown>|undefined)?.turnCount===3?r:undefined;});
     assert.equal((two.result as Record<string,unknown>).pid,(one.result as Record<string,unknown>).pid);
