@@ -66,6 +66,18 @@ import { win32DisableProcessedInput, win32FlushInputBuffer, win32InstallCtrlCGua
 
 type Mode = "managed" | "attach";
 
+const pickerCommands = new Map([
+  ["persistent-mode", "persistent"],
+  ["account-routing", "route"],
+  ["native-agents", "agent"],
+  ["codex-model", "model"],
+  ["reasoning-effort", "reasoning"],
+  ["auth-account", "auth"],
+  ["permissions-preset", "permissions"],
+  ["sandbox-mode", "sandbox"],
+  ["approval-policy", "approval"],
+]);
+
 export interface OpenTuiViewProps {
   project: string;
   runId: string;
@@ -442,17 +454,6 @@ function LocalizedOpenTuiView(props:OpenTuiViewProps){
     props.onInteractionSelection?.(bounded);
   }
 
-  function movePickerSelection(delta: number) {
-    const picker = activePicker();
-    const count = picker?.options.length ?? 0;
-    if (count === 0) {
-      selectPickerOption(0);
-      return;
-    }
-    const next = (pickerSelection() + delta + count) % count;
-    selectPickerOption(next);
-  }
-
   function selectPickerOption(next: number) {
     const count = activePicker()?.options.length ?? 0;
     const bounded = clampSelection(next, count);
@@ -664,9 +665,8 @@ export function OpenTuiRuntime(props: {
   const [transcriptMessages, setTranscriptMessages] = createSignal<TuiMessage[]>([]);
   const [status, setStatus] = createSignal<JsonObject>({});
   const [tuiConfig, setTuiConfig] = createSignal<AgentTuiConfig>(props.initialTuiConfig??{});
-  const [selectedLanguage,setSelectedLanguage]=createSignal<TuiLanguage|undefined>();
   let promptInput:TextareaRenderable|undefined;
-  const locale=()=>selectedLanguage()?resolveTuiLocale(selectedLanguage()!):tuiConfig().locale??"en";
+  const locale=()=>tuiConfig().locale??"en";
   const t=(source:string)=>tr(locale(),source);
   const [interactions, setInteractions] = createSignal<InteractionRecord[]>([]);
   const [catalogView,setCatalogView]=createSignal<CatalogView>(emptyCatalog());
@@ -722,7 +722,7 @@ export function OpenTuiRuntime(props: {
   };
   const showTab=(id:string,saved?:ParkedSession)=>{
     batch(()=>{
-      closePicker();setDialogs([]);
+      closePicker();
       transcript=saved?.transcript??new TuiTranscriptSource();
       nativeHistoryLoaded=saved?.nativeHistoryLoaded??false;
       shownQuestions=saved?.questions??new Set();
@@ -780,7 +780,6 @@ export function OpenTuiRuntime(props: {
     setSessionTasks(old=>new Map(old).set(owner,task));
     return task;
   };
-  const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
   const [pickerSelection, setPickerSelection] = createSignal(0);
   const [toasts, setToasts] = createSignal<AgentToastRecord[]>([]);
@@ -905,7 +904,7 @@ export function OpenTuiRuntime(props: {
       transcript.appendLocal("[RPC " + result.method + "] " + (result.error ?? JSON.stringify(result.result, null, 2)));
       transcriptChanged = true;
     }
-    setTuiConfig({...currentTuiConfig,...(selectedLanguage()?{language:selectedLanguage(),locale:locale()}: {})});
+    setTuiConfig(currentTuiConfig);
     if (transcriptChanged) publishTranscript();
     setStatus({
       runId: run,
@@ -1044,7 +1043,7 @@ export function OpenTuiRuntime(props: {
     if (!interaction) return;
     try {
       if(interaction.method==="item/tool/requestUserInput"){await submitQuestion(interaction,choiceId,true);return;}
-      const response = await chooseInteraction(props.project, interaction.id, choiceId, runId());
+      await chooseInteraction(props.project, interaction.id, choiceId, runId());
       // Native request completion updates the interaction UI.
       await refresh();
     } catch (error) { appendLocal(transcript, publishTranscript, formatError(error)); }
@@ -1242,21 +1241,20 @@ export function OpenTuiRuntime(props: {
 
   const choosePickerOption = async (optionId: string) => {
     const current = picker();
-    if (!current) return;
+    if (!current || !current.options.some(option=>option.id===optionId)) return;
     if(optionId==="__refresh_catalog__"){discoverCatalog(true);return;}
     closePicker();
     if (current.id === "stop-native-turn") {
       if (optionId !== "stop") {
         return;
       }
-      const request = await requestTurnInterrupt(props.project, runId());
+      await requestTurnInterrupt(props.project, runId());
 
       showToast(t("Stop requested for the active Codex turn."), "warning");
       await refresh();
       return;
     }
     if(current.id==="tui-language") { await changeLanguage(optionId); return; }
-    if(current.id==="persistent-mode"||current.id==="account-routing"){await submitCommand((current.id==="persistent-mode"?"/persistent ":"/route ")+optionId);return;}
     if(current.id==="workspace-settings"){await submitCommand("/"+optionId);return;}
     if(current.id==="command-help") {
       const command=slashCommandSuggestions("/",1,locale(),commandContext()).find(s=>s.name===optionId);
@@ -1268,41 +1266,16 @@ export function OpenTuiRuntime(props: {
       await resumeSavedRun(optionId);
       return;
     }
-    if (current.id === "native-agents") {
-      await submitCommand("/agent "+optionId);
-      return;
-    }
-    if (current.id === "codex-model") {
-      await submitCommand(`/model ${optionId}`);
-      return;
-    }
-    if (current.id === "reasoning-effort") {
-      await submitCommand(`/reasoning ${optionId}`);
-      return;
-    }
-    if (current.id === "auth-account") {
-      await submitCommand(`/auth ${optionId}`);
-      return;
-    }
-    if (current.id === "permissions-preset") {
-      await submitCommand(`/permissions ${optionId}`);
-      return;
-    }
-    if (current.id === "sandbox-mode") {
-      await submitCommand(`/sandbox ${optionId}`);
-      return;
-    }
-    if (current.id === "approval-policy") {
-      await submitCommand(`/approval ${optionId}`);
-    }
+    const command = pickerCommands.get(current.id);
+    if (command) await submitCommand(`/${command} ${optionId}`);
   };
 
   const changeLanguage=async(value:string)=>{
     const language=normalizeTuiLanguage(value);
     if(!language)throw new Error(t("Unknown language. Use /language en, zh-CN, ja or auto."));
     await saveTuiLanguage(props.project,language);
-    setSelectedLanguage(language);
-    setTuiConfig(previous=>({...previous,language,locale:resolveTuiLocale(language)}));
+    // Re-read the persisted project preference through the normal config path.
+    await refresh();
     showToast(t("Language saved"),"success");
   };
   const submitCommand = async (commandLine: string) => {
@@ -1318,7 +1291,7 @@ export function OpenTuiRuntime(props: {
       openPicker(commandHelpPicker(locale(),ctx));return;
     }
     if(parsed.command==="language"){
-      if(!parsed.arg){openPicker(languagePicker(selectedLanguage()??tuiConfig().language??"auto"));return;}
+      if(!parsed.arg){openPicker(languagePicker(tuiConfig().language??"auto"));return;}
       await changeLanguage(parsed.arg);
       return;
     }
@@ -1384,14 +1357,8 @@ export function OpenTuiRuntime(props: {
     openPicker(stopConfirmationPicker());
   };
 
-  const closeDialog = (dialog: AgentDialogRecord) => {
-    setDialogs((current) => current.filter((item) => item.id !== dialog.id));
-  };
-
-  const chooseDialogAction = async (dialog: AgentDialogRecord, action: AgentDialogAction) => {
-    closeDialog(dialog);
-    void action;
-  };
+  const queueCommand = (command: string) =>
+    enqueueInput(()=>submitCommand(command)).catch(error=>showToast(formatError(error),"error"));
 
   return (
     <NativeWorkspaceView
@@ -1404,7 +1371,6 @@ export function OpenTuiRuntime(props: {
       promptInputReady={input=>{promptInput=input;props.onPromptReady?.(input);}}
       status={status()}
       interactions={presentedInteractions()}
-      dialogs={dialogs()}
       picker={picker()}
       pickerSelection={pickerSelection()}
       toasts={toasts()}
@@ -1414,17 +1380,15 @@ export function OpenTuiRuntime(props: {
       commandContext={commandContext()}
       sessionTabs={tabs()}
       onSwitchTab={id=>void enqueueInput(()=>switchTab(id)).catch(error=>showToast(formatError(error),"error"))}
-      onSettingCommand={command=>void enqueueInput(()=>submitCommand(command)).catch(error=>showToast(formatError(error),"error"))}
+      onSettingCommand={command=>void queueCommand(command)}
       onError={error=>showToast(formatError(error),"error")}
-      onShowSessions={()=>enqueueInput(()=>submitCommand("/sessions")).catch(error=>showToast(formatError(error),"error"))}
-      onNewSession={props.mode==="managed"?()=>void enqueueInput(()=>submitCommand("/new")).catch(error=>showToast(formatError(error),"error")):undefined}
-      onShowAgents={()=>enqueueInput(()=>submitCommand("/agents")).catch(error=>showToast(formatError(error),"error"))}
-      onInspectAgent={id=>enqueueInput(()=>submitCommand("/agent "+id)).catch(error=>showToast(formatError(error),"error"))}
+      onShowSessions={()=>queueCommand("/sessions")}
+      onNewSession={props.mode==="managed"?()=>void queueCommand("/new"):undefined}
+      onShowAgents={()=>queueCommand("/agents")}
+      onInspectAgent={id=>queueCommand("/agent "+id)}
       onSubmit={value=>enqueueInput(()=>submit(value))}
       onCommandChoice={chooseCommand}
       onInteractionChoice={choice=>{const owner=runId(),requestId=interactions()[0]?.id;return enqueueInput(async()=>{if(runId()===owner&&interactions()[0]?.id===requestId)await choose(choice);});}}
-      onDialogClose={closeDialog}
-      onDialogAction={chooseDialogAction}
       onPickerSelection={setPickerSelection}
       onPickerChoice={id=>{const owner=runId(),record=picker()?.id;return enqueueInput(async()=>{if(runId()===owner&&picker()?.id===record)await choosePickerOption(id);}).catch(error=>showToast(formatError(error),"error"));}}
       onPickerClose={closePicker}
@@ -1504,7 +1468,6 @@ export async function handleOpenTuiCommand(input: {
       return;
     }
     case "exit":
-    case "quit":
       if (input.exitSession) await input.exitSession();
       else process.exitCode = 0;
       return;
@@ -1617,8 +1580,6 @@ export async function handleOpenTuiCommand(input: {
       return;
     }
     case "permissions":
-    case "permission":
-    case "perms":
       if (!parsed.arg && input.showPermissionsPicker) {
         input.showPermissionsPicker();
         return;
@@ -1628,7 +1589,7 @@ export async function handleOpenTuiCommand(input: {
         return;
       }
       {
-        const next = await patchSessionSettings(input.project, parsePermissionSetting(parsed.arg), input.runId);
+        await patchSessionSettings(input.project, parsePermissionSetting(parsed.arg), input.runId);
         feedback(t("Permissions saved for next turn"));
       }
       return;
@@ -1647,7 +1608,6 @@ export async function handleOpenTuiCommand(input: {
       }
       return;
     case "approval":
-    case "ask-for-approval":
       if (!parsed.arg && input.showApprovalPicker) {
         input.showApprovalPicker();
         return;
