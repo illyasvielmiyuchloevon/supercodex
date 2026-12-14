@@ -7,7 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { join, resolve } from "node:path";
 import { CodexAuthManager, readEffectiveCodexConfig } from "./auth.js";
-import { requestSteer, requestTurnInterrupt } from "./control.js";
+import { requestSteer, requestTurnInterrupt, requestResume } from "./control.js";
 import { defaultAppServerOptions, type AppServerOptions } from "./app-server.js";
 import { summarizeAppServerNotification } from "./app-server-events.js";
 import { shouldSuppressCodexStderr } from "./codex-stderr.js";
@@ -169,39 +169,12 @@ async function runLineAttach(options: AttachOptions): Promise<number> {
           });
           continue;
         }
-        const startRequest = parseStartRequest(line);
-        if (startRequest !== null) {
-          if (!supervisorPromise) {
-            activeRunId = startRequest.trim() ? sanitizeRunId(startRequest) : resumeRunId;
-            activeRunStarted = true;
-            activeRunIsResume = true;
-            currentEventLog = null;
-            currentStderrLog = null;
-            tail = new LogTail();
-          }
-          const started = await startManagedSupervisor({
-            project,
-            runId: activeRunId,
-            goalOrInstruction: "",
-            operatorIntervention: false,
-            authManager: options.authManager,
-            appServerOptions: options.appServerOptions ?? defaultAppServerOptions,
-            current: supervisorPromise,
-          });
-          supervisorPromise = started.task;
-          void started.task?.finally(() => {
-            if (supervisorPromise === started.task) {
-              supervisorPromise = null;
-            }
-          });
-          continue;
-        }
-        const resumeRequest = parseResumeRequest(line);
+        const resumeRequest = parseResumeRequest(line) ?? parseStartRequest(line);
         if (resumeRequest !== null) {
           const selector = resumeRequest.trim();
           if (selector === "current" || selector === "--current") {
-            await patchSupervisorSettings(project, { paused: false }, activeRunId);
-            console.log("[supercodex] current run resumed from pause.");
+            await requestResume(project,activeRunId);
+            console.log("[supercodex] Native goal resume requested.");
             continue;
           }
           const sessions = await listRunSessions(project);

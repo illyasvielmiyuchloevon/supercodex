@@ -113,7 +113,7 @@ export function formatRunSessions(sessions: RunSessionSummary[], maxRows = 12): 
   const resumable = sessions.filter((session) => session.hasSession || session.threadId).length;
   const lines = [
     `Found ${sessions.length} saved Codex/SuperCodex session(s) for this project; ${resumable} can be selected.`,
-    "Use /resume <number> or /resume <run-id> to select one without auto-running; type a message to continue, or use /start <run-id> to auto-run.",
+    "Use /resume <number> or /start <run-id> to open history without execution. Send a message to continue.",
     "",
   ];
   sessions.slice(0, Math.max(1, maxRows)).forEach((session, index) => {

@@ -1,7 +1,7 @@
 import { decodePasteBytes, type BoxRenderable, type KeyEvent, type PasteEvent, type TextareaRenderable } from "@opentui/core";
 import { useRenderer } from "@opentui/solid";
-import { createMemo, createSignal, onMount, Show } from "solid-js";
-import type { SlashCommandSuggestion } from "../tui-commands.js";
+import { createEffect, createMemo, createSignal, onMount, Show } from "solid-js";
+import type { SlashCommandSuggestion, CommandContext } from "../tui-commands.js";
 import { slashCommandSuggestions } from "../tui-commands.js";
 import { tr } from "../tui-i18n.js";
 import { useTuiLocale } from "./i18n-context.js";
@@ -48,7 +48,10 @@ export function AgentPrompt(props: {
   onPickerSelection?: (next: number) => void;
   onPickerChoice?: (optionId: string) => void | Promise<void>;
   onPickerClose?: () => void;
-  onOverlayKeyDown?: (event: KeyEvent) => void | Promise<void>;
+  onOverlayKeyDown?: (event: KeyEvent) => void;
+  commandContext?:CommandContext;
+  onPaletteOpen?:(open:boolean)=>void;
+  onError?:(error:unknown)=>void;
   onOverlayPaste?: (text:string)=>boolean;
   onSelectionCopied?: (copied: boolean) => void;
   onStopRequest?: () => void | Promise<void>;
@@ -58,7 +61,7 @@ export function AgentPrompt(props: {
   const renderer = useRenderer();
   const locale=useTuiLocale();
   const t=(source:string)=>tr(locale(),source);
-  const composerTitle = () => props.interactionPending ? t("Reply to Codex") : props.supervisorRunning ? t("Steer") : "";
+  const composerTitle = () => props.interactionPending ? t("Reply to Codex") : "";
   const [value, setValue] = createSignal(props.initialValue ?? "");
   const [selection, setSelection] = createSignal(0);
   const [anchor, setAnchor] = createSignal<BoxRenderable>();
@@ -66,14 +69,16 @@ export function AgentPrompt(props: {
   const [historyIndex, setHistoryIndex] = createSignal(0);
   const [stash, setStash] = createSignal<PromptStashEntry[]>([]);
   const [pasteSummaries, setPasteSummaries] = createSignal<PasteSummary[]>([]);
-  const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(), input?.cursorOffset ?? value().length,locale()));
+  const suggestions = createMemo(() => props.suppressPalette || props.picker ? [] : slashCommandSuggestions(value(),value().length,locale(),props.commandContext));
+  createEffect(()=>props.onPaletteOpen?.(suggestions().length>0));
+  let submitting=false;
 
-  onMount(() => {
-    void refreshPromptState();
-  });
+  createEffect(()=>{props.runId;void refreshPromptState();});
 
   const submit = async () => {
-    if (!input) return;
+    if (!input||submitting) return;
+    submitting=true;
+    try{
     const palette = suggestions();
     if (palette.length > 0) {
       await chooseCommand(palette[selection()] ?? palette[0]!, true);
@@ -91,11 +96,12 @@ export function AgentPrompt(props: {
       setHistory(nextHistory);
       setHistoryIndex(nextHistory.length);
     }
+    }catch(error){props.onError?.(error);}finally{submitting=false;}
   };
 
   const chooseCommand = async (suggestion: SlashCommandSuggestion, shouldSubmit: boolean) => {
     if (!input) return;
-    await props.onCommandChoice?.(suggestion, input, shouldSubmit);
+    try{await props.onCommandChoice?.(suggestion, input, shouldSubmit);}catch(error){props.onError?.(error);}
     syncInputValue();
     setSelection(0);
   };
@@ -106,7 +112,9 @@ export function AgentPrompt(props: {
       await handleCtrlCCopyOnly(event, renderer, props.onSelectionCopied);
       return;
     }
-    await props.onOverlayKeyDown?.(event);
+    // Consume key events before any asynchronous work; the renderer may
+    // otherwise dispatch the same Enter to its default submit binding.
+    props.onOverlayKeyDown?.(event);
     if (event.defaultPrevented) return;
 
     const palette = suggestions();
@@ -117,7 +125,7 @@ export function AgentPrompt(props: {
       return;
     }
     if (palette.length > 0 && (event.name === "up" || (event.ctrl && event.name === "p"))) {
-      event.preventDefault();
+      event.preventDefault();event.stopPropagation();
       setSelection((selection() + palette.length - 1) % palette.length);
       return;
     }
@@ -149,14 +157,19 @@ export function AgentPrompt(props: {
     if (palette.length > 0 && /^[1-9]$/.test(event.name)) {
       const suggestion = palette[Number(event.name) - 1];
       if (suggestion) {
-        event.preventDefault();
-        await chooseCommand(suggestion, true);
+        event.preventDefault();event.stopPropagation();
+        if(!submitting){submitting=true;try{await chooseCommand(suggestion,true);}catch(error){props.onError?.(error);}finally{submitting=false;}}
       }
       return;
     }
-    if (palette.length > 0 && (event.name === "tab" || event.name === "return" || event.name === "enter" || event.name === "kpenter")) {
-      event.preventDefault();
-      await chooseCommand(palette[selection()] ?? palette[0]!, event.name !== "tab");
+    if (event.name === "return" || event.name === "enter" || event.name === "kpenter") {
+      event.preventDefault();event.stopPropagation();
+      await submit();
+      return;
+    }
+    if(palette.length>0&&event.name==="tab"){
+      event.preventDefault();event.stopPropagation();
+      await chooseCommand(palette[selection()]??palette[0]!,false);
       return;
     }
     if (palette.length > 0 && event.name === "escape") {
@@ -206,10 +219,12 @@ export function AgentPrompt(props: {
   };
 
   async function refreshPromptState() {
+    const requestedRun=props.runId;
     const [nextHistory, nextStash] = await Promise.all([
       readPromptHistory(props.project, props.runId),
       readPromptStash(props.project, props.runId),
     ]);
+    if(requestedRun!==props.runId)return;
     setHistory(nextHistory);
     setHistoryIndex(nextHistory.length);
     setStash(nextStash);
@@ -295,7 +310,7 @@ export function AgentPrompt(props: {
   }
 
   return (
-    <box flexShrink={0} paddingLeft={1} paddingRight={1} paddingTop={0} paddingBottom={0} backgroundColor={props.theme.panel}>
+    <box flexShrink={0} paddingLeft={2} paddingRight={2} paddingTop={0} paddingBottom={0}>
       <AutocompleteOverlay suggestions={suggestions()} selection={selection()} anchor={anchor()} theme={props.theme} onSelect={setSelection} onChoose={(suggestion) => chooseCommand(suggestion, true)} />
       <Show when={props.picker && anchor()}>
         <PickerOverlay
@@ -312,10 +327,10 @@ export function AgentPrompt(props: {
         ref={(ref: BoxRenderable) => {
           setAnchor(ref);
         }}
-        border={["left"]}
-        borderColor={props.interactionPending ? props.theme.warning : props.theme.borderActive}
-        paddingLeft={1}
-        paddingRight={1}
+        paddingLeft={2}
+        paddingRight={2}
+        paddingTop={1}
+        paddingBottom={1}
         backgroundColor={props.theme.panelRaised}
       >
         <Show when={composerTitle()}><text fg={props.interactionPending ? props.theme.warning : props.theme.muted} wrapMode="none">{composerTitle()}</text></Show>
@@ -339,12 +354,12 @@ export function AgentPrompt(props: {
               }
             }, 0);
           }}
-          minHeight={1}
+          minHeight={2}
           maxHeight={8}
           initialValue={props.initialValue}
           wrapMode="word"
           scrollMargin={2}
-          placeholder={props.interactionPending ? t("Your answer") : props.supervisorRunning ? t("Send a follow-up") : t("Message Codex · / commands")}
+          placeholder={props.interactionPending ? t("Your answer") : t("Message Codex · / commands")}
           placeholderColor={props.theme.muted}
           textColor={props.theme.text}
           focusedTextColor={props.theme.text}
@@ -361,9 +376,10 @@ export function AgentPrompt(props: {
           onSubmit={() => void submit()}
           onMouseDown={(event) => event.target?.focus()}
         />
-        <Show when={props.supervisorRunning&&!props.interactionPending}>
-          <text fg={props.theme.muted} wrapMode="none">{t("Esc stop")}</text>
-        </Show>
+        <box height={1} flexDirection="row" justifyContent="space-between">
+          <text fg={props.theme.muted} wrapMode="none">{props.supervisorRunning&&!props.interactionPending?t("Esc stop"):" "}</text>
+          <text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void submit()}>{t("Send")} ↵</text>
+        </box>
       </box>
     </box>
   );

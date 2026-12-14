@@ -19,7 +19,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   {
     name: "start",
     usage: "/start [run-id]",
-    description: "Resume the default run or the specified saved run/thread.",
+    description: "Open a saved session without executing it.",
     aliases: ["run", "resume-run"],
     insertText: "/start ",
   },
@@ -27,7 +27,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     name: "new",
     usage: "/new [prompt]",
     description: "Start a new session with a fresh thread.",
-    aliases: ["clear"],
+    aliases: ["clear","fresh-next","fresh"],
     insertText: "/new ",
   },
   {
@@ -123,12 +123,6 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     aliases: ["ask-for-approval"],
   },
   {
-    name: "fresh-next",
-    usage: "/fresh-next",
-    description: "Start a fresh Codex thread on the next message.",
-    aliases: ["fresh"],
-  },
-  {
     name: "interrupt",
     usage: "/interrupt [prompt]",
     description: "Interrupt current turn. Optional prompt is injected into the next turn.",
@@ -179,7 +173,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
   {
     name: "resume",
     usage: "/resume [number|run-id|current]",
-    description: "Show a session picker or select a saved session; use current to unpause the active run.",
+    description: "Open a saved session; current explicitly resumes its native goal.",
   },
   { name: "language", usage: "/language [en|zh-CN|ja|auto]", aliases: ["lang","locale"], description: "Change the interface language." },
   {
@@ -210,16 +204,32 @@ export function canonicalSlashCommandName(value: string): string {
 
 export function shouldShowSlashPalette(input: string, cursor = input.length): boolean {
   const beforeCursor = input.slice(0, Math.max(0, Math.min(cursor, input.length)));
-  return beforeCursor.startsWith("/") && !/\s/.test(beforeCursor.slice(1));
+  return beforeCursor.startsWith("/") && !/\s/.test(input.slice(1));
 }
 
-export function slashCommandSuggestions(input: string, cursor = input.length, locale:TuiLocale="en"): SlashCommandSuggestion[] {
+export interface CommandContext {
+  mode:"managed"|"attach";live:boolean;thread:boolean;goal:boolean;pending:boolean;events:boolean;
+}
+const threadCommands=new Set(["compact","review","rename","mcp","apps","agent","rpc","usage","skills","plugins","limits","config"]);
+const requestCommands=new Set(["approve","approve-session","deny","cancel","answer","interactions"]);
+export function commandAvailable(name:string,context:CommandContext):boolean {
+  if(context.mode==="attach"&&["start","new","sessions","goal","clarify"].includes(name))return false;
+  if(threadCommands.has(name))return context.live&&context.thread;
+  if(requestCommands.has(name))return context.live&&context.pending;
+  if(name==="interrupt")return context.live;
+  if(name==="pause")return context.live&&context.goal;
+  if(name==="agents")return context.thread;
+  if(name==="events")return context.events;
+  return true;
+}
+export function slashCommandSuggestions(input: string, cursor = input.length, locale:TuiLocale="en", context?:CommandContext): SlashCommandSuggestion[] {
   if (!shouldShowSlashPalette(input, cursor)) {
     return [];
   }
   const query = input.slice(1, Math.max(0, Math.min(cursor, input.length))).toLowerCase();
   const scored: Array<SlashCommandSuggestion & { index: number }> = slashCommandSpecs
     .flatMap((command, index) => {
+      if(context&&!commandAvailable(command.name,context))return [];
       const description=commandDescription(locale,command.name,command.description);
       const candidates = [command.name, command.usage, command.description, description, ...(command.aliases ?? [])].map((item) => item.toLowerCase());
       const exactPrefix = command.name.toLowerCase().startsWith(query);
@@ -229,7 +239,7 @@ export function slashCommandSuggestions(input: string, cursor = input.length, lo
         return [];
       }
       const score = query
-        ? exactPrefix
+        ? command.name===query?4:exactPrefix
           ? 3
           : aliasPrefix
             ? 2
