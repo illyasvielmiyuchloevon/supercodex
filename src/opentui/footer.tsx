@@ -22,6 +22,7 @@ export function SessionFooter(props: {
   onToggleTools?: () => void;
   onShowSessions?: () => void | Promise<void>;
   onShowAgents?: () => void | Promise<void>;
+  onShowActivity?: () => void;
 }) {
   const dimensions = useTerminalDimensions();
   const width = () => Math.max(1, dimensions().width - 2);
@@ -55,8 +56,9 @@ export function SessionFooter(props: {
         <text fg={props.theme.primary} wrapMode="none" onMouseUp={props.onToggleStructured}>{props.structured?"F3 Raw":"F3 Cards"}</text>
         <text fg={props.theme.muted}>  </text>
         <text fg={props.theme.primary} wrapMode="none" onMouseUp={props.onToggleTools}>{props.expanded?"F4 Fold":"F4 Tools"}</text>
-        {props.onShowSessions && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowSessions?.()}>F5 Sessions</text></>}
-        {props.onShowAgents && dimensions().width>=48 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowAgents?.()}>F6 Agents</text></>}
+        {props.onShowSessions && dimensions().width>=48 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowSessions?.()}>F5 Sessions</text></>}
+        {props.onShowAgents && dimensions().width>=60 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={()=>void props.onShowAgents?.()}>F6 Agents</text></>}
+        {props.onShowActivity && dimensions().width>=42 && dimensions().height>=15 && <><text fg={props.theme.muted}>  </text><text fg={props.theme.primary} wrapMode="none" onMouseUp={props.onShowActivity}>F7 Activity</text></>}
       </box>}
     </box>
   );
