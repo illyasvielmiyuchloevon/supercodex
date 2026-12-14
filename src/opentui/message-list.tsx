@@ -30,7 +30,7 @@ export function MessageBlock(props: { message: TuiMessage; theme: AgentTuiTheme;
   const partWidth = () => Math.max(2, Math.floor(props.contentWidth) - 3);
   const tool = () => ["tool","command","file"].includes(props.message.role);
   const state = () => observedToolState(props.message);
-  const stateLabel = () => state()==="success"?"[ok] Completed":state()==="failed"?"[!] Failed":state()==="waiting"?"[?] Waiting":state()==="running"?"[>] Running":"[-] Unknown";
+  const stateLabel = () => state()==="success"?"[ok] Completed":state()==="failed"?"[!] Failed":state()==="waiting"?"[?] Waiting":state()==="running"?"[>] Running":state()==="completed"?"[-] Completed":"[-] Unknown";
   const stateColor = () => state()==="failed"?props.theme.error:state()==="success"?props.theme.success:state()==="waiting"?props.theme.warning:state()==="running"?props.theme.primary:props.theme.muted;
   const patch = createMemo(()=>nativeDiff(props.message));
   const visibleParts = createMemo(()=>{
