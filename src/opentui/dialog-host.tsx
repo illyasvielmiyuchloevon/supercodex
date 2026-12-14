@@ -44,13 +44,11 @@ export function DialogHost(props: {
           <box
             width={dialogWidth()}
             maxWidth={dimensions().width - 2}
-            border={["top", "right", "bottom", "left"]}
-            borderColor={dialogBorder(dialog().kind, props.theme)}
             backgroundColor={props.theme.panelRaised}
-            paddingLeft={2}
-            paddingRight={2}
-            paddingTop={1}
-            paddingBottom={1}
+            paddingLeft={3}
+            paddingRight={3}
+            paddingTop={2}
+            paddingBottom={2}
             onMouseUp={(event) => event.stopPropagation()}
           >
             <box flexDirection="row" justifyContent="space-between" height={1}>

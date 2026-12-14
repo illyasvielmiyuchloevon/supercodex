@@ -175,6 +175,7 @@ export const slashCommandSpecs: SlashCommandSpec[] = [
     usage: "/resume [number|run-id|current]",
     description: "Open a saved session; current explicitly resumes its native goal.",
   },
+  { name:"settings",usage:"/settings",description:"Open workspace settings." },
   { name: "language", usage: "/language [en|zh-CN|ja|auto]", aliases: ["lang","locale"], description: "Change the interface language." },
   {
     name: "help",

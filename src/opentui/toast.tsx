@@ -16,10 +16,8 @@ export function ToastStack(props: { toasts: AgentToastRecord[]; theme: AgentTuiT
         <For each={props.toasts.slice(-4)}>
           {(toast) => (
             <box
-              border={["left"]}
-              borderColor={toastColor(toast.variant, props.theme)}
               backgroundColor={props.theme.panelRaised}
-              paddingLeft={1}
+              paddingLeft={2}
               paddingRight={1}
             >
               <text fg={toastColor(toast.variant, props.theme)} wrapMode="word">

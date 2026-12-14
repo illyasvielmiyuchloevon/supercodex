@@ -1577,7 +1577,7 @@ function OpenTuiRuntime(props: {
   const commandContext=():CommandContext=>({mode:props.mode,live:props.mode==="attach"?isActiveRuntimeStatus(status().runtimeStatus)||status().runtimeStatus==="connected":Boolean(supervisorTask())&&Boolean(status().threadId),thread:Boolean(status().threadId),goal:Boolean(status().nativeGoal)||Boolean(status().goalStatus),pending:interactions().length>0,events:Boolean(status().hasEventLog)});
   const launchSession=(input:Parameters<typeof startSupervisor>[0])=>{
     const pending=catalogProbe;
-    return (async()=>{await pending;return (props.sessionRunner??startSupervisor)(input);})().finally(()=>input.clearTask());
+    return (async()=>{await pending;return (props.sessionRunner??startSupervisor)({...input,clearTask:()=>{}});})().finally(()=>input.clearTask());
   };
   const [dialogs, setDialogs] = createSignal<AgentDialogRecord[]>([]);
   const [picker, setPicker] = createSignal<AgentPickerRecord | null>(null);
@@ -1643,7 +1643,7 @@ function OpenTuiRuntime(props: {
     const info = await readNativeSessionInfo(props.project,run);
     const [settings,effective,account,models,rpcResults]=await Promise.all([readSupervisorSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModels(props.project,run):Promise.resolve([]),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
     if(disposed||run!==runId()||source!==transcript)return;
-    if(owned&&models.length)setNativeModels(models);
+    if(owned&&models.length){setNativeModels(models);setCatalogState("ready");catalogAccount=account;}
     if(catalogAccount!==undefined&&catalogAccount!==account&&!owned){setNativeModels([]);setCatalogState("idle");catalogAccount=account;}
     setNativeAgents(info.agents ?? []);
     setInteractions(pending);
@@ -1944,7 +1944,7 @@ function OpenTuiRuntime(props: {
 
   const discoverCatalog=():Promise<void>=>{
     if(catalogProbe)return catalogProbe;
-    if(supervisorTask()||props.mode==="attach")return Promise.resolve();
+    if(supervisorTask()||props.mode==="attach"){if(nativeModels().length)setCatalogState("ready");else setCatalogState("error");return Promise.resolve();}
     if(catalogState()==="ready"&&nativeModels().length)return Promise.resolve();
     setCatalogState("loading");
     catalogProbe=(async()=>{
@@ -1964,11 +1964,11 @@ function OpenTuiRuntime(props: {
   const effortRecord=()=>reasoningEffortPicker(readReasoningFromStatus(status()),findNativeModel(nativeModels(),readModelFromStatus(status())),catalogState());
   const showModelPicker=()=>{
     openPicker(modelRecord());
-    void discoverCatalog().then(()=>{if(picker()?.id==="codex-model")setPicker(modelRecord());});
+    void discoverCatalog().then(()=>{if(picker()?.id==="codex-model"){const next=modelRecord();setPicker({...next,placement:"bottom"});setPickerSelection(Math.max(0,next.options.findIndex(o=>o.id===next.currentId)));}});
   };
   const showReasoningPicker=()=>{
     openPicker(effortRecord());
-    void discoverCatalog().then(()=>{if(picker()?.id==="reasoning-effort")setPicker(effortRecord());});
+    void discoverCatalog().then(()=>{if(picker()?.id==="reasoning-effort"){const next=effortRecord();setPicker({...next,placement:"bottom"});setPickerSelection(Math.max(0,next.options.findIndex(o=>o.id===next.currentId)));}});
   };
 
   const showAuthPicker = (accounts: string[], active: string | null) => {
@@ -2021,7 +2021,7 @@ function OpenTuiRuntime(props: {
     if(current.id==="persistent-mode"||current.id==="account-routing"){await submitCommand((current.id==="persistent-mode"?"/persistent ":"/route ")+optionId);return;}
     if(current.id==="workspace-settings"){await submitCommand("/"+optionId);return;}
     if(current.id==="command-help") {
-      const command=slashCommandSuggestions("/",1,locale()).find(s=>s.name===optionId);
+      const command=slashCommandSuggestions("/",1,locale(),commandContext()).find(s=>s.name===optionId);
       if(command&&promptInput&&!promptInput.isDestroyed)await chooseCommand(command,promptInput,false);
       return;
     }
@@ -2071,7 +2071,7 @@ function OpenTuiRuntime(props: {
     const ctx=commandContext();
     if(parsed.command==="settings"){openPicker(settingsPicker(locale()));return;}
     if(parsed.command==="persistent"&&!parsed.arg){openPicker(toggleSettingPicker("persistent-mode",readReasoningFromStatus(status())==="persistent"));return;}
-    if(parsed.command==="route"&&!parsed.arg){openPicker(toggleSettingPicker("account-routing",!isObject(status().settings)||status().settings.autoRoute!==false));return;}
+    if(parsed.command==="route"&&!parsed.arg){const settings=status().settings;openPicker(toggleSettingPicker("account-routing",!isObject(settings)||settings.autoRoute!==false));return;}
     if(parsed.command==="help"||parsed.command===""){
       openPicker(commandHelpPicker(locale(),ctx));return;
     }
