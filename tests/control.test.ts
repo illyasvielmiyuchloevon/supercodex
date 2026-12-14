@@ -240,7 +240,7 @@ test("run session discovery includes Codex native sessions scoped to the current
     assert.equal(prepared.hasSession, true);
     const stub = JSON.parse(await readFile(join(project, ".supercodex", "runtime", "runs", native.runId, "session.json"), "utf8"));
     assert.equal(stub.thread_id, nativeId);
-    assert.equal(stub.importedFrom, "codex-session");
+    assert.equal(stub.importedFrom, undefined);
     const merged = (await listRunSessions(project)).filter((session) => session.threadId === nativeId);
     assert.equal(merged.length, 1);
     assert.equal(merged[0]?.nativePath, native.nativePath);

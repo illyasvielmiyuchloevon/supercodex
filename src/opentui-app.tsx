@@ -862,7 +862,7 @@ export function OpenTuiRuntime(props: {
     else if(tabKind()!=="history")await source.sync({eventLogPath:firstString(runtime.eventLogPath),stderrPath:firstString(runtime.stderrPath)});
     const pending = owned?await readPendingInteractions(props.project,run):[];
     const currentTuiConfig = await readAgentTuiConfig(props.project, run);
-    const info = await readNativeSessionInfo(props.project,run);
+    const info = await readNativeSessionInfo(props.project,run,session.thread_id??runtime.thread_id);
     const [settings,effective,account,modelRecord,rpcResults]=await Promise.all([readSessionSettings(props.project,run),readEffectiveCodexConfig(props.authManager),props.authManager.activeAccount(),owned?readNativeModelRecord(props.project,run):Promise.resolve(null),owned?readNativeRpcResults(props.project,run):Promise.resolve([])]);
     if(disposed||run!==runId()||source!==transcript||owned!==(props.mode==="attach"||Boolean(currentSessionTask())))return;
     if(!catalog.currentScope()||observedAccount!==account){

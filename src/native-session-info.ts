@@ -4,16 +4,19 @@ import { supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 const obj=(v:unknown):v is JsonObject=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 export interface NativeAgentInfo {id:string;parent:string|null;name:string;role:string|null;model:string|null;effort:string|null;status:string;message?:string}
-export interface NativeSessionInfo {agents:NativeAgentInfo[];goal?:JsonObject|null;settings?:JsonObject;tokenUsage?:JsonObject;plan?:unknown[]}
+export interface NativeSessionInfo {threadId:string|null;agents:NativeAgentInfo[];goal?:JsonObject|null;settings?:JsonObject;tokenUsage?:JsonObject;plan?:unknown[]}
 export class NativeSessionProjection {
   private root:string|null=null;
   private agents=new Map<string,NativeAgentInfo>();
-  private info:Omit<NativeSessionInfo,"agents">={};
-  setRoot(threadId:string):void{this.root=threadId;}
+  private info:Omit<NativeSessionInfo,"agents"|"threadId">={};
+  setRoot(threadId:string):void{
+    if(this.root!==threadId)this.info={};
+    this.root=threadId;
+  }
   snapshot():NativeSessionInfo {
     const known=new Set<string>(this.root?[this.root]:[]);
     for(let i=0;i<this.agents.size;i++)for(const a of this.agents.values())if(a.parent&&known.has(a.parent))known.add(a.id);
-    return {...this.info,agents:[...this.agents.values()].filter(a=>a.id!==this.root&&known.has(a.id))};
+    return {threadId:this.root,...this.info,agents:[...this.agents.values()].filter(a=>a.id!==this.root&&known.has(a.id))};
   }
   private agent(id:string,parent?:string|null):NativeAgentInfo{
     let a=this.agents.get(id);
@@ -60,7 +63,7 @@ export class NativeSessionProjection {
         return true;
       }
     }
-    if(threadId!==this.root)return false;
+    if(!this.root||threadId!==this.root)return false;
     if(message.method==="thread/goal/updated"&&obj(p.goal)){this.info.goal=p.goal;return true;}
     if(message.method==="thread/goal/cleared"){this.info.goal=null;return true;}
     if(message.method==="thread/settings/updated"&&obj(p.threadSettings)){this.info.settings=p.threadSettings;return true;}
@@ -70,5 +73,17 @@ export class NativeSessionProjection {
   }
 }
 const path=(project:string,runId?:string|null)=>join(supercodexDataRoot(project,runId),"native-session-info.json");
-export async function readNativeSessionInfo(project:string,runId?:string|null):Promise<NativeSessionInfo>{return readJson(path(project,runId),{agents:[]});}
+/** A local projection is usable only for the native thread that produced it. */
+export async function readNativeSessionInfo(project:string,runId:string|null|undefined,threadId:unknown):Promise<NativeSessionInfo>{
+  const data=await readJson<NativeSessionInfo|null>(path(project,runId),null);
+  if(typeof threadId!=="string"||!threadId||!data||data.threadId!==threadId)return {threadId:null,agents:[]};
+  return {
+    threadId,
+    agents:Array.isArray(data.agents)?data.agents:[],
+    ...(obj(data.goal)||data.goal===null?{goal:data.goal}:{}),
+    ...(obj(data.settings)?{settings:data.settings}:{}),
+    ...(obj(data.tokenUsage)?{tokenUsage:data.tokenUsage}:{}),
+    ...(Array.isArray(data.plan)?{plan:data.plan}:{}),
+  };
+}
 export async function saveNativeSessionInfo(project:string,runId:string|null|undefined,info:NativeSessionInfo):Promise<void>{await writeJsonAtomic(path(project,runId),info);}

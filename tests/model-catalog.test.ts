@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {CodexAuthManager} from "../src/auth.js";
 import {defaultAppServerOptions} from "../src/app-server.js";
 import {catalogScope,readCatalogCache,writeCatalogCache,WorkspaceModelCatalog} from "../src/model-catalog.js";
-import {normalizeNativeModels,type NativeModel} from "../src/native-models.js";
+import {normalizeNativeModels,readNativeModelRecord,saveNativeModels,type NativeModel} from "../src/native-models.js";
 import {modelPreference,effortPreference} from "../src/model-preferences.js";
 const model:NativeModel={id:"official",model:"native-id",displayName:"Native",description:"Catalog sample",isDefault:true,defaultReasoningEffort:"high",efforts:[{id:"high",description:"High"},{id:"persistent",description:"Persistent"}]};
 async function fixture(){
@@ -74,4 +74,23 @@ test("native catalog defines model selection and supported thinking depths",()=>
   assert.equal(effortPreference("--default",undefined,{},"high").patch.reasoningEffort,null);
   assert.equal(normalizeNativeModels([{...model,secret:"not stored"}])[0]?.model,"native-id");
   assert.ok(!JSON.stringify(normalizeNativeModels([{...model,secret:"not stored"}])).includes("not stored"));
+});
+
+
+test("per-run model catalogs require the scoped record format",async()=>{
+ const f=await fixture();
+ try{
+   const dir=join(f.project,".supercodex","runtime");
+   await mkdir(dir,{recursive:true});
+   const file=join(dir,"native-models.json");
+   const old=JSON.stringify([model]);
+   await writeFile(file,old);
+   assert.equal(await readNativeModelRecord(f.project),null);
+   assert.equal(await readFile(file,"utf8"),old);
+   const scope=await f.scope();
+   await saveNativeModels(f.project,undefined,[model],scope.key);
+   const record=await readNativeModelRecord(f.project);
+   assert.equal(record?.scope,scope.key);
+   assert.equal(record?.models[0]?.model,model.model);
+ }finally{await rm(f.project,{recursive:true,force:true});}
 });

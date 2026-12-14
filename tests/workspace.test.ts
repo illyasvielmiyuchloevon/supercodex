@@ -151,3 +151,27 @@ test("runtime recovery keeps different native threads' metadata separate", async
   assert.equal(same.session.goal_objective, "new goal");
   assert.equal(same.session.eventLogPath, undefined);
 });
+
+
+test("native record boundaries exclude unknown fields and opposite-record metadata", async () => {
+  const root=await mkdtemp(join(tmpdir(),"supercodex-record-boundary-"));
+  const dir=join(root,".supercodex","runtime");
+  await mkdir(dir,{recursive:true});
+  const old={thread_id:"native",title:"Keep title",goal_status:"active",eventLogPath:"runtime-only",unknownSupervisorFlag:true,executionCycle:4};
+  await writeFile(join(dir,"session.json"),JSON.stringify(old));
+  const read=(await loadNativeSessionState(root)).session;
+  assert.equal(read.title,"Keep title");
+  assert.equal(read.eventLogPath,undefined);
+  assert.equal(read.unknownSupervisorFlag,undefined);
+  assert.equal(read.executionCycle,undefined);
+  assert.deepEqual(JSON.parse(await readFile(join(dir,"session.json"),"utf8")),old);
+  await saveSessionRecord(root,old);
+  await saveRuntimeRecord(root,{thread_id:"native",status:"connected",goal_status:null,eventLogPath:"events",title:"session-only",unknownSupervisorFlag:true});
+  const snapshot=await loadNativeSessionState(root);
+  assert.equal(snapshot.goalStatus,null);
+  assert.equal(snapshot.session.title,"Keep title");
+  assert.equal(snapshot.runtime.eventLogPath,"events");
+  assert.equal(snapshot.runtime.title,undefined);
+  assert.equal(snapshot.runtime.unknownSupervisorFlag,undefined);
+  assert.equal(snapshot.session.eventLogPath,undefined);
+});

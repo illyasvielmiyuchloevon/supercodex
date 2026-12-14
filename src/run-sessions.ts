@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { open, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { defaultCodexHome } from "./auth.js";
-import { pathExists, readJson } from "./fs-utils.js";
+import { pathExists } from "./fs-utils.js";
+import { readNativeSessionInfo } from "./native-session-info.js";
 import { copySessionPreferences, defaultRunId, sanitizeRunId, supercodexDataRoot } from "./settings.js";
 import type { JsonObject } from "./types.js";
 import { loadNativeSessionState, saveSessionRecord, sessionRecordPath, runtimeRecordPath } from "./workspace.js";
@@ -103,7 +104,6 @@ export async function prepareRunSessionForResume(projectInput: string, session: 
   await saveSessionRecord(project, {
     thread_id: session.threadId,
     turn_id: session.turnId,
-    importedFrom: "codex-session",
     title:session.name??null,
     preview:session.preview??null,
     nativeSessionPath: session.nativePath ?? null,
@@ -208,7 +208,7 @@ async function readRunSession(project: string, runId: string): Promise<RunSessio
     newestMtimeMs([root, sessionPath, runtimePath]),
   ]);
   const updatedAt = firstString(session.updatedAt, runtime.updatedAt);
-  const nativeInfo = await readJson<JsonObject>(join(root, "native-session-info.json"), {});
+  const nativeInfo = await readNativeSessionInfo(project, runId, firstString(session.thread_id, runtime.thread_id));
   const goal = isObject(nativeInfo.goal) ? nativeInfo.goal : {};
   return {
     runId,
