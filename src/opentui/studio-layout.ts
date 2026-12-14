@@ -140,14 +140,15 @@ export function nativeDiff(message:TuiMessage):string {
   }).join("\n");
 }
 
-export function observedToolState(message:TuiMessage):"running"|"success"|"failed"|"waiting"|"unknown" {
+export function observedToolState(message:TuiMessage):"running"|"success"|"failed"|"waiting"|"completed"|"unknown" {
   const status=String(message.metadata?.status??message.status??"").toLowerCase();
   const exit=message.metadata?.exitCode;
   if(typeof exit==="number" && exit!==0)return "failed";
   if(["failed","error","declined","interrupted","cancelled","canceled"].includes(status))return "failed";
   if(["awaitingapproval","pendingapproval","waitingforapproval","waiting"].includes(status.replace(/[_-]/g,"")))return "waiting";
   if(["started","inprogress","running"].includes(status.replace(/[_-]/g,"")))return "running";
-  if(exit===0||["completed","success","succeeded"].includes(status))return "success";
+  if(exit===0||["success","succeeded"].includes(status))return "success";
+  if(status==="completed")return message.role!=="command"&&message.metadata?.status==="completed"?"success":"completed";
   return "unknown";
 }
 
